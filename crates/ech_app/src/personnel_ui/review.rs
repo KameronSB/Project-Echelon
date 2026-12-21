@@ -117,13 +117,33 @@ fn creation_text(
         .filter_map(|id| state.unit(*id))
         .map(|u| u.technical_label())
         .collect::<Vec<_>>();
-    let scope = format!(
-        "{} selected   ·   {}\nHQs    {new} new   /   {} retained    {}\nFriendly placement and capacity checked.",
-        selected.len(),
-        names(selected),
-        retained.len(),
-        retained.join(", ")
-    );
+    let scope = if preview.nodes.len() > 1 && preview.nodes.iter().skip(1).all(|n| !n.created) {
+        // Count disjoint canonical Corps in the validated result. A raw
+        // selection can also include one of their subordinate formations.
+        let battalions: usize = preview
+            .nodes
+            .iter()
+            .skip(1)
+            .map(|node| {
+                state
+                    .effective_operational_manoeuvre_battalion_ids(node.id)
+                    .len()
+            })
+            .sum();
+        format!(
+            "{} Corps   ·   {battalions} Battalions   ·   {new} new HQ   ·   {} retained HQs\nFriendly placement and capacity checked.",
+            preview.nodes.len() - 1,
+            retained.len()
+        )
+    } else {
+        format!(
+            "{} selected   ·   {}\nHQs    {new} new   /   {} retained    {}\nFriendly placement and capacity checked.",
+            selected.len(),
+            names(selected),
+            retained.len(),
+            retained.join(", ")
+        )
+    };
     let mut impact = String::new();
     let mut staffing = String::new();
     if let (Some(need), Some(pool)) = (preview.required, preview.available) {
@@ -136,7 +156,12 @@ fn creation_text(
         }
         impact.push_str("New HQs start vacant and draw replacements over time. Commanders need officers on site.");
     }
-    if preview.nodes.len() > 1 {
+    if preview.nodes.iter().skip(1).any(|node| !node.created) {
+        if !impact.is_empty() {
+            impact.push('\n');
+        }
+        impact.push_str("Existing Corps keep their current orders, responsibilities and positions. The new Army provides their reporting authority.");
+    } else if preview.nodes.len() > 1 {
         if !impact.is_empty() {
             impact.push('\n');
         }

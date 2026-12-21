@@ -138,7 +138,7 @@ impl RelocationUi {
         self.member_page = 0;
         self.geometry_revision = self.geometry_revision.saturating_add(1);
         let (Some(formation), Some(hq_destination)) = (self.formation, self.destination) else {
-            self.feedback = "Right-click a map hex for the destination.".into();
+            self.feedback = "Right-click friendly terrain for an administrative march, or hostile terrain for a tactical advance.".into();
             return;
         };
         let Some(record) = simulation.state().oob().formation(formation) else {
@@ -165,7 +165,7 @@ impl RelocationUi {
             != Some(ech_sim::TerritorialControl::Controlled(record.faction()))
         {
             if self.batch_targets.len() > 1 {
-                self.feedback = "Select a common command to advance multiple formations into hostile territory.".into();
+                self.feedback = "Select a common command for a hostile tactical advance by multiple formations.".into();
                 return;
             }
             let result = state.preview_formation_advance(
@@ -177,11 +177,13 @@ impl RelocationUi {
             self.preview_micros = started.elapsed().as_micros();
             match result {
                 Ok(review) if simulation.permits_command(&review.command()) => {
-                    self.feedback = review.summary();
+                    self.feedback = format!("Hostile tactical advance\n{}", review.summary());
                     self.advance = Some(review);
                 }
                 Ok(_) => self.feedback = "This formation is outside your command authority.".into(),
-                Err(reason) => self.feedback = format!("Cannot advance. {reason}"),
+                Err(reason) => {
+                    self.feedback = format!("Cannot start the hostile tactical advance. {reason}")
+                }
             }
             return;
         }
@@ -196,7 +198,7 @@ impl RelocationUi {
             self.preview_micros = started.elapsed().as_micros();
             match result {
                 Ok(batch) if simulation.permits_command(&batch.command()) => {
-                    self.feedback = batch.summary();
+                    self.feedback = format!("Friendly administrative march\n{}", batch.summary());
                     self.march_members = batch
                         .reviews
                         .iter()
@@ -246,7 +248,10 @@ impl RelocationUi {
                     self.feedback = "This formation is outside your command authority.".into();
                     return;
                 }
-                self.feedback = march::review_summary(&review.march);
+                self.feedback = format!(
+                    "Friendly administrative march\n{}",
+                    march::review_summary(&review.march)
+                );
                 let release = review.release_summary();
                 if !release.is_empty() {
                     self.feedback.push('\n');
@@ -336,7 +341,8 @@ impl RelocationUi {
                 queue.push(review.command());
                 self.pending_advance = Some(outcome.advance_revision);
                 self.advance = None;
-                self.feedback = "Advance queued for authoritative validation.".into();
+                self.feedback =
+                    "Hostile tactical advance queued for authoritative validation.".into();
             }
             return;
         }
@@ -348,8 +354,7 @@ impl RelocationUi {
                 self.player_batch = None;
                 self.queued = true;
                 self.outcome_revision = outcome.relocation_revision;
-                self.feedback =
-                    "Formation movement batch queued for authoritative validation.".into();
+                self.feedback = "Friendly march batch queued for authoritative validation.".into();
             }
             return;
         }
@@ -364,7 +369,8 @@ impl RelocationUi {
         queue.push(review.command());
         self.queued = true;
         self.outcome_revision = outcome.relocation_revision;
-        self.feedback = "Queued for authoritative validation, including while paused...".into();
+        self.feedback =
+            "Friendly march queued for authoritative validation, including while paused.".into();
     }
 
     fn cancel_review(&mut self, state: &ech_sim::GameState) {
@@ -744,7 +750,7 @@ fn observe_outcome(
             && ui.formation == Some(*formation)
         {
             ui.restore_tracked(simulation.state());
-            ui.feedback.clone_from(message);
+            ui.feedback = format!("Hostile tactical advance | {message}");
         }
     }
     if !ui.queued || outcome.relocation_revision == ui.outcome_revision {
@@ -769,7 +775,7 @@ fn observe_outcome(
                 ui.march = None;
                 ui.march_members.clear();
                 ui.member_page = 0;
-                ui.feedback = "Accepted. Travel uses the simulation clock.".into();
+                ui.feedback = "Friendly march accepted. Travel uses the simulation clock.".into();
             }
             RelocationCommandResult::Cancelled { plan_id } => {
                 ui.restore_tracked(simulation.state());
@@ -863,13 +869,14 @@ fn buttons(
                     ui.queued = true;
                     ui.outcome_revision = outcome.relocation_revision;
                     ui.feedback =
-                        "Formation movement batch queued for authoritative validation.".into();
+                        "Friendly march batch queued for authoritative validation.".into();
                     ui.geometry_revision = ui.geometry_revision.saturating_add(1);
                 } else if let Some(review) = ui.advance.take() {
                     queue.push(review.command());
                     ui.pending_advance = Some(outcome.advance_revision);
                     ui.drafting = false;
-                    ui.feedback = "Advance queued for authoritative validation.".into();
+                    ui.feedback =
+                        "Hostile tactical advance queued for authoritative validation.".into();
                     ui.geometry_revision = ui.geometry_revision.saturating_add(1);
                 } else if let Some(command) = ui
                     .player
@@ -887,7 +894,7 @@ fn buttons(
                     ui.queued = true;
                     ui.outcome_revision = outcome.relocation_revision;
                     ui.feedback =
-                        "Queued for authoritative validation, including while paused...".into();
+                        "Friendly march queued for authoritative validation, including while paused.".into();
                 }
             }
             RelocationAction::CancelPreview => {
@@ -1868,6 +1875,7 @@ mod tests {
                 .iter()
                 .any(|member| member.unit_id == protected_unit)
         );
+        assert!(ui.feedback.contains("Friendly administrative march"));
         assert!(ui.feedback.contains("staying behind"));
         assert!(ui.march_members.iter().any(|row| row.contains("stays")));
         assert_eq!(simulation.state(), &baseline);
@@ -1928,7 +1936,7 @@ mod tests {
             app.world()
                 .resource::<RelocationUi>()
                 .feedback
-                .starts_with("Queued")
+                .starts_with("Friendly march queued")
         );
         assert_eq!(
             app.world().resource::<SimulationResource>().state(),
@@ -1944,7 +1952,7 @@ mod tests {
         let ui = app.world().resource::<RelocationUi>();
         assert!(!ui.queued);
         assert!(ui.tracked_plan.is_some());
-        assert!(ui.feedback.starts_with("Accepted"));
+        assert!(ui.feedback.starts_with("Friendly march accepted"));
         assert_eq!(
             app.world().resource::<SimulationResource>().clock(),
             before.clock()

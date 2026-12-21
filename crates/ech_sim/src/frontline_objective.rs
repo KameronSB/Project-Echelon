@@ -211,6 +211,9 @@ pub enum FrontLineObjectiveCommandResult {
 pub struct FrontLineObjectiveRules;
 impl FrontLineObjectiveRules {
     pub const VERSION: u16 = 1;
+    /// New lower formation captures retain the local coordination policy.
+    /// Existing version-one orders keep their original march and support order.
+    pub const TACTICAL_VERSION: u16 = 2;
     pub const LOCAL_RADIUS: u64 = 4;
     pub const MAX_HOLDERS: u16 = 4;
     pub const CAPTURE_CADENCE: u64 = 8;

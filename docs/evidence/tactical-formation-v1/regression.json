@@ -1,0 +1,3645 @@
+{
+  "congestion-1000": {
+    "ticks": 64,
+    "active_samples": 18,
+    "before": {
+      "admission_ns": {
+        "median": 0.00985,
+        "p95": 0.04455,
+        "p99": 0.04855,
+        "maximum": 0.0546
+      },
+      "tick_ns": {
+        "median": 0.0003,
+        "p95": 0.3668,
+        "p99": 2.2658,
+        "maximum": 2.2691
+      },
+      "active_tick_ns": {
+        "median": 0.19795,
+        "p95": 2.2658,
+        "p99": 2.2658,
+        "maximum": 2.2691
+      }
+    },
+    "after": {
+      "admission_ns": {
+        "median": 0.0096,
+        "p95": 0.044,
+        "p99": 0.0482,
+        "maximum": 0.0919
+      },
+      "tick_ns": {
+        "median": 0.0003,
+        "p95": 0.36325,
+        "p99": 2.2622,
+        "maximum": 2.2628
+      },
+      "active_tick_ns": {
+        "median": 0.1971,
+        "p95": 2.2622,
+        "p99": 2.2622,
+        "maximum": 2.2628
+      }
+    },
+    "work": {
+      "arrived": 1000,
+      "backlog": [
+        1000,
+        1000,
+        1000,
+        1000,
+        1000,
+        1000,
+        500,
+        500,
+        500,
+        500,
+        500,
+        500,
+        125,
+        125,
+        125,
+        125,
+        125,
+        125,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "final_digest": "2eeab9880677854796071c5f79be49fa40e52f86db4b7d622c71f13794b89977",
+      "route_nodes": 10200,
+      "route_searches": 1000,
+      "summary_children": 3975,
+      "summary_units": 8700,
+      "tick_route_nodes": 0,
+      "tick_route_searches": 0
+    },
+    "trace_sha256": "8fdf0a8f4f2d15a907904b3dca84800da0d0eed80562c811f10f6efb7f794c73"
+  },
+  "congestion-10000": {
+    "ticks": 64,
+    "active_samples": 18,
+    "before": {
+      "admission_ns": {
+        "median": 0.0171,
+        "p95": 0.0722,
+        "p99": 0.09095,
+        "maximum": 0.2033
+      },
+      "tick_ns": {
+        "median": 0.0003,
+        "p95": 5.6574,
+        "p99": 29.49445,
+        "maximum": 30.6343
+      },
+      "active_tick_ns": {
+        "median": 2.2863,
+        "p95": 29.49445,
+        "p99": 29.49445,
+        "maximum": 30.6343
+      }
+    },
+    "after": {
+      "admission_ns": {
+        "median": 0.0149,
+        "p95": 0.06135,
+        "p99": 0.07455,
+        "maximum": 0.127
+      },
+      "tick_ns": {
+        "median": 0.0003,
+        "p95": 4.31265,
+        "p99": 27.2222,
+        "maximum": 27.3721
+      },
+      "active_tick_ns": {
+        "median": 2.20265,
+        "p95": 27.2222,
+        "p99": 27.2222,
+        "maximum": 27.3721
+      }
+    },
+    "work": {
+      "arrived": 10000,
+      "backlog": [
+        10000,
+        10000,
+        10000,
+        10000,
+        10000,
+        10000,
+        5000,
+        5000,
+        5000,
+        5000,
+        5000,
+        5000,
+        1250,
+        1250,
+        1250,
+        1250,
+        1250,
+        1250,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "final_digest": "bbb9a631a39acc8d4a0ffef174831129f7f52b5af1bd88eb7fbcc85587610172",
+      "route_nodes": 110955,
+      "route_searches": 10000,
+      "summary_children": 39750,
+      "summary_units": 87000,
+      "tick_route_nodes": 0,
+      "tick_route_searches": 0
+    },
+    "trace_sha256": "9ff5c4d1c2d4ce9d8065411ce94765633196e9e2197bad01c028f4de88678fbe"
+  },
+  "congestion-20000": {
+    "ticks": 64,
+    "active_samples": 18,
+    "before": {
+      "admission_ns": {
+        "median": 0.0166,
+        "p95": 0.0638,
+        "p99": 0.07985,
+        "maximum": 0.162
+      },
+      "tick_ns": {
+        "median": 0.00035,
+        "p95": 13.4977,
+        "p99": 76.5905,
+        "maximum": 81.812
+      },
+      "active_tick_ns": {
+        "median": 8.0117,
+        "p95": 76.5905,
+        "p99": 76.5905,
+        "maximum": 81.812
+      }
+    },
+    "after": {
+      "admission_ns": {
+        "median": 0.0165,
+        "p95": 0.06335,
+        "p99": 0.0791,
+        "maximum": 0.1557
+      },
+      "tick_ns": {
+        "median": 0.00035,
+        "p95": 12.9511,
+        "p99": 60.4176,
+        "maximum": 60.7723
+      },
+      "active_tick_ns": {
+        "median": 6.48475,
+        "p95": 60.4176,
+        "p99": 60.4176,
+        "maximum": 60.7723
+      }
+    },
+    "work": {
+      "arrived": 20000,
+      "backlog": [
+        20000,
+        20000,
+        20000,
+        20000,
+        20000,
+        20000,
+        10000,
+        10000,
+        10000,
+        10000,
+        10000,
+        10000,
+        2500,
+        2500,
+        2500,
+        2500,
+        2500,
+        2500,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "final_digest": "8f830af0a97cb415692885f7ead25272b1c6fb3c582f880a459bd898c033d58d",
+      "route_nodes": 222905,
+      "route_searches": 20000,
+      "summary_children": 79500,
+      "summary_units": 174000,
+      "tick_route_nodes": 0,
+      "tick_route_searches": 0
+    },
+    "trace_sha256": "b47ab410e45b33f3759d0cc24b5bbb39275b2e13e125704f3eceef210f27aa7f"
+  },
+  "congestion-5000": {
+    "ticks": 64,
+    "active_samples": 18,
+    "before": {
+      "admission_ns": {
+        "median": 0.01485,
+        "p95": 0.0691,
+        "p99": 0.07685,
+        "maximum": 0.1695
+      },
+      "tick_ns": {
+        "median": 0.0004,
+        "p95": 2.42425,
+        "p99": 14.94865,
+        "maximum": 16.0392
+      },
+      "active_tick_ns": {
+        "median": 1.1727,
+        "p95": 14.94865,
+        "p99": 14.94865,
+        "maximum": 16.0392
+      }
+    },
+    "after": {
+      "admission_ns": {
+        "median": 0.013,
+        "p95": 0.05625,
+        "p99": 0.063,
+        "maximum": 0.1229
+      },
+      "tick_ns": {
+        "median": 0.0003,
+        "p95": 2.0,
+        "p99": 12.7318,
+        "maximum": 12.7502
+      },
+      "active_tick_ns": {
+        "median": 1.08545,
+        "p95": 12.7318,
+        "p99": 12.7318,
+        "maximum": 12.7502
+      }
+    },
+    "work": {
+      "arrived": 5000,
+      "backlog": [
+        5000,
+        5000,
+        5000,
+        5000,
+        5000,
+        5000,
+        2500,
+        2500,
+        2500,
+        2500,
+        2500,
+        2500,
+        625,
+        625,
+        625,
+        625,
+        625,
+        625,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "final_digest": "0bd8c5718c544746935cdda921ce9a7fb6047442283ea88dff00abd3d14da315",
+      "route_nodes": 54980,
+      "route_searches": 5000,
+      "summary_children": 19875,
+      "summary_units": 43500,
+      "tick_route_nodes": 0,
+      "tick_route_searches": 0
+    },
+    "trace_sha256": "b5c4efbbe7af94219637979ad9079ea20db06dbbd26087f4590b5288bb520a39"
+  },
+  "choke-2000": {
+    "ticks": 400,
+    "active_samples": 222,
+    "before": {
+      "preview_ns": {
+        "median": 0.936425,
+        "p95": 1.1668,
+        "p99": 1.28415,
+        "maximum": 2.771
+      },
+      "admission_ns": {
+        "median": 0.9161,
+        "p95": 1.1076,
+        "p99": 1.2018,
+        "maximum": 1.6111
+      },
+      "tick_ns": {
+        "median": 1.0495,
+        "p95": 2.63115,
+        "p99": 5.5641,
+        "maximum": 7.4561
+      },
+      "active_tick_ns": {
+        "median": 1.570075,
+        "p95": 4.43875,
+        "p99": 5.83925,
+        "maximum": 7.4561
+      }
+    },
+    "after": {
+      "preview_ns": {
+        "median": 0.90035,
+        "p95": 0.99885,
+        "p99": 1.21095,
+        "maximum": 1.5937
+      },
+      "admission_ns": {
+        "median": 0.8773,
+        "p95": 0.97825,
+        "p99": 1.2595,
+        "maximum": 1.6469
+      },
+      "tick_ns": {
+        "median": 1.0058,
+        "p95": 2.3102,
+        "p99": 4.78495,
+        "maximum": 5.5641
+      },
+      "active_tick_ns": {
+        "median": 1.400925,
+        "p95": 3.76705,
+        "p99": 4.8202,
+        "maximum": 5.5641
+      }
+    },
+    "work": {
+      "arrivals_digest": "70a6984d42539920da7070bbc54e7369437116e741fecf5c347dc7c4baa5d90d",
+      "arrived_members": 2000,
+      "ending_movement_backlog": 0,
+      "first_empty_movement_tick": 222,
+      "maximum_movement_backlog": 2000,
+      "planning_and_tick_work": {
+        "largest_proposal_route_nodes": 430,
+        "proposal_candidates": 21560,
+        "proposal_route_nodes": 81300,
+        "proposal_route_searches": 400,
+        "shared_routing": {
+          "fallback_nodes": 0,
+          "fallback_searches": 0,
+          "inbound_orders_examined": 0,
+          "local_nodes": 8000,
+          "local_searches": 200,
+          "shared_nodes": 73300,
+          "shared_routes": 2000,
+          "shared_searches": 200
+        },
+        "tick_route_nodes": 0,
+        "tick_route_searches": 0
+      },
+      "total_planned_travel_ticks": 389240
+    },
+    "trace_sha256": "1cf7cc32dee5a1d2a2eb5c19c0ac6b7aafb6a2cda7d6b6e749bf931eedaaeb1a"
+  },
+  "march-1000": {
+    "ticks": 280,
+    "active_samples": 200,
+    "before": {
+      "preview_ns": {
+        "median": 0.777975,
+        "p95": 0.96365,
+        "p99": 1.0091,
+        "maximum": 1.122
+      },
+      "admission_ns": {
+        "median": 0.752125,
+        "p95": 0.92905,
+        "p99": 0.9996,
+        "maximum": 1.0878
+      },
+      "tick_ns": {
+        "median": 0.5271,
+        "p95": 2.3591,
+        "p99": 2.8052,
+        "maximum": 3.2638
+      },
+      "active_tick_ns": {
+        "median": 0.56345,
+        "p95": 2.5497,
+        "p99": 2.8052,
+        "maximum": 3.2638
+      }
+    },
+    "after": {
+      "preview_ns": {
+        "median": 0.753275,
+        "p95": 0.8245,
+        "p99": 0.85155,
+        "maximum": 0.8721
+      },
+      "admission_ns": {
+        "median": 0.7342,
+        "p95": 0.8078,
+        "p99": 0.842,
+        "maximum": 0.8839
+      },
+      "tick_ns": {
+        "median": 0.49825,
+        "p95": 2.0873,
+        "p99": 2.36815,
+        "maximum": 2.534
+      },
+      "active_tick_ns": {
+        "median": 0.505,
+        "p95": 2.21685,
+        "p99": 2.36815,
+        "maximum": 2.534
+      }
+    },
+    "work": {
+      "arrivals_digest": "f03eb487539f3d26eb86848b6562e6ca0388e3cba5de9a2fba64cd2fcfd0c387",
+      "arrived_members": 1000,
+      "ending_movement_backlog": 0,
+      "first_empty_movement_tick": 200,
+      "maximum_movement_backlog": 1000,
+      "planning_and_tick_work": {
+        "largest_proposal_route_nodes": 366,
+        "proposal_candidates": 10780,
+        "proposal_route_nodes": 34600,
+        "proposal_route_searches": 250,
+        "shared_routing": {
+          "fallback_nodes": 0,
+          "fallback_searches": 0,
+          "inbound_orders_examined": 0,
+          "local_nodes": 6000,
+          "local_searches": 150,
+          "shared_nodes": 28600,
+          "shared_routes": 1000,
+          "shared_searches": 100
+        },
+        "tick_route_nodes": 0,
+        "tick_route_searches": 0
+      },
+      "total_planned_travel_ticks": 175960
+    },
+    "trace_sha256": "af39681ec774677202a0ed1b920421dd45dcaf3404c3f504eb643fb8f265b2bb"
+  },
+  "march-10000": {
+    "ticks": 280,
+    "active_samples": 200,
+    "before": {
+      "preview_ns": {
+        "median": 0.82385,
+        "p95": 0.9563,
+        "p99": 1.02065,
+        "maximum": 1.0659
+      },
+      "admission_ns": {
+        "median": 0.79485,
+        "p95": 0.92955,
+        "p99": 0.9676,
+        "maximum": 1.042
+      },
+      "tick_ns": {
+        "median": 1.062075,
+        "p95": 5.0114,
+        "p99": 5.92045,
+        "maximum": 13.9149
+      },
+      "active_tick_ns": {
+        "median": 1.096225,
+        "p95": 5.3068,
+        "p99": 5.92045,
+        "maximum": 13.9149
+      }
+    },
+    "after": {
+      "preview_ns": {
+        "median": 0.8212,
+        "p95": 0.9297,
+        "p99": 0.96315,
+        "maximum": 1.0795
+      },
+      "admission_ns": {
+        "median": 0.8001,
+        "p95": 0.89285,
+        "p99": 0.95795,
+        "maximum": 1.0969
+      },
+      "tick_ns": {
+        "median": 1.03835,
+        "p95": 4.71715,
+        "p99": 5.58145,
+        "maximum": 12.8081
+      },
+      "active_tick_ns": {
+        "median": 1.0519,
+        "p95": 4.9989,
+        "p99": 5.58145,
+        "maximum": 12.8081
+      }
+    },
+    "work": {
+      "arrivals_digest": "e6f148150a26c3b684f8c257f2e194b4d62d21bfe5fcc4de723f1ca644ca3f09",
+      "arrived_members": 2000,
+      "ending_movement_backlog": 0,
+      "first_empty_movement_tick": 200,
+      "maximum_movement_backlog": 2000,
+      "planning_and_tick_work": {
+        "largest_proposal_route_nodes": 366,
+        "proposal_candidates": 21680,
+        "proposal_route_nodes": 69200,
+        "proposal_route_searches": 500,
+        "shared_routing": {
+          "fallback_nodes": 0,
+          "fallback_searches": 0,
+          "inbound_orders_examined": 0,
+          "local_nodes": 12000,
+          "local_searches": 300,
+          "shared_nodes": 57200,
+          "shared_routes": 2000,
+          "shared_searches": 200
+        },
+        "tick_route_nodes": 0,
+        "tick_route_searches": 0
+      },
+      "total_planned_travel_ticks": 353960
+    },
+    "trace_sha256": "4afb82e1c46dfdb277ada3477f1da022b76b478189da75c94595d463788f254e"
+  },
+  "march-20000": {
+    "ticks": 280,
+    "active_samples": 200,
+    "before": {
+      "preview_ns": {
+        "median": 0.82735,
+        "p95": 0.92455,
+        "p99": 0.9953,
+        "maximum": 1.1174
+      },
+      "admission_ns": {
+        "median": 0.801275,
+        "p95": 0.8926,
+        "p99": 0.95435,
+        "maximum": 1.0398
+      },
+      "tick_ns": {
+        "median": 1.067175,
+        "p95": 4.9379,
+        "p99": 5.6222,
+        "maximum": 24.9683
+      },
+      "active_tick_ns": {
+        "median": 1.08175,
+        "p95": 5.23415,
+        "p99": 5.6222,
+        "maximum": 24.9683
+      }
+    },
+    "after": {
+      "preview_ns": {
+        "median": 0.828275,
+        "p95": 1.00555,
+        "p99": 1.27745,
+        "maximum": 1.3838
+      },
+      "admission_ns": {
+        "median": 0.80315,
+        "p95": 0.9186,
+        "p99": 1.23195,
+        "maximum": 1.291
+      },
+      "tick_ns": {
+        "median": 1.040125,
+        "p95": 4.74015,
+        "p99": 5.40875,
+        "maximum": 24.3567
+      },
+      "active_tick_ns": {
+        "median": 1.05055,
+        "p95": 5.09035,
+        "p99": 5.40875,
+        "maximum": 24.3567
+      }
+    },
+    "work": {
+      "arrivals_digest": "e6f148150a26c3b684f8c257f2e194b4d62d21bfe5fcc4de723f1ca644ca3f09",
+      "arrived_members": 2000,
+      "ending_movement_backlog": 0,
+      "first_empty_movement_tick": 200,
+      "maximum_movement_backlog": 2000,
+      "planning_and_tick_work": {
+        "largest_proposal_route_nodes": 366,
+        "proposal_candidates": 21680,
+        "proposal_route_nodes": 69200,
+        "proposal_route_searches": 500,
+        "shared_routing": {
+          "fallback_nodes": 0,
+          "fallback_searches": 0,
+          "inbound_orders_examined": 0,
+          "local_nodes": 12000,
+          "local_searches": 300,
+          "shared_nodes": 57200,
+          "shared_routes": 2000,
+          "shared_searches": 200
+        },
+        "tick_route_nodes": 0,
+        "tick_route_searches": 0
+      },
+      "total_planned_travel_ticks": 353960
+    },
+    "trace_sha256": "6363cfa59c1dd034511a30124d715ef35650f555c5623b0a216dda876bc82234"
+  },
+  "march-5000": {
+    "ticks": 280,
+    "active_samples": 200,
+    "before": {
+      "preview_ns": {
+        "median": 0.98855,
+        "p95": 1.14795,
+        "p99": 1.2806,
+        "maximum": 1.8441
+      },
+      "admission_ns": {
+        "median": 0.97015,
+        "p95": 1.141,
+        "p99": 1.21375,
+        "maximum": 1.852
+      },
+      "tick_ns": {
+        "median": 1.118425,
+        "p95": 5.4031,
+        "p99": 7.0147,
+        "maximum": 9.318
+      },
+      "active_tick_ns": {
+        "median": 1.28585,
+        "p95": 5.78955,
+        "p99": 7.0147,
+        "maximum": 9.318
+      }
+    },
+    "after": {
+      "preview_ns": {
+        "median": 0.8015,
+        "p95": 0.895,
+        "p99": 0.9231,
+        "maximum": 1.0215
+      },
+      "admission_ns": {
+        "median": 0.777325,
+        "p95": 0.88015,
+        "p99": 0.92375,
+        "maximum": 1.0858
+      },
+      "tick_ns": {
+        "median": 1.04075,
+        "p95": 4.4775,
+        "p99": 4.98965,
+        "maximum": 7.4846
+      },
+      "active_tick_ns": {
+        "median": 1.052825,
+        "p95": 4.85775,
+        "p99": 4.98965,
+        "maximum": 7.4846
+      }
+    },
+    "work": {
+      "arrivals_digest": "e6f148150a26c3b684f8c257f2e194b4d62d21bfe5fcc4de723f1ca644ca3f09",
+      "arrived_members": 2000,
+      "ending_movement_backlog": 0,
+      "first_empty_movement_tick": 200,
+      "maximum_movement_backlog": 2000,
+      "planning_and_tick_work": {
+        "largest_proposal_route_nodes": 366,
+        "proposal_candidates": 21680,
+        "proposal_route_nodes": 69200,
+        "proposal_route_searches": 500,
+        "shared_routing": {
+          "fallback_nodes": 0,
+          "fallback_searches": 0,
+          "inbound_orders_examined": 0,
+          "local_nodes": 12000,
+          "local_searches": 300,
+          "shared_nodes": 57200,
+          "shared_routes": 2000,
+          "shared_searches": 200
+        },
+        "tick_route_nodes": 0,
+        "tick_route_searches": 0
+      },
+      "total_planned_travel_ticks": 353960
+    },
+    "trace_sha256": "7a2aa962ce35585bd5f3416d4f4d5e5a6d29545cb8583b3cd9ce4e4efa76d40f"
+  },
+  "AI-A": {
+    "before": {
+      "total_ns": {
+        "median": 1.1766,
+        "p95": 2.9451,
+        "p99": 4.0336,
+        "maximum": 4.6437
+      },
+      "topology_ns": {
+        "median": 0.0,
+        "p95": 0.0,
+        "p99": 1.1336,
+        "maximum": 1.526
+      },
+      "offensive_ns": {
+        "median": 0.3137,
+        "p95": 1.3516,
+        "p99": 1.4471,
+        "maximum": 1.8538
+      },
+      "defence_ns": {
+        "median": 0.4597,
+        "p95": 0.8754,
+        "p99": 1.1191,
+        "maximum": 1.4606
+      },
+      "ai_ns": {
+        "median": 0.0002,
+        "p95": 0.2081,
+        "p99": 0.5638,
+        "maximum": 1.8622
+      },
+      "movement_ns": {
+        "median": 0.0083,
+        "p95": 0.0994,
+        "p99": 0.136,
+        "maximum": 0.1828
+      },
+      "combat_ns": {
+        "median": 0.0001,
+        "p95": 0.0391,
+        "p99": 0.1517,
+        "maximum": 0.2408
+      },
+      "army_ns": {
+        "median": 0.0009,
+        "p95": 0.0043,
+        "p99": 0.0125,
+        "maximum": 0.027
+      }
+    },
+    "after": {
+      "total_ns": {
+        "median": 1.0956,
+        "p95": 2.7477,
+        "p99": 3.8264,
+        "maximum": 4.5165
+      },
+      "topology_ns": {
+        "median": 0.0,
+        "p95": 0.0,
+        "p99": 1.0731,
+        "maximum": 1.2879
+      },
+      "offensive_ns": {
+        "median": 0.2769,
+        "p95": 1.316,
+        "p99": 1.3979,
+        "maximum": 1.4924
+      },
+      "defence_ns": {
+        "median": 0.4424,
+        "p95": 0.7724,
+        "p99": 0.9063,
+        "maximum": 1.0694
+      },
+      "ai_ns": {
+        "median": 0.0002,
+        "p95": 0.1834,
+        "p99": 0.447,
+        "maximum": 1.7949
+      },
+      "movement_ns": {
+        "median": 0.008,
+        "p95": 0.0939,
+        "p99": 0.13,
+        "maximum": 0.1658
+      },
+      "combat_ns": {
+        "median": 0.0001,
+        "p95": 0.0354,
+        "p99": 0.1398,
+        "maximum": 0.293
+      },
+      "army_ns": {
+        "median": 0.0009,
+        "p95": 0.003,
+        "p99": 0.0114,
+        "maximum": 0.0133
+      }
+    },
+    "ticks": 384,
+    "work": {
+      "searches": 899,
+      "nodes": 8629,
+      "projections": 50,
+      "offensive_reviews": 361,
+      "defensive_reviews": 535,
+      "army_reviews": 158
+    },
+    "trace_sha256": "fc97f4f810465de53926b88ca618733a37e3149a62af31aa4155694537a33f9f"
+  },
+  "AI-B": {
+    "before": {
+      "total_ns": {
+        "median": 0.9596,
+        "p95": 2.7783,
+        "p99": 3.5502,
+        "maximum": 4.2675
+      },
+      "topology_ns": {
+        "median": 0.0,
+        "p95": 0.0,
+        "p99": 1.2129,
+        "maximum": 2.225
+      },
+      "offensive_ns": {
+        "median": 0.1625,
+        "p95": 0.7647,
+        "p99": 0.8723,
+        "maximum": 0.9192
+      },
+      "defence_ns": {
+        "median": 0.4626,
+        "p95": 0.7107,
+        "p99": 0.8437,
+        "maximum": 2.3342
+      },
+      "ai_ns": {
+        "median": 0.0002,
+        "p95": 0.1602,
+        "p99": 0.3303,
+        "maximum": 2.3056
+      },
+      "movement_ns": {
+        "median": 0.0057,
+        "p95": 0.0638,
+        "p99": 0.1415,
+        "maximum": 0.1858
+      },
+      "combat_ns": {
+        "median": 0.0001,
+        "p95": 0.0209,
+        "p99": 0.0361,
+        "maximum": 0.142
+      },
+      "army_ns": {
+        "median": 0.0001,
+        "p95": 0.0032,
+        "p99": 0.0126,
+        "maximum": 0.0221
+      }
+    },
+    "after": {
+      "total_ns": {
+        "median": 0.9533,
+        "p95": 2.6811,
+        "p99": 3.465,
+        "maximum": 4.885
+      },
+      "topology_ns": {
+        "median": 0.0,
+        "p95": 0.0,
+        "p99": 1.1752,
+        "maximum": 1.4355
+      },
+      "offensive_ns": {
+        "median": 0.1621,
+        "p95": 0.7628,
+        "p99": 0.8545,
+        "maximum": 0.9085
+      },
+      "defence_ns": {
+        "median": 0.4577,
+        "p95": 0.6994,
+        "p99": 0.835,
+        "maximum": 2.9463
+      },
+      "ai_ns": {
+        "median": 0.0002,
+        "p95": 0.159,
+        "p99": 0.3516,
+        "maximum": 2.5901
+      },
+      "movement_ns": {
+        "median": 0.0055,
+        "p95": 0.0628,
+        "p99": 0.1332,
+        "maximum": 0.2025
+      },
+      "combat_ns": {
+        "median": 0.0001,
+        "p95": 0.0196,
+        "p99": 0.0324,
+        "maximum": 0.1422
+      },
+      "army_ns": {
+        "median": 0.0001,
+        "p95": 0.003,
+        "p99": 0.0113,
+        "maximum": 0.0179
+      }
+    },
+    "ticks": 384,
+    "work": {
+      "searches": 906,
+      "nodes": 8022,
+      "projections": 53,
+      "offensive_reviews": 326,
+      "defensive_reviews": 462,
+      "army_reviews": 115
+    },
+    "trace_sha256": "e3a2eeb928f853cae1a18a8bf167265b1a895ce02673b6cc72cef0fbbd529b3b"
+  },
+  "Breakthrough": {
+    "before": {
+      "total_ns": {
+        "median": 0.0346,
+        "p95": 0.594,
+        "p99": 1.4149,
+        "maximum": 2.3957
+      },
+      "topology_ns": {
+        "median": 0.0,
+        "p95": 0.0,
+        "p99": 0.0,
+        "maximum": 0.9825
+      },
+      "offensive_ns": {
+        "median": 0.0001,
+        "p95": 0.0003,
+        "p99": 0.0004,
+        "maximum": 0.0021
+      },
+      "defence_ns": {
+        "median": 0.0001,
+        "p95": 0.5447,
+        "p99": 0.7837,
+        "maximum": 0.932
+      },
+      "ai_ns": {
+        "median": 0.0001,
+        "p95": 0.0002,
+        "p99": 0.0003,
+        "maximum": 0.0016
+      },
+      "movement_ns": {
+        "median": 0.0008,
+        "p95": 0.0082,
+        "p99": 0.0212,
+        "maximum": 0.0446
+      },
+      "combat_ns": {
+        "median": 0.0001,
+        "p95": 0.0002,
+        "p99": 0.0187,
+        "maximum": 0.0458
+      },
+      "army_ns": {
+        "median": 0.0001,
+        "p95": 0.0001,
+        "p99": 0.0002,
+        "maximum": 0.0015
+      }
+    },
+    "after": {
+      "total_ns": {
+        "median": 0.0227,
+        "p95": 0.5186,
+        "p99": 1.2249,
+        "maximum": 1.7434
+      },
+      "topology_ns": {
+        "median": 0.0,
+        "p95": 0.0,
+        "p99": 0.0,
+        "maximum": 0.5912
+      },
+      "offensive_ns": {
+        "median": 0.0001,
+        "p95": 0.0003,
+        "p99": 0.0004,
+        "maximum": 0.0016
+      },
+      "defence_ns": {
+        "median": 0.0001,
+        "p95": 0.4915,
+        "p99": 0.5674,
+        "maximum": 0.7994
+      },
+      "ai_ns": {
+        "median": 0.0,
+        "p95": 0.0002,
+        "p99": 0.0002,
+        "maximum": 0.0011
+      },
+      "movement_ns": {
+        "median": 0.0006,
+        "p95": 0.0074,
+        "p99": 0.0192,
+        "maximum": 0.0355
+      },
+      "combat_ns": {
+        "median": 0.0001,
+        "p95": 0.0001,
+        "p99": 0.0159,
+        "maximum": 0.0407
+      },
+      "army_ns": {
+        "median": 0.0,
+        "p95": 0.0001,
+        "p99": 0.0002,
+        "maximum": 0.0033
+      }
+    },
+    "ticks": 288,
+    "work": {
+      "searches": 179,
+      "nodes": 3270,
+      "projections": 1,
+      "offensive_reviews": 0,
+      "defensive_reviews": 62,
+      "army_reviews": 0
+    },
+    "trace_sha256": "5b8bfcbc6ca73997c41ba0935d8f5df5eff6eaf6b63cc9dbd4a3b78f464c4e8d"
+  },
+  "Fronts-1": {
+    "before": {
+      "total_ns": {
+        "median": 0.0088,
+        "p95": 1.1377,
+        "p99": 1.9138,
+        "maximum": 3.5245
+      },
+      "topology_ns": {
+        "median": 0.0,
+        "p95": 0.0,
+        "p99": 0.0,
+        "maximum": 0.969
+      },
+      "offensive_ns": {
+        "median": 0.0001,
+        "p95": 0.703,
+        "p99": 0.8868,
+        "maximum": 1.2755
+      },
+      "defence_ns": {
+        "median": 0.0001,
+        "p95": 0.354,
+        "p99": 0.4641,
+        "maximum": 0.6045
+      },
+      "ai_ns": {
+        "median": 0.0001,
+        "p95": 0.0003,
+        "p99": 0.0005,
+        "maximum": 0.0039
+      },
+      "movement_ns": {
+        "median": 0.0013,
+        "p95": 0.0149,
+        "p99": 0.0245,
+        "maximum": 0.0423
+      },
+      "combat_ns": {
+        "median": 0.0001,
+        "p95": 0.0002,
+        "p99": 0.0198,
+        "maximum": 0.1318
+      },
+      "army_ns": {
+        "median": 0.0001,
+        "p95": 0.0001,
+        "p99": 0.0004,
+        "maximum": 0.0019
+      }
+    },
+    "after": {
+      "total_ns": {
+        "median": 0.0058,
+        "p95": 0.8438,
+        "p99": 1.7162,
+        "maximum": 2.3718
+      },
+      "topology_ns": {
+        "median": 0.0,
+        "p95": 0.0,
+        "p99": 0.0,
+        "maximum": 0.7551
+      },
+      "offensive_ns": {
+        "median": 0.0001,
+        "p95": 0.5516,
+        "p99": 0.7437,
+        "maximum": 1.03
+      },
+      "defence_ns": {
+        "median": 0.0001,
+        "p95": 0.2916,
+        "p99": 0.3135,
+        "maximum": 0.44
+      },
+      "ai_ns": {
+        "median": 0.0001,
+        "p95": 0.0002,
+        "p99": 0.0002,
+        "maximum": 0.0011
+      },
+      "movement_ns": {
+        "median": 0.0013,
+        "p95": 0.0115,
+        "p99": 0.019,
+        "maximum": 0.0255
+      },
+      "combat_ns": {
+        "median": 0.0,
+        "p95": 0.0001,
+        "p99": 0.0153,
+        "maximum": 0.0549
+      },
+      "army_ns": {
+        "median": 0.0,
+        "p95": 0.0001,
+        "p99": 0.0002,
+        "maximum": 0.0006
+      }
+    },
+    "ticks": 384,
+    "work": {
+      "searches": 218,
+      "nodes": 3854,
+      "projections": 1,
+      "offensive_reviews": 111,
+      "defensive_reviews": 70,
+      "army_reviews": 0
+    },
+    "trace_sha256": "a1fff292ab27a53623f92a6f36eedff5fd2f5cbfd84fb4dcb3e305cd57479c89"
+  },
+  "Fronts-3": {
+    "before": {
+      "total_ns": {
+        "median": 0.386,
+        "p95": 3.9805,
+        "p99": 4.9918,
+        "maximum": 6.5632
+      },
+      "topology_ns": {
+        "median": 0.0,
+        "p95": 1.0588,
+        "p99": 1.9215,
+        "maximum": 2.2926
+      },
+      "offensive_ns": {
+        "median": 0.0002,
+        "p95": 1.4701,
+        "p99": 1.6711,
+        "maximum": 1.8077
+      },
+      "defence_ns": {
+        "median": 0.0003,
+        "p95": 0.965,
+        "p99": 1.0639,
+        "maximum": 1.4582
+      },
+      "ai_ns": {
+        "median": 0.0001,
+        "p95": 0.0002,
+        "p99": 0.0003,
+        "maximum": 0.0015
+      },
+      "movement_ns": {
+        "median": 0.0051,
+        "p95": 0.0877,
+        "p99": 0.1578,
+        "maximum": 0.2433
+      },
+      "combat_ns": {
+        "median": 0.0001,
+        "p95": 0.0002,
+        "p99": 0.019,
+        "maximum": 0.0823
+      },
+      "army_ns": {
+        "median": 0.0001,
+        "p95": 0.0003,
+        "p99": 0.0006,
+        "maximum": 0.0011
+      }
+    },
+    "after": {
+      "total_ns": {
+        "median": 0.3811,
+        "p95": 3.836,
+        "p99": 4.7478,
+        "maximum": 5.9238
+      },
+      "topology_ns": {
+        "median": 0.0,
+        "p95": 0.9103,
+        "p99": 1.8264,
+        "maximum": 2.2689
+      },
+      "offensive_ns": {
+        "median": 0.0002,
+        "p95": 1.4719,
+        "p99": 1.6508,
+        "maximum": 1.7107
+      },
+      "defence_ns": {
+        "median": 0.0003,
+        "p95": 0.9562,
+        "p99": 1.0394,
+        "maximum": 1.0725
+      },
+      "ai_ns": {
+        "median": 0.0001,
+        "p95": 0.0002,
+        "p99": 0.0003,
+        "maximum": 0.0016
+      },
+      "movement_ns": {
+        "median": 0.0049,
+        "p95": 0.0845,
+        "p99": 0.1526,
+        "maximum": 0.2157
+      },
+      "combat_ns": {
+        "median": 0.0001,
+        "p95": 0.0002,
+        "p99": 0.0203,
+        "maximum": 0.1007
+      },
+      "army_ns": {
+        "median": 0.0001,
+        "p95": 0.0003,
+        "p99": 0.0006,
+        "maximum": 0.001
+      }
+    },
+    "ticks": 384,
+    "work": {
+      "searches": 1245,
+      "nodes": 17402,
+      "projections": 40,
+      "offensive_reviews": 415,
+      "defensive_reviews": 430,
+      "army_reviews": 0
+    },
+    "trace_sha256": "5f2453064f5720bbaedb0d4d2d17691e108e61355bdf3f6f3ca24c35eff4fba2"
+  },
+  "Fronts-5": {
+    "before": {
+      "total_ns": {
+        "median": 1.1733,
+        "p95": 5.2984,
+        "p99": 6.864,
+        "maximum": 8.7781
+      },
+      "topology_ns": {
+        "median": 0.0,
+        "p95": 1.9077,
+        "p99": 2.7503,
+        "maximum": 4.0693
+      },
+      "offensive_ns": {
+        "median": 0.3471,
+        "p95": 1.8823,
+        "p99": 2.1327,
+        "maximum": 2.5143
+      },
+      "defence_ns": {
+        "median": 0.5996,
+        "p95": 1.4367,
+        "p99": 1.7737,
+        "maximum": 2.1111
+      },
+      "ai_ns": {
+        "median": 0.0002,
+        "p95": 0.0004,
+        "p99": 0.0006,
+        "maximum": 0.0032
+      },
+      "movement_ns": {
+        "median": 0.0098,
+        "p95": 0.1435,
+        "p99": 0.223,
+        "maximum": 0.3846
+      },
+      "combat_ns": {
+        "median": 0.0001,
+        "p95": 0.0004,
+        "p99": 0.0275,
+        "maximum": 0.11
+      },
+      "army_ns": {
+        "median": 0.0001,
+        "p95": 0.0006,
+        "p99": 0.001,
+        "maximum": 0.002
+      }
+    },
+    "after": {
+      "total_ns": {
+        "median": 1.0943,
+        "p95": 5.0353,
+        "p99": 6.1505,
+        "maximum": 7.2484
+      },
+      "topology_ns": {
+        "median": 0.0,
+        "p95": 1.8331,
+        "p99": 2.4693,
+        "maximum": 3.3606
+      },
+      "offensive_ns": {
+        "median": 0.3073,
+        "p95": 1.7735,
+        "p99": 2.021,
+        "maximum": 2.3702
+      },
+      "defence_ns": {
+        "median": 0.551,
+        "p95": 1.2649,
+        "p99": 1.6553,
+        "maximum": 1.8117
+      },
+      "ai_ns": {
+        "median": 0.0001,
+        "p95": 0.0002,
+        "p99": 0.0005,
+        "maximum": 0.0071
+      },
+      "movement_ns": {
+        "median": 0.0087,
+        "p95": 0.1399,
+        "p99": 0.2153,
+        "maximum": 0.3255
+      },
+      "combat_ns": {
+        "median": 0.0001,
+        "p95": 0.0002,
+        "p99": 0.0193,
+        "maximum": 0.1504
+      },
+      "army_ns": {
+        "median": 0.0001,
+        "p95": 0.0005,
+        "p99": 0.0008,
+        "maximum": 0.0019
+      }
+    },
+    "ticks": 384,
+    "work": {
+      "searches": 1767,
+      "nodes": 23925,
+      "projections": 83,
+      "offensive_reviews": 707,
+      "defensive_reviews": 751,
+      "army_reviews": 0
+    },
+    "trace_sha256": "fc0a1fd6a46fd140eb55b6946d0130f8a80cb4f705d61b897ca5998049e3569d"
+  },
+  "Milan": {
+    "before": {
+      "total_ns": {
+        "median": 1.4014,
+        "p95": 4.3339,
+        "p99": 6.3633,
+        "maximum": 7.5578
+      },
+      "topology_ns": {
+        "median": 0.0,
+        "p95": 1.7153,
+        "p99": 2.7198,
+        "maximum": 3.5975
+      },
+      "offensive_ns": {
+        "median": 0.4017,
+        "p95": 1.8891,
+        "p99": 2.2633,
+        "maximum": 2.9887
+      },
+      "defence_ns": {
+        "median": 0.5374,
+        "p95": 0.8128,
+        "p99": 0.8765,
+        "maximum": 1.0829
+      },
+      "ai_ns": {
+        "median": 0.0003,
+        "p95": 0.2173,
+        "p99": 0.2296,
+        "maximum": 0.2894
+      },
+      "movement_ns": {
+        "median": 0.0045,
+        "p95": 0.1357,
+        "p99": 0.2091,
+        "maximum": 0.2851
+      },
+      "combat_ns": {
+        "median": 0.0001,
+        "p95": 0.0519,
+        "p99": 0.2408,
+        "maximum": 0.3578
+      },
+      "army_ns": {
+        "median": 0.0001,
+        "p95": 0.0249,
+        "p99": 0.0374,
+        "maximum": 0.0545
+      }
+    },
+    "after": {
+      "total_ns": {
+        "median": 1.3695,
+        "p95": 4.2245,
+        "p99": 5.8994,
+        "maximum": 9.8642
+      },
+      "topology_ns": {
+        "median": 0.0,
+        "p95": 1.5917,
+        "p99": 2.6557,
+        "maximum": 4.6728
+      },
+      "offensive_ns": {
+        "median": 0.3904,
+        "p95": 1.8108,
+        "p99": 2.1696,
+        "maximum": 2.9921
+      },
+      "defence_ns": {
+        "median": 0.5237,
+        "p95": 0.7922,
+        "p99": 0.9368,
+        "maximum": 1.3114
+      },
+      "ai_ns": {
+        "median": 0.0002,
+        "p95": 0.2146,
+        "p99": 0.2265,
+        "maximum": 0.2896
+      },
+      "movement_ns": {
+        "median": 0.0043,
+        "p95": 0.1326,
+        "p99": 0.2259,
+        "maximum": 0.3374
+      },
+      "combat_ns": {
+        "median": 0.0001,
+        "p95": 0.0483,
+        "p99": 0.2301,
+        "maximum": 0.3455
+      },
+      "army_ns": {
+        "median": 0.0001,
+        "p95": 0.0241,
+        "p99": 0.0342,
+        "maximum": 0.0419
+      }
+    },
+    "ticks": 380,
+    "work": {
+      "searches": 975,
+      "nodes": 10961,
+      "projections": 98,
+      "offensive_reviews": 538,
+      "defensive_reviews": 485,
+      "army_reviews": 132
+    },
+    "trace_sha256": "0d5944b1ae17546ede370f4d62d13c44b6cfb46999e6fc901d15a31ee6c98fbf"
+  },
+  "Rejoin": {
+    "before": {
+      "total_ns": {
+        "median": 1.972,
+        "p95": 5.5324,
+        "p99": 8.8796,
+        "maximum": 12.221
+      },
+      "topology_ns": {
+        "median": 0.0,
+        "p95": 1.6945,
+        "p99": 4.9608,
+        "maximum": 7.4006
+      },
+      "offensive_ns": {
+        "median": 0.6618,
+        "p95": 2.0854,
+        "p99": 2.6167,
+        "maximum": 3.7961
+      },
+      "defence_ns": {
+        "median": 0.8557,
+        "p95": 1.1279,
+        "p99": 1.3537,
+        "maximum": 1.8205
+      },
+      "ai_ns": {
+        "median": 0.0009,
+        "p95": 0.2728,
+        "p99": 0.3338,
+        "maximum": 0.4911
+      },
+      "movement_ns": {
+        "median": 0.0041,
+        "p95": 0.1369,
+        "p99": 0.3037,
+        "maximum": 0.4623
+      },
+      "combat_ns": {
+        "median": 0.0002,
+        "p95": 0.0892,
+        "p99": 0.3739,
+        "maximum": 0.5943
+      },
+      "army_ns": {
+        "median": 0.0001,
+        "p95": 0.0309,
+        "p99": 0.0489,
+        "maximum": 0.0693
+      }
+    },
+    "after": {
+      "total_ns": {
+        "median": 1.832,
+        "p95": 4.5544,
+        "p99": 8.5424,
+        "maximum": 9.2701
+      },
+      "topology_ns": {
+        "median": 0.0,
+        "p95": 1.5437,
+        "p99": 5.0225,
+        "maximum": 5.745
+      },
+      "offensive_ns": {
+        "median": 0.6083,
+        "p95": 1.9053,
+        "p99": 2.2986,
+        "maximum": 2.6943
+      },
+      "defence_ns": {
+        "median": 0.755,
+        "p95": 1.0033,
+        "p99": 1.1188,
+        "maximum": 1.4341
+      },
+      "ai_ns": {
+        "median": 0.0007,
+        "p95": 0.2512,
+        "p99": 0.2606,
+        "maximum": 0.3503
+      },
+      "movement_ns": {
+        "median": 0.0038,
+        "p95": 0.1261,
+        "p99": 0.2896,
+        "maximum": 0.4429
+      },
+      "combat_ns": {
+        "median": 0.0001,
+        "p95": 0.0841,
+        "p99": 0.3054,
+        "maximum": 0.4447
+      },
+      "army_ns": {
+        "median": 0.0001,
+        "p95": 0.0269,
+        "p99": 0.0436,
+        "maximum": 0.0478
+      }
+    },
+    "ticks": 282,
+    "work": {
+      "searches": 649,
+      "nodes": 5368,
+      "projections": 72,
+      "offensive_reviews": 563,
+      "defensive_reviews": 460,
+      "army_reviews": 103
+    },
+    "trace_sha256": "2b0e9a46450260ac33f4c34b2db3d6a532660d0da16166c63624fcbe38626b74"
+  },
+  "Synthetic-1025-5": {
+    "before": {
+      "total_ns": {
+        "median": 0.13,
+        "p95": 2.211,
+        "p99": 6.342,
+        "maximum": 15.4887
+      },
+      "topology_ns": {
+        "median": 0.0,
+        "p95": 0.0,
+        "p99": 2.4789,
+        "maximum": 4.2033
+      },
+      "offensive_ns": {
+        "median": 0.0002,
+        "p95": 0.8982,
+        "p99": 1.2502,
+        "maximum": 1.8739
+      },
+      "defence_ns": {
+        "median": 0.0002,
+        "p95": 1.2733,
+        "p99": 1.6057,
+        "maximum": 1.6942
+      },
+      "ai_ns": {
+        "median": 0.025,
+        "p95": 0.0713,
+        "p99": 0.0898,
+        "maximum": 0.1203
+      },
+      "movement_ns": {
+        "median": 0.0067,
+        "p95": 0.1378,
+        "p99": 0.2307,
+        "maximum": 0.671
+      },
+      "combat_ns": {
+        "median": 0.0002,
+        "p95": 0.0834,
+        "p99": 0.5226,
+        "maximum": 0.7342
+      },
+      "army_ns": {
+        "median": 0.0001,
+        "p95": 0.0003,
+        "p99": 0.0011,
+        "maximum": 0.0016
+      }
+    },
+    "after": {
+      "total_ns": {
+        "median": 0.1118,
+        "p95": 1.8343,
+        "p99": 4.6625,
+        "maximum": 10.0985
+      },
+      "topology_ns": {
+        "median": 0.0,
+        "p95": 0.0,
+        "p99": 2.2344,
+        "maximum": 2.6393
+      },
+      "offensive_ns": {
+        "median": 0.0001,
+        "p95": 0.824,
+        "p99": 0.8975,
+        "maximum": 0.9821
+      },
+      "defence_ns": {
+        "median": 0.0002,
+        "p95": 0.9173,
+        "p99": 1.0751,
+        "maximum": 1.0935
+      },
+      "ai_ns": {
+        "median": 0.0219,
+        "p95": 0.0551,
+        "p99": 0.068,
+        "maximum": 0.0792
+      },
+      "movement_ns": {
+        "median": 0.0056,
+        "p95": 0.1242,
+        "p99": 0.1578,
+        "maximum": 0.3493
+      },
+      "combat_ns": {
+        "median": 0.0001,
+        "p95": 0.0698,
+        "p99": 0.4382,
+        "maximum": 0.6541
+      },
+      "army_ns": {
+        "median": 0.0001,
+        "p95": 0.0002,
+        "p99": 0.0008,
+        "maximum": 0.0012
+      }
+    },
+    "ticks": 192,
+    "work": {
+      "searches": 75,
+      "nodes": 4213,
+      "projections": 15,
+      "offensive_reviews": 262,
+      "defensive_reviews": 278,
+      "army_reviews": 0
+    },
+    "trace_sha256": "983fcc6ffb75be4849baf9adcc57902476807df3405619fbbeec2b6c250546f7"
+  },
+  "Synthetic-5125-12": {
+    "before": {
+      "total_ns": {
+        "median": 0.3245,
+        "p95": 5.2603,
+        "p99": 14.1647,
+        "maximum": 60.8482
+      },
+      "topology_ns": {
+        "median": 0.0,
+        "p95": 0.0,
+        "p99": 6.3707,
+        "maximum": 7.6174
+      },
+      "offensive_ns": {
+        "median": 0.0002,
+        "p95": 2.3012,
+        "p99": 2.6262,
+        "maximum": 3.01
+      },
+      "defence_ns": {
+        "median": 0.0002,
+        "p95": 2.6498,
+        "p99": 3.1873,
+        "maximum": 3.6211
+      },
+      "ai_ns": {
+        "median": 0.0259,
+        "p95": 0.0684,
+        "p99": 0.0914,
+        "maximum": 0.1081
+      },
+      "movement_ns": {
+        "median": 0.0162,
+        "p95": 0.7554,
+        "p99": 0.853,
+        "maximum": 2.3803
+      },
+      "combat_ns": {
+        "median": 0.0004,
+        "p95": 0.3813,
+        "p99": 2.6682,
+        "maximum": 5.2567
+      },
+      "army_ns": {
+        "median": 0.0001,
+        "p95": 0.0005,
+        "p99": 0.0017,
+        "maximum": 0.0028
+      }
+    },
+    "after": {
+      "total_ns": {
+        "median": 0.3119,
+        "p95": 5.0623,
+        "p99": 12.2511,
+        "maximum": 55.4736
+      },
+      "topology_ns": {
+        "median": 0.0,
+        "p95": 0.0,
+        "p99": 5.5355,
+        "maximum": 6.5026
+      },
+      "offensive_ns": {
+        "median": 0.0002,
+        "p95": 2.2389,
+        "p99": 2.4591,
+        "maximum": 2.8518
+      },
+      "defence_ns": {
+        "median": 0.0002,
+        "p95": 2.5866,
+        "p99": 2.7832,
+        "maximum": 3.3974
+      },
+      "ai_ns": {
+        "median": 0.0204,
+        "p95": 0.0607,
+        "p99": 0.0792,
+        "maximum": 0.1116
+      },
+      "movement_ns": {
+        "median": 0.0156,
+        "p95": 0.747,
+        "p99": 0.8295,
+        "maximum": 2.1516
+      },
+      "combat_ns": {
+        "median": 0.0004,
+        "p95": 0.361,
+        "p99": 2.585,
+        "maximum": 3.9085
+      },
+      "army_ns": {
+        "median": 0.0001,
+        "p95": 0.0004,
+        "p99": 0.0017,
+        "maximum": 0.0024
+      }
+    },
+    "ticks": 192,
+    "work": {
+      "searches": 180,
+      "nodes": 20109,
+      "projections": 36,
+      "offensive_reviews": 626,
+      "defensive_reviews": 654,
+      "army_reviews": 0
+    },
+    "trace_sha256": "f058f3b4f01868cc9b9fee58c242b1f3c8d02078d1e04fda849c35ee5754f925"
+  },
+  "V3-AI-A": {
+    "before": {
+      "total_ns": {
+        "median": 0.882,
+        "p95": 2.661,
+        "p99": 3.795,
+        "maximum": 5.4834
+      },
+      "topology_ns": {
+        "median": 0.0,
+        "p95": 0.0,
+        "p99": 1.1047,
+        "maximum": 1.6543
+      },
+      "offensive_ns": {
+        "median": 0.2276,
+        "p95": 0.9825,
+        "p99": 1.0579,
+        "maximum": 1.4967
+      },
+      "defence_ns": {
+        "median": 0.3731,
+        "p95": 0.4518,
+        "p99": 0.5086,
+        "maximum": 0.5768
+      },
+      "ai_ns": {
+        "median": 0.0002,
+        "p95": 0.1319,
+        "p99": 0.2879,
+        "maximum": 2.9082
+      },
+      "movement_ns": {
+        "median": 0.0038,
+        "p95": 0.064,
+        "p99": 0.1204,
+        "maximum": 0.1952
+      },
+      "combat_ns": {
+        "median": 0.0001,
+        "p95": 0.0298,
+        "p99": 0.0532,
+        "maximum": 0.1684
+      },
+      "army_ns": {
+        "median": 0.0001,
+        "p95": 0.0023,
+        "p99": 0.0192,
+        "maximum": 0.0361
+      }
+    },
+    "after": {
+      "total_ns": {
+        "median": 0.8621,
+        "p95": 2.4931,
+        "p99": 3.3359,
+        "maximum": 4.1342
+      },
+      "topology_ns": {
+        "median": 0.0,
+        "p95": 0.0,
+        "p99": 1.07,
+        "maximum": 1.3053
+      },
+      "offensive_ns": {
+        "median": 0.2188,
+        "p95": 0.9495,
+        "p99": 0.9826,
+        "maximum": 1.3101
+      },
+      "defence_ns": {
+        "median": 0.3586,
+        "p95": 0.4233,
+        "p99": 0.4391,
+        "maximum": 0.597
+      },
+      "ai_ns": {
+        "median": 0.0002,
+        "p95": 0.1277,
+        "p99": 0.247,
+        "maximum": 2.944
+      },
+      "movement_ns": {
+        "median": 0.0037,
+        "p95": 0.0602,
+        "p99": 0.1019,
+        "maximum": 0.1694
+      },
+      "combat_ns": {
+        "median": 0.0001,
+        "p95": 0.0261,
+        "p99": 0.0455,
+        "maximum": 0.1714
+      },
+      "army_ns": {
+        "median": 0.0001,
+        "p95": 0.0019,
+        "p99": 0.0173,
+        "maximum": 0.0236
+      }
+    },
+    "ticks": 384,
+    "work": {
+      "searches": 606,
+      "nodes": 8793,
+      "projections": 27,
+      "offensive_reviews": 265,
+      "defensive_reviews": 241,
+      "army_reviews": 89
+    },
+    "trace_sha256": "90460885f6d874dfbaef18169f6f995cdee3eb8bdc86f41661603636d21ce691"
+  },
+  "V3-AI-B": {
+    "before": {
+      "total_ns": {
+        "median": 0.5511,
+        "p95": 2.302,
+        "p99": 3.2204,
+        "maximum": 5.2572
+      },
+      "topology_ns": {
+        "median": 0.0,
+        "p95": 0.0,
+        "p99": 1.1585,
+        "maximum": 1.5415
+      },
+      "offensive_ns": {
+        "median": 0.1966,
+        "p95": 0.7161,
+        "p99": 0.9848,
+        "maximum": 1.2521
+      },
+      "defence_ns": {
+        "median": 0.0915,
+        "p95": 0.4943,
+        "p99": 0.5873,
+        "maximum": 0.6105
+      },
+      "ai_ns": {
+        "median": 0.0002,
+        "p95": 0.1544,
+        "p99": 0.2644,
+        "maximum": 1.9203
+      },
+      "movement_ns": {
+        "median": 0.0004,
+        "p95": 0.0751,
+        "p99": 0.1484,
+        "maximum": 0.2865
+      },
+      "combat_ns": {
+        "median": 0.0001,
+        "p95": 0.0002,
+        "p99": 0.0275,
+        "maximum": 0.1496
+      },
+      "army_ns": {
+        "median": 0.0001,
+        "p95": 0.002,
+        "p99": 0.0169,
+        "maximum": 0.0364
+      }
+    },
+    "after": {
+      "total_ns": {
+        "median": 0.5471,
+        "p95": 2.216,
+        "p99": 3.1687,
+        "maximum": 5.6511
+      },
+      "topology_ns": {
+        "median": 0.0,
+        "p95": 0.0,
+        "p99": 1.1626,
+        "maximum": 1.4552
+      },
+      "offensive_ns": {
+        "median": 0.195,
+        "p95": 0.7085,
+        "p99": 0.9621,
+        "maximum": 1.2157
+      },
+      "defence_ns": {
+        "median": 0.0922,
+        "p95": 0.4874,
+        "p99": 0.5661,
+        "maximum": 0.6422
+      },
+      "ai_ns": {
+        "median": 0.0002,
+        "p95": 0.1572,
+        "p99": 0.2453,
+        "maximum": 1.5562
+      },
+      "movement_ns": {
+        "median": 0.0004,
+        "p95": 0.0748,
+        "p99": 0.147,
+        "maximum": 0.2815
+      },
+      "combat_ns": {
+        "median": 0.0001,
+        "p95": 0.0002,
+        "p99": 0.0291,
+        "maximum": 0.1523
+      },
+      "army_ns": {
+        "median": 0.0001,
+        "p95": 0.0019,
+        "p99": 0.0169,
+        "maximum": 0.0228
+      }
+    },
+    "ticks": 384,
+    "work": {
+      "searches": 478,
+      "nodes": 6256,
+      "projections": 25,
+      "offensive_reviews": 199,
+      "defensive_reviews": 184,
+      "army_reviews": 68
+    },
+    "trace_sha256": "1283c33a2c710ed81293c2e96ce954c57a9415336648ca4201ec4f218804a9bf"
+  },
+  "V3-Dual": {
+    "before": {
+      "total_ns": {
+        "median": 1.8818,
+        "p95": 4.3698,
+        "p99": 6.532,
+        "maximum": 8.0168
+      },
+      "topology_ns": {
+        "median": 0.0,
+        "p95": 1.6966,
+        "p99": 3.0282,
+        "maximum": 3.6625
+      },
+      "offensive_ns": {
+        "median": 0.9055,
+        "p95": 1.5665,
+        "p99": 2.1026,
+        "maximum": 2.5838
+      },
+      "defence_ns": {
+        "median": 0.6214,
+        "p95": 0.8357,
+        "p99": 0.9832,
+        "maximum": 1.4302
+      },
+      "ai_ns": {
+        "median": 0.0002,
+        "p95": 0.2573,
+        "p99": 0.2807,
+        "maximum": 0.3591
+      },
+      "movement_ns": {
+        "median": 0.0057,
+        "p95": 0.1254,
+        "p99": 0.209,
+        "maximum": 0.2799
+      },
+      "combat_ns": {
+        "median": 0.0002,
+        "p95": 0.0728,
+        "p99": 0.258,
+        "maximum": 0.2977
+      },
+      "army_ns": {
+        "median": 0.0001,
+        "p95": 0.0272,
+        "p99": 0.0413,
+        "maximum": 0.0492
+      }
+    },
+    "after": {
+      "total_ns": {
+        "median": 1.887,
+        "p95": 4.5155,
+        "p99": 6.5638,
+        "maximum": 7.7062
+      },
+      "topology_ns": {
+        "median": 0.0,
+        "p95": 1.6711,
+        "p99": 2.9318,
+        "maximum": 3.6671
+      },
+      "offensive_ns": {
+        "median": 0.918,
+        "p95": 1.5674,
+        "p99": 1.96,
+        "maximum": 2.4976
+      },
+      "defence_ns": {
+        "median": 0.6258,
+        "p95": 0.8204,
+        "p99": 1.0394,
+        "maximum": 1.1477
+      },
+      "ai_ns": {
+        "median": 0.0002,
+        "p95": 0.2604,
+        "p99": 0.2734,
+        "maximum": 0.3463
+      },
+      "movement_ns": {
+        "median": 0.0057,
+        "p95": 0.1249,
+        "p99": 0.2139,
+        "maximum": 0.2904
+      },
+      "combat_ns": {
+        "median": 0.0002,
+        "p95": 0.0728,
+        "p99": 0.2623,
+        "maximum": 0.3373
+      },
+      "army_ns": {
+        "median": 0.0001,
+        "p95": 0.0275,
+        "p99": 0.0389,
+        "maximum": 0.0526
+      }
+    },
+    "ticks": 295,
+    "work": {
+      "searches": 775,
+      "nodes": 11912,
+      "projections": 32,
+      "offensive_reviews": 290,
+      "defensive_reviews": 259,
+      "army_reviews": 98
+    },
+    "trace_sha256": "78d908f29c9827f7da4ed255ebe7c820b82b26a36c7f319e7d9706c317683e3b"
+  },
+  "V3-Reduce": {
+    "before": {
+      "total_ns": {
+        "median": 1.4125,
+        "p95": 4.9964,
+        "p99": 6.8005,
+        "maximum": 8.8475
+      },
+      "topology_ns": {
+        "median": 0.0,
+        "p95": 1.7515,
+        "p99": 2.7752,
+        "maximum": 3.1865
+      },
+      "offensive_ns": {
+        "median": 0.3882,
+        "p95": 2.0506,
+        "p99": 2.2641,
+        "maximum": 2.8999
+      },
+      "defence_ns": {
+        "median": 0.5535,
+        "p95": 0.8235,
+        "p99": 0.9474,
+        "maximum": 1.2825
+      },
+      "ai_ns": {
+        "median": 0.0002,
+        "p95": 0.2228,
+        "p99": 0.2461,
+        "maximum": 0.3012
+      },
+      "movement_ns": {
+        "median": 0.0026,
+        "p95": 0.1538,
+        "p99": 0.2528,
+        "maximum": 0.2914
+      },
+      "combat_ns": {
+        "median": 0.0001,
+        "p95": 0.0535,
+        "p99": 0.243,
+        "maximum": 0.4888
+      },
+      "army_ns": {
+        "median": 0.0001,
+        "p95": 0.0281,
+        "p99": 0.038,
+        "maximum": 0.0435
+      }
+    },
+    "after": {
+      "total_ns": {
+        "median": 1.3711,
+        "p95": 4.3572,
+        "p99": 6.3279,
+        "maximum": 7.4523
+      },
+      "topology_ns": {
+        "median": 0.0,
+        "p95": 1.5675,
+        "p99": 2.4585,
+        "maximum": 3.1893
+      },
+      "offensive_ns": {
+        "median": 0.3771,
+        "p95": 1.9611,
+        "p99": 2.1724,
+        "maximum": 2.8447
+      },
+      "defence_ns": {
+        "median": 0.5293,
+        "p95": 0.7803,
+        "p99": 0.8534,
+        "maximum": 1.0744
+      },
+      "ai_ns": {
+        "median": 0.0002,
+        "p95": 0.2144,
+        "p99": 0.223,
+        "maximum": 0.2765
+      },
+      "movement_ns": {
+        "median": 0.0026,
+        "p95": 0.1411,
+        "p99": 0.2368,
+        "maximum": 0.2676
+      },
+      "combat_ns": {
+        "median": 0.0001,
+        "p95": 0.0476,
+        "p99": 0.2236,
+        "maximum": 0.3011
+      },
+      "army_ns": {
+        "median": 0.0001,
+        "p95": 0.026,
+        "p99": 0.0337,
+        "maximum": 0.0415
+      }
+    },
+    "ticks": 282,
+    "work": {
+      "searches": 656,
+      "nodes": 9102,
+      "projections": 65,
+      "offensive_reviews": 375,
+      "defensive_reviews": 324,
+      "army_reviews": 70
+    },
+    "trace_sha256": "1712b69629f13922da2bd080cc11f835595d20d1815fdc9b1d5d4373a10b3c9f"
+  },
+  "V3-Rejoin": {
+    "before": {
+      "total_ns": {
+        "median": 1.944,
+        "p95": 5.2988,
+        "p99": 8.7651,
+        "maximum": 12.463
+      },
+      "topology_ns": {
+        "median": 0.0,
+        "p95": 1.6038,
+        "p99": 5.2094,
+        "maximum": 7.8684
+      },
+      "offensive_ns": {
+        "median": 0.7021,
+        "p95": 1.9794,
+        "p99": 2.4538,
+        "maximum": 2.6114
+      },
+      "defence_ns": {
+        "median": 0.79,
+        "p95": 1.0476,
+        "p99": 1.1986,
+        "maximum": 1.5179
+      },
+      "ai_ns": {
+        "median": 0.0008,
+        "p95": 0.2557,
+        "p99": 0.283,
+        "maximum": 0.3907
+      },
+      "movement_ns": {
+        "median": 0.0039,
+        "p95": 0.1782,
+        "p99": 0.2957,
+        "maximum": 0.466
+      },
+      "combat_ns": {
+        "median": 0.0002,
+        "p95": 0.0827,
+        "p99": 0.3121,
+        "maximum": 0.4428
+      },
+      "army_ns": {
+        "median": 0.0001,
+        "p95": 0.027,
+        "p99": 0.045,
+        "maximum": 0.0818
+      }
+    },
+    "after": {
+      "total_ns": {
+        "median": 1.8755,
+        "p95": 4.8284,
+        "p99": 8.193,
+        "maximum": 12.2905
+      },
+      "topology_ns": {
+        "median": 0.0,
+        "p95": 1.5429,
+        "p99": 4.4877,
+        "maximum": 7.3612
+      },
+      "offensive_ns": {
+        "median": 0.6862,
+        "p95": 1.9059,
+        "p99": 2.2848,
+        "maximum": 2.8635
+      },
+      "defence_ns": {
+        "median": 0.7667,
+        "p95": 1.0103,
+        "p99": 1.0558,
+        "maximum": 1.3536
+      },
+      "ai_ns": {
+        "median": 0.0004,
+        "p95": 0.2532,
+        "p99": 0.2624,
+        "maximum": 0.3289
+      },
+      "movement_ns": {
+        "median": 0.0039,
+        "p95": 0.1605,
+        "p99": 0.2856,
+        "maximum": 0.4354
+      },
+      "combat_ns": {
+        "median": 0.0001,
+        "p95": 0.0831,
+        "p99": 0.3134,
+        "maximum": 0.4367
+      },
+      "army_ns": {
+        "median": 0.0001,
+        "p95": 0.0264,
+        "p99": 0.0432,
+        "maximum": 0.0554
+      }
+    },
+    "ticks": 282,
+    "work": {
+      "searches": 671,
+      "nodes": 6904,
+      "projections": 72,
+      "offensive_reviews": 563,
+      "defensive_reviews": 462,
+      "army_reviews": 103
+    },
+    "trace_sha256": "48fe801ee44f3471747167d30a1fcbe04eb4b489d91900627e610c74c27b5f7c"
+  },
+  "V31-AI-A": {
+    "before": {
+      "total_ns": {
+        "median": 0.2556,
+        "p95": 2.1297,
+        "p99": 3.6163,
+        "maximum": 4.4828
+      },
+      "topology_ns": {
+        "median": 0.0,
+        "p95": 0.0,
+        "p99": 0.9156,
+        "maximum": 1.6484
+      },
+      "offensive_ns": {
+        "median": 0.0002,
+        "p95": 0.6909,
+        "p99": 0.9653,
+        "maximum": 1.4272
+      },
+      "defence_ns": {
+        "median": 0.0759,
+        "p95": 0.4943,
+        "p99": 0.7084,
+        "maximum": 3.0071
+      },
+      "ai_ns": {
+        "median": 0.0002,
+        "p95": 0.1473,
+        "p99": 0.2304,
+        "maximum": 2.3061
+      },
+      "movement_ns": {
+        "median": 0.0007,
+        "p95": 0.0491,
+        "p99": 0.0921,
+        "maximum": 0.1153
+      },
+      "combat_ns": {
+        "median": 0.0001,
+        "p95": 0.027,
+        "p99": 0.0554,
+        "maximum": 0.1998
+      },
+      "army_ns": {
+        "median": 0.0001,
+        "p95": 0.002,
+        "p99": 0.0088,
+        "maximum": 0.0193
+      }
+    },
+    "after": {
+      "total_ns": {
+        "median": 0.251,
+        "p95": 2.0392,
+        "p99": 3.2097,
+        "maximum": 5.6352
+      },
+      "topology_ns": {
+        "median": 0.0,
+        "p95": 0.0,
+        "p99": 0.8341,
+        "maximum": 1.9355
+      },
+      "offensive_ns": {
+        "median": 0.0002,
+        "p95": 0.641,
+        "p99": 0.8322,
+        "maximum": 1.4174
+      },
+      "defence_ns": {
+        "median": 0.0767,
+        "p95": 0.4755,
+        "p99": 0.6782,
+        "maximum": 2.8243
+      },
+      "ai_ns": {
+        "median": 0.0002,
+        "p95": 0.1437,
+        "p99": 0.1924,
+        "maximum": 2.1803
+      },
+      "movement_ns": {
+        "median": 0.0007,
+        "p95": 0.0481,
+        "p99": 0.0857,
+        "maximum": 0.1157
+      },
+      "combat_ns": {
+        "median": 0.0001,
+        "p95": 0.025,
+        "p99": 0.0513,
+        "maximum": 0.2368
+      },
+      "army_ns": {
+        "median": 0.0001,
+        "p95": 0.0019,
+        "p99": 0.0078,
+        "maximum": 0.0183
+      }
+    },
+    "ticks": 576,
+    "work": {
+      "searches": 396,
+      "nodes": 4651,
+      "projections": 33,
+      "offensive_reviews": 148,
+      "defensive_reviews": 249,
+      "army_reviews": 102
+    },
+    "trace_sha256": "bf41c9bc498726d785e58b073984571d0648e61f5d9ecaa2f3ea02b7d6f066f2"
+  },
+  "V31-AI-B": {
+    "before": {
+      "total_ns": {
+        "median": 0.0837,
+        "p95": 1.8638,
+        "p99": 3.0743,
+        "maximum": 5.1479
+      },
+      "topology_ns": {
+        "median": 0.0,
+        "p95": 0.0,
+        "p99": 1.153,
+        "maximum": 1.528
+      },
+      "offensive_ns": {
+        "median": 0.0001,
+        "p95": 0.7011,
+        "p99": 0.8621,
+        "maximum": 1.1068
+      },
+      "defence_ns": {
+        "median": 0.0002,
+        "p95": 0.488,
+        "p99": 0.5225,
+        "maximum": 0.7246
+      },
+      "ai_ns": {
+        "median": 0.0001,
+        "p95": 0.1508,
+        "p99": 0.1785,
+        "maximum": 1.619
+      },
+      "movement_ns": {
+        "median": 0.0002,
+        "p95": 0.0415,
+        "p99": 0.1332,
+        "maximum": 0.2931
+      },
+      "combat_ns": {
+        "median": 0.0001,
+        "p95": 0.0002,
+        "p99": 0.0268,
+        "maximum": 0.1532
+      },
+      "army_ns": {
+        "median": 0.0001,
+        "p95": 0.0018,
+        "p99": 0.0163,
+        "maximum": 0.0223
+      }
+    },
+    "after": {
+      "total_ns": {
+        "median": 0.083,
+        "p95": 1.7874,
+        "p99": 3.0913,
+        "maximum": 5.0257
+      },
+      "topology_ns": {
+        "median": 0.0,
+        "p95": 0.0,
+        "p99": 1.1142,
+        "maximum": 1.5868
+      },
+      "offensive_ns": {
+        "median": 0.0001,
+        "p95": 0.6931,
+        "p99": 0.8069,
+        "maximum": 1.1373
+      },
+      "defence_ns": {
+        "median": 0.0002,
+        "p95": 0.4775,
+        "p99": 0.4975,
+        "maximum": 0.5726
+      },
+      "ai_ns": {
+        "median": 0.0001,
+        "p95": 0.1479,
+        "p99": 0.2229,
+        "maximum": 1.6034
+      },
+      "movement_ns": {
+        "median": 0.0001,
+        "p95": 0.0391,
+        "p99": 0.1311,
+        "maximum": 0.2936
+      },
+      "combat_ns": {
+        "median": 0.0001,
+        "p95": 0.0002,
+        "p99": 0.0263,
+        "maximum": 0.1681
+      },
+      "army_ns": {
+        "median": 0.0001,
+        "p95": 0.0019,
+        "p99": 0.0159,
+        "maximum": 0.0243
+      }
+    },
+    "ticks": 576,
+    "work": {
+      "searches": 478,
+      "nodes": 6256,
+      "projections": 25,
+      "offensive_reviews": 199,
+      "defensive_reviews": 199,
+      "army_reviews": 68
+    },
+    "trace_sha256": "1dfbade8101a6f5755102e1f6541dfecc5f67a05fc246d45f99b6903cf1e1a4e"
+  },
+  "intelligence_baseline-free_play-78": {
+    "authority_digest": "a4609e7fe3d8df2e3b1294b5a9f49e14bf63a8584a7d0caa8aa6dd8235705de4",
+    "before": {
+      "initial": {
+        "median_tick_ns": 0.0007,
+        "p95_tick_ns": 0.0295,
+        "p99_tick_ns": 0.0552,
+        "max_tick_ns": 1.9614
+      },
+      "settled": {
+        "median_tick_ns": 0.0007,
+        "p95_tick_ns": 0.0285,
+        "p99_tick_ns": 0.0299,
+        "max_tick_ns": 0.0334
+      }
+    },
+    "after": {
+      "initial": {
+        "median_tick_ns": 0.0005,
+        "p95_tick_ns": 0.0195,
+        "p99_tick_ns": 0.0413,
+        "max_tick_ns": 1.6766
+      },
+      "settled": {
+        "median_tick_ns": 0.0004,
+        "p95_tick_ns": 0.0179,
+        "p99_tick_ns": 0.0194,
+        "max_tick_ns": 0.0319
+      }
+    }
+  },
+  "intelligence_baseline-army_attack-81": {
+    "authority_digest": "763072bdf80543da25165d4a3d849c1d41a7e8aba4397b886115d9f7da8127d2",
+    "before": {
+      "active": {
+        "median_tick_ns": 0.0694,
+        "p95_tick_ns": 1.2745,
+        "p99_tick_ns": 2.86,
+        "max_tick_ns": 3.6515
+      }
+    },
+    "after": {
+      "active": {
+        "median_tick_ns": 0.0667,
+        "p95_tick_ns": 1.212,
+        "p99_tick_ns": 2.7404,
+        "max_tick_ns": 3.5116
+      }
+    }
+  },
+  "intelligence_baseline-synthetic-1000": {
+    "authority_digest": "6574dcfe63ee3776155d44df8cab8cb461130f68d0fe5538a77ec549f2c8c3e3",
+    "before": {
+      "initial": {
+        "median_tick_ns": 0.0003,
+        "p95_tick_ns": 0.0004,
+        "p99_tick_ns": 0.0013,
+        "max_tick_ns": 0.9476
+      },
+      "settled": {
+        "median_tick_ns": 0.0003,
+        "p95_tick_ns": 0.0005,
+        "p99_tick_ns": 0.0007,
+        "max_tick_ns": 0.0034
+      },
+      "control": {
+        "median_tick_ns": 0.0003,
+        "p95_tick_ns": 0.0008,
+        "p99_tick_ns": 0.0008,
+        "max_tick_ns": 0.0008
+      },
+      "one_move": {
+        "median_tick_ns": 0.0008,
+        "p95_tick_ns": 0.01,
+        "p99_tick_ns": 0.01,
+        "max_tick_ns": 0.01
+      }
+    },
+    "after": {
+      "initial": {
+        "median_tick_ns": 0.0005,
+        "p95_tick_ns": 0.0006,
+        "p99_tick_ns": 0.0013,
+        "max_tick_ns": 1.0736
+      },
+      "settled": {
+        "median_tick_ns": 0.0005,
+        "p95_tick_ns": 0.0006,
+        "p99_tick_ns": 0.0007,
+        "max_tick_ns": 0.0009
+      },
+      "control": {
+        "median_tick_ns": 0.0005,
+        "p95_tick_ns": 0.0013,
+        "p99_tick_ns": 0.0013,
+        "max_tick_ns": 0.0013
+      },
+      "one_move": {
+        "median_tick_ns": 0.0012,
+        "p95_tick_ns": 0.007,
+        "p99_tick_ns": 0.007,
+        "max_tick_ns": 0.007
+      }
+    }
+  },
+  "intelligence_baseline-synthetic-5000": {
+    "authority_digest": "a695eff7f00299ae8f8363d90aa48d3e3d78ab53434df325e091d2fbe3470096",
+    "before": {
+      "initial": {
+        "median_tick_ns": 0.0003,
+        "p95_tick_ns": 0.0004,
+        "p99_tick_ns": 0.0034,
+        "max_tick_ns": 5.309
+      },
+      "settled": {
+        "median_tick_ns": 0.0003,
+        "p95_tick_ns": 0.0004,
+        "p99_tick_ns": 0.0007,
+        "max_tick_ns": 0.0035
+      },
+      "control": {
+        "median_tick_ns": 0.0003,
+        "p95_tick_ns": 0.0051,
+        "p99_tick_ns": 0.0051,
+        "max_tick_ns": 0.0051
+      },
+      "one_move": {
+        "median_tick_ns": 0.0009,
+        "p95_tick_ns": 0.0141,
+        "p99_tick_ns": 0.0141,
+        "max_tick_ns": 0.0141
+      }
+    },
+    "after": {
+      "initial": {
+        "median_tick_ns": 0.0003,
+        "p95_tick_ns": 0.0004,
+        "p99_tick_ns": 0.0012,
+        "max_tick_ns": 5.1935
+      },
+      "settled": {
+        "median_tick_ns": 0.0003,
+        "p95_tick_ns": 0.0004,
+        "p99_tick_ns": 0.0004,
+        "max_tick_ns": 0.0004
+      },
+      "control": {
+        "median_tick_ns": 0.0003,
+        "p95_tick_ns": 0.0016,
+        "p99_tick_ns": 0.0016,
+        "max_tick_ns": 0.0016
+      },
+      "one_move": {
+        "median_tick_ns": 0.0008,
+        "p95_tick_ns": 0.0121,
+        "p99_tick_ns": 0.0121,
+        "max_tick_ns": 0.0121
+      }
+    }
+  },
+  "intelligence_baseline-synthetic-10000": {
+    "authority_digest": "d846902708fdcd4532d58addd70652778052e99c6cd44dbf963e08048a560f43",
+    "before": {
+      "initial": {
+        "median_tick_ns": 0.0003,
+        "p95_tick_ns": 0.0004,
+        "p99_tick_ns": 0.0099,
+        "max_tick_ns": 11.4068
+      },
+      "settled": {
+        "median_tick_ns": 0.0003,
+        "p95_tick_ns": 0.0004,
+        "p99_tick_ns": 0.0004,
+        "max_tick_ns": 0.0004
+      },
+      "control": {
+        "median_tick_ns": 0.0003,
+        "p95_tick_ns": 0.0097,
+        "p99_tick_ns": 0.0097,
+        "max_tick_ns": 0.0097
+      },
+      "one_move": {
+        "median_tick_ns": 0.0009,
+        "p95_tick_ns": 0.0144,
+        "p99_tick_ns": 0.0144,
+        "max_tick_ns": 0.0144
+      }
+    },
+    "after": {
+      "initial": {
+        "median_tick_ns": 0.0003,
+        "p95_tick_ns": 0.0004,
+        "p99_tick_ns": 0.0018,
+        "max_tick_ns": 10.5905
+      },
+      "settled": {
+        "median_tick_ns": 0.0003,
+        "p95_tick_ns": 0.0004,
+        "p99_tick_ns": 0.0004,
+        "max_tick_ns": 0.0004
+      },
+      "control": {
+        "median_tick_ns": 0.0003,
+        "p95_tick_ns": 0.0033,
+        "p99_tick_ns": 0.0033,
+        "max_tick_ns": 0.0033
+      },
+      "one_move": {
+        "median_tick_ns": 0.0009,
+        "p95_tick_ns": 0.0119,
+        "p99_tick_ns": 0.0119,
+        "max_tick_ns": 0.0119
+      }
+    }
+  },
+  "intelligence_baseline-synthetic-20000": {
+    "authority_digest": "51d010606154262ae578791614fb7eb529826be811f7e50bef74217769a98719",
+    "before": {
+      "initial": {
+        "median_tick_ns": 0.0003,
+        "p95_tick_ns": 0.0004,
+        "p99_tick_ns": 0.0106,
+        "max_tick_ns": 24.1086
+      },
+      "settled": {
+        "median_tick_ns": 0.0003,
+        "p95_tick_ns": 0.0005,
+        "p99_tick_ns": 0.0006,
+        "max_tick_ns": 0.0027
+      },
+      "control": {
+        "median_tick_ns": 0.0004,
+        "p95_tick_ns": 0.0128,
+        "p99_tick_ns": 0.0128,
+        "max_tick_ns": 0.0128
+      },
+      "one_move": {
+        "median_tick_ns": 0.0011,
+        "p95_tick_ns": 0.0183,
+        "p99_tick_ns": 0.0183,
+        "max_tick_ns": 0.0183
+      }
+    },
+    "after": {
+      "initial": {
+        "median_tick_ns": 0.0003,
+        "p95_tick_ns": 0.0004,
+        "p99_tick_ns": 0.004,
+        "max_tick_ns": 22.4282
+      },
+      "settled": {
+        "median_tick_ns": 0.0003,
+        "p95_tick_ns": 0.0004,
+        "p99_tick_ns": 0.0004,
+        "max_tick_ns": 0.0004
+      },
+      "control": {
+        "median_tick_ns": 0.0003,
+        "p95_tick_ns": 0.0084,
+        "p99_tick_ns": 0.0084,
+        "max_tick_ns": 0.0084
+      },
+      "one_move": {
+        "median_tick_ns": 0.0009,
+        "p95_tick_ns": 0.0134,
+        "p99_tick_ns": 0.0134,
+        "max_tick_ns": 0.0134
+      }
+    }
+  },
+  "intelligence_benchmark-free_play-78": {
+    "authority_digest": "9a4ae8a1e8d57ce610cc728c50250d3eb4dc04e402aadd5ce7544a92d98cf2e7",
+    "before": {
+      "initial": {
+        "median_tick_ns": 0.0005,
+        "p95_tick_ns": 0.0405,
+        "p99_tick_ns": 0.0955,
+        "max_tick_ns": 1.7182
+      },
+      "settled": {
+        "median_tick_ns": 0.0005,
+        "p95_tick_ns": 0.0356,
+        "p99_tick_ns": 0.0386,
+        "max_tick_ns": 0.0516
+      }
+    },
+    "after": {
+      "initial": {
+        "median_tick_ns": 0.0005,
+        "p95_tick_ns": 0.0446,
+        "p99_tick_ns": 0.098,
+        "max_tick_ns": 1.6908
+      },
+      "settled": {
+        "median_tick_ns": 0.0005,
+        "p95_tick_ns": 0.0359,
+        "p99_tick_ns": 0.0413,
+        "max_tick_ns": 0.0809
+      }
+    }
+  },
+  "intelligence_benchmark-army_attack-81": {
+    "authority_digest": "47f483951903665c4af50558ca93e270f8ef8a4188e38d048225435dd0e8830b",
+    "before": {
+      "active": {
+        "median_tick_ns": 0.0882,
+        "p95_tick_ns": 1.2675,
+        "p99_tick_ns": 2.7658,
+        "max_tick_ns": 3.6923
+      }
+    },
+    "after": {
+      "active": {
+        "median_tick_ns": 0.0938,
+        "p95_tick_ns": 1.3951,
+        "p99_tick_ns": 2.7618,
+        "max_tick_ns": 3.6511
+      }
+    }
+  },
+  "intelligence_benchmark-synthetic-1000": {
+    "authority_digest": "c8c3abbbe944d09707541cadcb7868479d1ab8236b72d12ee04137ef90fd1dae",
+    "before": {
+      "initial": {
+        "median_tick_ns": 0.0004,
+        "p95_tick_ns": 0.0142,
+        "p99_tick_ns": 0.0192,
+        "max_tick_ns": 0.0219
+      },
+      "settled": {
+        "median_tick_ns": 0.002,
+        "p95_tick_ns": 0.004,
+        "p99_tick_ns": 0.0054,
+        "max_tick_ns": 0.0058
+      },
+      "control": {
+        "median_tick_ns": 0.0004,
+        "p95_tick_ns": 0.0072,
+        "p99_tick_ns": 0.0072,
+        "max_tick_ns": 0.0072
+      },
+      "one_move": {
+        "median_tick_ns": 0.0022,
+        "p95_tick_ns": 0.0089,
+        "p99_tick_ns": 0.0089,
+        "max_tick_ns": 0.0089
+      }
+    },
+    "after": {
+      "initial": {
+        "median_tick_ns": 0.0004,
+        "p95_tick_ns": 0.0144,
+        "p99_tick_ns": 0.019,
+        "max_tick_ns": 0.0194
+      },
+      "settled": {
+        "median_tick_ns": 0.0019,
+        "p95_tick_ns": 0.0038,
+        "p99_tick_ns": 0.0052,
+        "max_tick_ns": 0.0057
+      },
+      "control": {
+        "median_tick_ns": 0.0004,
+        "p95_tick_ns": 0.0068,
+        "p99_tick_ns": 0.0068,
+        "max_tick_ns": 0.0068
+      },
+      "one_move": {
+        "median_tick_ns": 0.0022,
+        "p95_tick_ns": 0.0089,
+        "p99_tick_ns": 0.0089,
+        "max_tick_ns": 0.0089
+      }
+    }
+  },
+  "intelligence_benchmark-synthetic-5000": {
+    "authority_digest": "f3a8b59cb09b3b13fd51904679dc31f368d688e0969624a49d7c470bbff95ff4",
+    "before": {
+      "initial": {
+        "median_tick_ns": 0.015,
+        "p95_tick_ns": 0.0216,
+        "p99_tick_ns": 0.0273,
+        "max_tick_ns": 0.0395
+      },
+      "settled": {
+        "median_tick_ns": 0.0122,
+        "p95_tick_ns": 0.0192,
+        "p99_tick_ns": 0.0202,
+        "max_tick_ns": 0.0225
+      },
+      "control": {
+        "median_tick_ns": 0.0257,
+        "p95_tick_ns": 0.0381,
+        "p99_tick_ns": 0.0381,
+        "max_tick_ns": 0.0381
+      },
+      "one_move": {
+        "median_tick_ns": 0.0162,
+        "p95_tick_ns": 0.0285,
+        "p99_tick_ns": 0.0285,
+        "max_tick_ns": 0.0285
+      }
+    },
+    "after": {
+      "initial": {
+        "median_tick_ns": 0.0148,
+        "p95_tick_ns": 0.0197,
+        "p99_tick_ns": 0.0249,
+        "max_tick_ns": 0.0374
+      },
+      "settled": {
+        "median_tick_ns": 0.012,
+        "p95_tick_ns": 0.0189,
+        "p99_tick_ns": 0.0194,
+        "max_tick_ns": 0.0367
+      },
+      "control": {
+        "median_tick_ns": 0.0267,
+        "p95_tick_ns": 0.0355,
+        "p99_tick_ns": 0.0355,
+        "max_tick_ns": 0.0355
+      },
+      "one_move": {
+        "median_tick_ns": 0.0194,
+        "p95_tick_ns": 0.0278,
+        "p99_tick_ns": 0.0278,
+        "max_tick_ns": 0.0278
+      }
+    }
+  },
+  "intelligence_benchmark-synthetic-10000": {
+    "authority_digest": "edd7566351ce0422ca6d5eeb5e90cbc8a401222e2ca2804fef5428ec805127ce",
+    "before": {
+      "initial": {
+        "median_tick_ns": 0.0187,
+        "p95_tick_ns": 0.0238,
+        "p99_tick_ns": 0.0395,
+        "max_tick_ns": 0.0511
+      },
+      "settled": {
+        "median_tick_ns": 0.0171,
+        "p95_tick_ns": 0.0209,
+        "p99_tick_ns": 0.0246,
+        "max_tick_ns": 0.0285
+      },
+      "control": {
+        "median_tick_ns": 0.0429,
+        "p95_tick_ns": 0.0591,
+        "p99_tick_ns": 0.0591,
+        "max_tick_ns": 0.0591
+      },
+      "one_move": {
+        "median_tick_ns": 0.0376,
+        "p95_tick_ns": 0.0501,
+        "p99_tick_ns": 0.0501,
+        "max_tick_ns": 0.0501
+      }
+    },
+    "after": {
+      "initial": {
+        "median_tick_ns": 0.0178,
+        "p95_tick_ns": 0.0217,
+        "p99_tick_ns": 0.0312,
+        "max_tick_ns": 0.0501
+      },
+      "settled": {
+        "median_tick_ns": 0.0168,
+        "p95_tick_ns": 0.0205,
+        "p99_tick_ns": 0.0254,
+        "max_tick_ns": 0.0542
+      },
+      "control": {
+        "median_tick_ns": 0.047,
+        "p95_tick_ns": 0.0781,
+        "p99_tick_ns": 0.0781,
+        "max_tick_ns": 0.0781
+      },
+      "one_move": {
+        "median_tick_ns": 0.0391,
+        "p95_tick_ns": 0.0493,
+        "p99_tick_ns": 0.0493,
+        "max_tick_ns": 0.0493
+      }
+    }
+  },
+  "intelligence_benchmark-synthetic-20000": {
+    "authority_digest": "ebcf6e2526164d54f057ecf00b81d3a95d31a15ccbf70e2f95f920bb725d5f80",
+    "before": {
+      "initial": {
+        "median_tick_ns": 0.0241,
+        "p95_tick_ns": 0.0404,
+        "p99_tick_ns": 0.0579,
+        "max_tick_ns": 0.1215
+      },
+      "settled": {
+        "median_tick_ns": 0.0204,
+        "p95_tick_ns": 0.0232,
+        "p99_tick_ns": 0.0243,
+        "max_tick_ns": 0.0355
+      },
+      "control": {
+        "median_tick_ns": 0.0406,
+        "p95_tick_ns": 0.0713,
+        "p99_tick_ns": 0.0713,
+        "max_tick_ns": 0.0713
+      },
+      "one_move": {
+        "median_tick_ns": 0.0493,
+        "p95_tick_ns": 0.0706,
+        "p99_tick_ns": 0.0706,
+        "max_tick_ns": 0.0706
+      }
+    },
+    "after": {
+      "initial": {
+        "median_tick_ns": 0.0259,
+        "p95_tick_ns": 0.0418,
+        "p99_tick_ns": 0.0693,
+        "max_tick_ns": 0.114
+      },
+      "settled": {
+        "median_tick_ns": 0.0204,
+        "p95_tick_ns": 0.0228,
+        "p99_tick_ns": 0.0259,
+        "max_tick_ns": 0.0314
+      },
+      "control": {
+        "median_tick_ns": 0.0408,
+        "p95_tick_ns": 0.0814,
+        "p99_tick_ns": 0.0814,
+        "max_tick_ns": 0.0814
+      },
+      "one_move": {
+        "median_tick_ns": 0.0456,
+        "p95_tick_ns": 0.0705,
+        "p99_tick_ns": 0.0705,
+        "max_tick_ns": 0.0705
+      }
+    }
+  },
+  "authority_states_compared": 7835,
+  "timing_units": "Milliseconds; source metric names ending in _ns identify the original input columns, converted here to ms.",
+  "memory_all_workers": {
+    "before": [
+      {
+        "worker": "free_play_frontage_stage_profile",
+        "elapsed_ms": "11711.9949",
+        "sampled_cpu_ms": "11578.125",
+        "peak_working_set_bytes": "26398720",
+        "sampled_working_set_bytes": "22794240",
+        "sampled_private_bytes": "18571264",
+        "samples": "326"
+      },
+      {
+        "worker": "free_play_frontage_active_scaling",
+        "elapsed_ms": "6164.7242",
+        "sampled_cpu_ms": "6046.875",
+        "peak_working_set_bytes": "26038272",
+        "sampled_working_set_bytes": "24571904",
+        "sampled_private_bytes": "22323200",
+        "samples": "180"
+      },
+      {
+        "worker": "free_play_frontage_v3",
+        "elapsed_ms": "12619.0309",
+        "sampled_cpu_ms": "12515.625",
+        "peak_working_set_bytes": "26181632",
+        "sampled_working_set_bytes": "22208512",
+        "sampled_private_bytes": "18411520",
+        "samples": "381"
+      },
+      {
+        "worker": "free_play_frontage_v31",
+        "elapsed_ms": "4030.967",
+        "sampled_cpu_ms": "3921.875",
+        "peak_working_set_bytes": "26292224",
+        "sampled_working_set_bytes": "22347776",
+        "sampled_private_bytes": "18878464",
+        "samples": "126"
+      },
+      {
+        "worker": "scale-free_play_frontage_synthetic_scale",
+        "elapsed_ms": "4723.7444",
+        "sampled_cpu_ms": "4656.25",
+        "peak_working_set_bytes": "27095040",
+        "sampled_working_set_bytes": "27037696",
+        "sampled_private_bytes": "19996672",
+        "samples": "140"
+      },
+      {
+        "worker": "march-1000",
+        "elapsed_ms": "5296.9049",
+        "sampled_cpu_ms": "5296.875",
+        "peak_working_set_bytes": "35360768",
+        "sampled_working_set_bytes": "35074048",
+        "sampled_private_bytes": "29663232",
+        "samples": "157"
+      },
+      {
+        "worker": "march-5000",
+        "elapsed_ms": "15965.2354",
+        "sampled_cpu_ms": "15906.25",
+        "peak_working_set_bytes": "82649088",
+        "sampled_working_set_bytes": "82173952",
+        "sampled_private_bytes": "77545472",
+        "samples": "467"
+      },
+      {
+        "worker": "march-10000",
+        "elapsed_ms": "21841.6224",
+        "sampled_cpu_ms": "21796.875",
+        "peak_working_set_bytes": "116932608",
+        "sampled_working_set_bytes": "116883456",
+        "sampled_private_bytes": "113205248",
+        "samples": "645"
+      },
+      {
+        "worker": "march-20000",
+        "elapsed_ms": "35562.2697",
+        "sampled_cpu_ms": "35500",
+        "peak_working_set_bytes": "183271424",
+        "sampled_working_set_bytes": "183123968",
+        "sampled_private_bytes": "181112832",
+        "samples": "1050"
+      },
+      {
+        "worker": "choke-2000",
+        "elapsed_ms": "13934.8103",
+        "sampled_cpu_ms": "13875",
+        "peak_working_set_bytes": "58789888",
+        "sampled_working_set_bytes": "58568704",
+        "sampled_private_bytes": "53768192",
+        "samples": "420"
+      },
+      {
+        "worker": "congestion-1000",
+        "elapsed_ms": "305.5228",
+        "sampled_cpu_ms": "250",
+        "peak_working_set_bytes": "11636736",
+        "sampled_working_set_bytes": "10723328",
+        "sampled_private_bytes": "6434816",
+        "samples": "10"
+      },
+      {
+        "worker": "congestion-5000",
+        "elapsed_ms": "1765.5333",
+        "sampled_cpu_ms": "1718.75",
+        "peak_working_set_bytes": "30859264",
+        "sampled_working_set_bytes": "30613504",
+        "sampled_private_bytes": "26365952",
+        "samples": "57"
+      },
+      {
+        "worker": "congestion-10000",
+        "elapsed_ms": "3537.5126",
+        "sampled_cpu_ms": "3484.375",
+        "peak_working_set_bytes": "56000512",
+        "sampled_working_set_bytes": "54009856",
+        "sampled_private_bytes": "50356224",
+        "samples": "106"
+      },
+      {
+        "worker": "congestion-20000",
+        "elapsed_ms": "8039.5022",
+        "sampled_cpu_ms": "8000",
+        "peak_working_set_bytes": "105218048",
+        "sampled_working_set_bytes": "104075264",
+        "sampled_private_bytes": "102805504",
+        "samples": "233"
+      },
+      {
+        "worker": "intelligence_baseline",
+        "elapsed_ms": "1270.8893",
+        "sampled_cpu_ms": "1218.75",
+        "peak_working_set_bytes": "76566528",
+        "sampled_working_set_bytes": "76197888",
+        "sampled_private_bytes": "70225920",
+        "samples": "36"
+      },
+      {
+        "worker": "intelligence_benchmark",
+        "elapsed_ms": "1482.2086",
+        "sampled_cpu_ms": "1437.5",
+        "peak_working_set_bytes": "97632256",
+        "sampled_working_set_bytes": "94375936",
+        "sampled_private_bytes": "91430912",
+        "samples": "48"
+      }
+    ],
+    "after": [
+      {
+        "worker": "free_play_frontage_stage_profile",
+        "elapsed_ms": "10792.9064",
+        "sampled_cpu_ms": "10703.125",
+        "peak_working_set_bytes": "26243072",
+        "sampled_working_set_bytes": "24084480",
+        "sampled_private_bytes": "20758528",
+        "samples": "311"
+      },
+      {
+        "worker": "free_play_frontage_active_scaling",
+        "elapsed_ms": "5517.4142",
+        "sampled_cpu_ms": "5484.375",
+        "peak_working_set_bytes": "26238976",
+        "sampled_working_set_bytes": "18354176",
+        "sampled_private_bytes": "9973760",
+        "samples": "154"
+      },
+      {
+        "worker": "free_play_frontage_v3",
+        "elapsed_ms": "12068.7471",
+        "sampled_cpu_ms": "11984.375",
+        "peak_working_set_bytes": "26030080",
+        "sampled_working_set_bytes": "22609920",
+        "sampled_private_bytes": "16547840",
+        "samples": "366"
+      },
+      {
+        "worker": "free_play_frontage_v31",
+        "elapsed_ms": "3909.568",
+        "sampled_cpu_ms": "3828.125",
+        "peak_working_set_bytes": "26288128",
+        "sampled_working_set_bytes": "21078016",
+        "sampled_private_bytes": "16977920",
+        "samples": "111"
+      },
+      {
+        "worker": "scale-free_play_frontage_synthetic_scale",
+        "elapsed_ms": "4325.837",
+        "sampled_cpu_ms": "4265.625",
+        "peak_working_set_bytes": "27123712",
+        "sampled_working_set_bytes": "27119616",
+        "sampled_private_bytes": "19853312",
+        "samples": "129"
+      },
+      {
+        "worker": "march-1000",
+        "elapsed_ms": "4645.6816",
+        "sampled_cpu_ms": "4531.25",
+        "peak_working_set_bytes": "34811904",
+        "sampled_working_set_bytes": "34664448",
+        "sampled_private_bytes": "29507584",
+        "samples": "134"
+      },
+      {
+        "worker": "march-5000",
+        "elapsed_ms": "14168.6826",
+        "sampled_cpu_ms": "14125",
+        "peak_working_set_bytes": "82042880",
+        "sampled_working_set_bytes": "81891328",
+        "sampled_private_bytes": "77766656",
+        "samples": "428"
+      },
+      {
+        "worker": "march-10000",
+        "elapsed_ms": "20355.8266",
+        "sampled_cpu_ms": "20296.875",
+        "peak_working_set_bytes": "116355072",
+        "sampled_working_set_bytes": "116350976",
+        "sampled_private_bytes": "113639424",
+        "samples": "598"
+      },
+      {
+        "worker": "march-20000",
+        "elapsed_ms": "32816.0026",
+        "sampled_cpu_ms": "32781.25",
+        "peak_working_set_bytes": "185348096",
+        "sampled_working_set_bytes": "183222272",
+        "sampled_private_bytes": "183406592",
+        "samples": "935"
+      },
+      {
+        "worker": "choke-2000",
+        "elapsed_ms": "13139.2928",
+        "sampled_cpu_ms": "13078.125",
+        "peak_working_set_bytes": "58294272",
+        "sampled_working_set_bytes": "58101760",
+        "sampled_private_bytes": "53268480",
+        "samples": "390"
+      },
+      {
+        "worker": "congestion-1000",
+        "elapsed_ms": "324.755",
+        "sampled_cpu_ms": "265.625",
+        "peak_working_set_bytes": "11247616",
+        "sampled_working_set_bytes": "10870784",
+        "sampled_private_bytes": "6508544",
+        "samples": "11"
+      },
+      {
+        "worker": "congestion-5000",
+        "elapsed_ms": "1430.1134",
+        "sampled_cpu_ms": "1406.25",
+        "peak_working_set_bytes": "30838784",
+        "sampled_working_set_bytes": "29708288",
+        "sampled_private_bytes": "25731072",
+        "samples": "46"
+      },
+      {
+        "worker": "congestion-10000",
+        "elapsed_ms": "3295.751",
+        "sampled_cpu_ms": "3250",
+        "peak_working_set_bytes": "55967744",
+        "sampled_working_set_bytes": "53637120",
+        "sampled_private_bytes": "51847168",
+        "samples": "95"
+      },
+      {
+        "worker": "congestion-20000",
+        "elapsed_ms": "7195.8698",
+        "sampled_cpu_ms": "7156.25",
+        "peak_working_set_bytes": "105127936",
+        "sampled_working_set_bytes": "101498880",
+        "sampled_private_bytes": "102703104",
+        "samples": "223"
+      },
+      {
+        "worker": "intelligence_baseline",
+        "elapsed_ms": "1170.6169",
+        "sampled_cpu_ms": "1125",
+        "peak_working_set_bytes": "76038144",
+        "sampled_working_set_bytes": "69193728",
+        "sampled_private_bytes": "63295488",
+        "samples": "38"
+      },
+      {
+        "worker": "intelligence_benchmark",
+        "elapsed_ms": "1504.7783",
+        "sampled_cpu_ms": "1468.75",
+        "peak_working_set_bytes": "97304576",
+        "sampled_working_set_bytes": "90144768",
+        "sampled_private_bytes": "84537344",
+        "samples": "45"
+      }
+    ]
+  }
+}

@@ -474,10 +474,18 @@ impl GameState {
         } else {
             None
         };
+        let policy_version = if offensive_plan
+            .and_then(|id| self.offensive_plan(id))
+            .is_some_and(|plan| self.tactical_admission(plan))
+        {
+            Rules::TACTICAL_VERSION
+        } else {
+            Rules::VERSION
+        };
         self.frontline_objectives.records.insert(
             request.source,
             FrontLineObjective {
-                policy_version: Rules::VERSION,
+                policy_version,
                 source: request.source,
                 execution_source: preview.execution_source,
                 owner,

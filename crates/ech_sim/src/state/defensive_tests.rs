@@ -1487,3 +1487,161 @@ fn defensive_new_attachments_do_not_enter_the_active_snapshot() {
             .contains_key(&id)
     );
 }
+
+#[test]
+fn defensive_distant_rear_staging_progresses_in_bounded_legs_and_restores() {
+    let (mut state, source) = defensive_fixture();
+    let distant = *state
+        .defensive_operation(source)
+        .unwrap()
+        .reserves
+        .keys()
+        .next()
+        .unwrap();
+    // Extend the ordinary friendly corridor far beyond one 128-tick route.
+    // Unit placement is still reached by the normal player movement command.
+    for q in -36..=-6 {
+        for r in -1..=1 {
+            let cell = MicroHexCoord::new(q, r);
+            if state.map.get(cell).is_none() {
+                state
+                    .map
+                    .insert(MicroHexTile::new(
+                        cell,
+                        TerrainClass::Plains,
+                        Elevation::new(0),
+                        true,
+                    ))
+                    .unwrap();
+            }
+            state
+                .control
+                .insert(cell, TerritorialControl::Controlled(FactionId::SideA));
+        }
+    }
+    let front = state
+        .committed_frontage_topology(source)
+        .unwrap()
+        .primary_component()
+        .unwrap()
+        .positions();
+    let distance = |cell: MicroHexCoord| {
+        front
+            .iter()
+            .map(|position| cell.distance_to(*position))
+            .min()
+            .unwrap()
+    };
+    let departure = MicroHexCoord::new(-32, 0);
+    assert!(matches!(
+        state.apply_command(&GameCommand::ReplaceMovementPlan {
+            unit_id: distant,
+            destination: departure
+        }),
+        CommandResult::MovementPlanReplaced { .. }
+    ));
+    for _ in 0..400 {
+        state.advance_one_tick();
+        if state.unit(distant).unwrap().position() == departure {
+            break;
+        }
+    }
+    assert_eq!(state.unit(distant).unwrap().position(), departure);
+    let rules = crate::DefensivePosture::Balanced.rules();
+    assert!(distance(departure) > rules.reserve_acceptable_distance);
+    assert!(matches!(
+        crate::movement::plan_friendly_route_from(
+            &state,
+            distant,
+            departure,
+            MicroHexCoord::new(-3, 0),
+            crate::TravelTicks::new(u64::from(rules.reserve_staging_route_ticks))
+        )
+        .unwrap(),
+        crate::RoutePlan::Unreachable { .. }
+    ));
+    // Normal manual-order retention precedes any new automated movement.
+    for _ in 0..40 {
+        state.advance_one_tick();
+        if state.order(distant).is_some_and(|order| order.status().is_active() && matches!(order.source(), MovementPlanSource::DefensiveResponse { source: order_source } if order_source == source)) {
+            break;
+        }
+    }
+    let first_leg = state.order(distant).unwrap();
+    assert_eq!(
+        first_leg.source(),
+        MovementPlanSource::DefensiveResponse { source }
+    );
+    assert!(first_leg.status().is_active());
+    assert!(
+        distance(first_leg.destination().unwrap()) > rules.reserve_acceptable_distance,
+        "expected an intermediate leg"
+    );
+    let mut restored = crate::FrozenSimulation::capture(&state)
+        .unwrap()
+        .restore(state.map.clone())
+        .unwrap();
+    assert_eq!(state, restored);
+    let mut previous = state.unit(distant).unwrap().position();
+    let mut revision = None;
+    let mut legs = 0;
+    state.reset_work_diagnostics();
+    for _ in 0..500 {
+        if let Some(order) = state
+            .order(distant)
+            .filter(|order| order.status().is_active())
+        {
+            assert_eq!(
+                order.source(),
+                MovementPlanSource::DefensiveResponse { source }
+            );
+            if revision != Some(order.revision()) {
+                let route = order.active_route().unwrap().route();
+                let path = route.path();
+                assert!(
+                    route.total_duration().value() <= u64::from(rules.reserve_staging_route_ticks)
+                );
+                assert!(distance(*path.last().unwrap()) < distance(path[0]));
+                assert!(path.iter().all(|&cell| state.control_at(cell)
+                    == Some(TerritorialControl::Controlled(FactionId::SideA))));
+                revision = Some(order.revision());
+                legs += 1;
+            }
+        }
+        state.advance_one_tick();
+        restored.advance_one_tick();
+        assert_eq!(state, restored);
+        let current = state.unit(distant).unwrap().position();
+        assert!(previous.distance_to(current) <= 1);
+        previous = current;
+        if distance(current) <= rules.reserve_acceptable_distance
+            && state
+                .order(distant)
+                .is_none_or(|order| !order.status().is_active())
+        {
+            break;
+        }
+    }
+    assert!(legs >= 2, "distant reserve must make multiple bounded legs");
+    assert!(distance(previous) > 0 && distance(previous) <= rules.reserve_acceptable_distance);
+    assert_eq!(
+        state.unit_duty(distant).unwrap().destination,
+        Some(previous)
+    );
+    let work = state.work_diagnostics();
+    // Each successful leg requires at most the four original attempts plus
+    // a single bounded reachability query and one ordinary route admission.
+    // Allow one extra batch for each other participant's ordinary staging.
+    let bound = (legs + 4) * (rules.candidate_limit as u64 + 2);
+    assert!(
+        work.defensive_routes <= bound,
+        "{legs} legs, {} route searches (bound {bound})",
+        work.defensive_routes
+    );
+    state.reset_work_diagnostics();
+    state.advance_ticks(80);
+    assert_eq!(state.unit(distant).unwrap().position(), previous);
+    assert_eq!(state.work_diagnostics().defensive_routes, 0);
+    state.validate_movement_order_index().unwrap();
+    state.validate_combat_indexes().unwrap();
+}

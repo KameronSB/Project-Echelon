@@ -13,6 +13,13 @@ country. Choose **Human vs human** for the default manual sandbox. Press
 require the validated Northern Italy V3 runtime files. A fresh clone needs a
 local installation. [V3 package setup](docs/northern-italy-v3-package.md)
 
+For the [Tactical Formation AI V1 walkthrough](docs/tactical-formation-ai-v1.md),
+choose **Developer / Legacy → Gameplay review · Free Play → Tactical Formation AI V1**.
+Try a Regiment advance, a Brigade approach, a Division in combat, Army
+creation over two active Corps or the 2nd Division rear-support investigation.
+The [acceptance report](docs/tactical-formation-ai-v1-acceptance.md) includes
+native play, save continuation and paired performance measurements.
+
 For the [15-minute command check](docs/command-ux-v11.md), choose **Scenarios →
 Developer / Legacy → Gameplay review · Free Play → Command UX V1.1**. Search
 by scenario key or expand a category. **F1** shows the current instructions
@@ -121,8 +128,10 @@ military factories to national supply. Four factories start at 600 points each
 per game day. The [sustainability guide](docs/free-play-sustainability-v1.md)
 covers the two controls, shortages, older saves and a short playtest.
 
-Open **Independent** on the bottom shelf to see every command without a
-superior. The **Independent Commands** alert opens that same roster.
+Open **Independent Commands** in the HUD or **Independent** on the shelf.
+The compact tray includes commands with existing duties. Ctrl-select two
+independent Corps and choose **Form Army** to review their retained duties.
+Use **Locate** to find one command or **Assign** to select a superior.
 **Organise** opens assignment and acknowledgement controls. Free Play starts
 with 78 physical units across the two countries. The personnel sandbox has 82.
 

@@ -31,6 +31,12 @@ pub enum CommandHierarchyRejection {
     FallbackRejected(crate::FallbackReason),
     AmbiguousCountryOwner,
     CountryAuthorityRequired,
+    // Appended to preserve serialized discriminants of existing results.
+    RequiresReviewedHandoff(FormationId),
+    PendingHandoff(FormationId),
+    TimedReporting(FormationId),
+    IndependentMission(FormationId),
+    MissingHeadquarters(FormationId),
 }
 
 /// Combat values are derived from the combat engine, with thresholded readiness.

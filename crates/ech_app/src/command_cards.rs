@@ -351,11 +351,7 @@ impl CorpsCommandCardCache {
                         .copied()
                         .filter(|_| attached),
                 )
-                .chain(
-                    selected
-                        .iter()
-                        .filter(|id| !self.tree.independent.contains(id)),
-                )
+                .chain(selected.iter())
             {
                 if self.tree.branches.contains_key(&id) && seen.insert(id) {
                     self.level.push(id);
@@ -368,11 +364,6 @@ impl CorpsCommandCardCache {
             // A lower command selected through Reports retains its own card
             // beside the high-command path.
             self.level.push(id);
-        }
-        for &id in &self.tree.independent {
-            if seen.insert(id) {
-                self.level.push(id);
-            }
         }
     }
 

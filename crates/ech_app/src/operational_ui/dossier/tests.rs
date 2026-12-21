@@ -62,6 +62,150 @@ fn army_orders() -> (SimulationResource, FormationId, ech_sim::OffensivePlanId) 
 }
 
 #[test]
+fn own_point_operations_expose_retained_tactical_branches_and_unit_roles_passively() {
+    use ech_sim::{
+        FrontLineCommandResult, FrontLineObjectiveCommandResult, FrontLineObjectiveMode,
+        FrontLineObjectiveRequest, FrontLineObjectiveSpec, OffensiveParticipantStatus,
+    };
+    let owner = FormationId::new(110);
+    let faction = FactionId::SideA;
+    let mut state = SimulationResource::provisional().state().clone();
+    let edges = crate::frontline::army_sectors::verification_frontage(&state);
+    let targets = edges
+        .iter()
+        .map(|edge| edge.opposing())
+        .collect::<BTreeSet<_>>();
+    let CommandResult::FrontLineOrder(FrontLineCommandResult::Created {
+        order_id: source, ..
+    }) = state.apply_command(&GameCommand::CreateFrontLineOrder {
+        issuing_faction: faction,
+        commanding_formation: owner,
+        edges,
+    })
+    else {
+        panic!("expected an admitted source");
+    };
+    let preview = targets
+        .into_iter()
+        .find_map(|target| {
+            (state.control_at(target)
+                == Some(ech_sim::TerritorialControl::Controlled(faction.opposite())))
+            .then(|| {
+                state
+                    .preview_frontline_objective(FrontLineObjectiveRequest {
+                        issuing_faction: faction,
+                        source,
+                        execution_source: None,
+                        objective: FrontLineObjectiveSpec {
+                            target,
+                            mode: FrontLineObjectiveMode::CaptureAndHold,
+                            ..Default::default()
+                        },
+                        relocation_handoffs: vec![],
+                        offensive_handoff: None,
+                    })
+                    .ok()
+            })
+            .flatten()
+        })
+        .expect("at least one admissible hostile point adjacent to the authored sector");
+    let result = state.apply_command(&GameCommand::SetFrontLineObjective {
+        preview: Box::new(preview),
+    });
+    assert!(
+        matches!(
+            result,
+            CommandResult::FrontLineObjective(FrontLineObjectiveCommandResult::Updated { .. })
+        ),
+        "{result:?}"
+    );
+    let sim = SimulationResource::for_player(state, faction);
+    let before = sim.state().clone();
+    let work = sim.state().work_diagnostics();
+    let point = sim.state().objective_for_source(source).unwrap();
+    let plan = sim
+        .state()
+        .offensive_plan(point.offensive_plan.unwrap())
+        .unwrap();
+    assert!(sim.state().is_tactical_point(plan.id));
+    let branches = plan
+        .execution
+        .participants
+        .iter()
+        .filter(|p| p.status != OffensiveParticipantStatus::Removed)
+        .map(|p| p.responsibility)
+        .collect::<BTreeSet<_>>();
+    let participant = plan
+        .execution
+        .participants
+        .iter()
+        .find(|p| {
+            p.status != OffensiveParticipantStatus::Removed
+                && branches.first() == Some(&p.responsibility)
+        })
+        .unwrap();
+    let branch = sim
+        .state()
+        .oob()
+        .formation(participant.responsibility)
+        .unwrap()
+        .technical_label();
+
+    let summary = build_formation_summary(&sim, owner, sim.clock().elapsed()).unwrap();
+    let sheet = Sheet::formation(&sim, &summary, Page::Operations, true).unwrap();
+    assert!(sheet.rows.len() <= ROWS);
+    let text = sheet
+        .rows
+        .iter()
+        .map(|(key, value)| format!("{key}: {value}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(text.contains("Tactical review") && text.contains("Last reviewed"));
+    assert!(text.contains("attack /") && text.contains("support /") && text.contains("reserve"));
+    assert!(text.contains("failed /") && text.contains("safety holds"));
+    assert!(text.contains("holders /"));
+    assert!(text.contains(branch));
+    for id in branches.iter().take(3) {
+        assert!(text.contains(sim.state().oob().formation(*id).unwrap().technical_label()));
+    }
+    let unit = Sheet::unit(&sim, participant.unit_id, Page::Operations).unwrap();
+    assert!(unit.rows.len() <= ROWS);
+    assert!(
+        unit.rows
+            .iter()
+            .any(|(label, value)| *label == "Tactical branch" && value == branch)
+    );
+    let review = &unit
+        .rows
+        .iter()
+        .find(|(label, _)| *label == "Tactical review")
+        .unwrap()
+        .1;
+    assert!(review.contains(" | "));
+    if let Some(target) = participant.decision.target {
+        assert!(review.contains(&format!("Local target ({}, {})", target.q(), target.r())));
+    }
+
+    let observer = SimulationResource::for_player(before.clone(), faction.opposite());
+    let hidden = Sheet::formation(&observer, &summary, Page::Operations, true).unwrap();
+    assert!(
+        hidden
+            .rows
+            .iter()
+            .all(|(label, _)| !label.starts_with("Tactical"))
+    );
+    let hidden_unit = Sheet::unit(&observer, participant.unit_id, Page::Operations).unwrap();
+    assert!(
+        hidden_unit
+            .rows
+            .iter()
+            .all(|(label, _)| !label.starts_with("Tactical"))
+    );
+    assert_eq!(sim.state(), &before);
+    assert_eq!(sim.state().work_diagnostics(), work);
+}
+
+#[test]
 fn operations_reports_corps_execution_under_an_empty_army_parent_without_solving() {
     use ech_sim::{OffensiveExecutionAction as Action, OffensiveExecutionPhase as Phase};
     let (mut sim, army, plan_id) = army_orders();
@@ -115,6 +259,32 @@ fn operations_reports_corps_execution_under_an_empty_army_parent_without_solving
                 .any(|(key, text)| *key == "Responsibility" && text.contains("Primary"))
         );
         assert!(sheet.rows.len() <= ROWS);
+        assert!(
+            sheet
+                .rows
+                .iter()
+                .all(|(label, _)| !label.starts_with("Tactical"))
+        );
+        if let Some(parent_plan) = state.offensive_plan(plan_id)
+            && let Some((lane, participant)) = state
+                .execution_plans(parent_plan)
+                .into_iter()
+                .find_map(|lane| {
+                    lane.execution
+                        .participants
+                        .first()
+                        .map(|participant| (lane, participant))
+                })
+        {
+            assert!(!state.is_tactical_point(lane.id));
+            let unit = Sheet::unit(&sim, participant.unit_id, Page::Operations).unwrap();
+            assert!(
+                unit.rows
+                    .iter()
+                    .all(|(label, _)| !label.starts_with("Tactical"))
+            );
+        }
+
         let (_, text) = sheet.rows.iter().find(|(k, _)| *k == "Execution").unwrap();
         assert!(text.contains("Corps orders active"));
         if phase == Phase::Planned {
@@ -330,6 +500,15 @@ fn dossier_physical_counts_match_authority_and_records_remain_private() {
     let hq_duty = state.unit_duty(summary.hq.unwrap().0).unwrap();
     assert!(overview.brief.contains(hq_duty.execution.label()));
     let orders = Sheet::unit(&sim, unit, Page::Operations).unwrap();
+    assert!(orders.rows.len() <= ROWS);
+    for name in ["Position", "Destination", "Route", "Situation"] {
+        assert!(
+            orders
+                .rows
+                .iter()
+                .any(|(label, value)| *label == name && !value.is_empty())
+        );
+    }
     let duty = state.unit_duty(unit).unwrap();
     assert!(
         orders

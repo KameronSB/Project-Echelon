@@ -412,7 +412,10 @@ pub(crate) fn unit_point(world: &mut World, id: UnitId) -> Option<Vec2> {
     })
 }
 
-fn unit_group(world: &World, id: UnitId) -> Option<crate::operational_ui::LocalInspection> {
+pub(crate) fn unit_group(
+    world: &World,
+    id: UnitId,
+) -> Option<crate::operational_ui::LocalInspection> {
     let micro = world.resource::<crate::units::micro_stacks::MicroStackCache>();
     world
         .resource::<crate::units::micro_stacks::MicroCounterRegions>()
@@ -422,7 +425,10 @@ fn unit_group(world: &World, id: UnitId) -> Option<crate::operational_ui::LocalI
         .map(|region| crate::operational_ui::LocalInspection::Micro(region.filter))
 }
 
-fn access_point(world: &mut World, wanted: crate::counter_access::AccessAction) -> Option<Vec2> {
+pub(crate) fn access_point(
+    world: &mut World,
+    wanted: crate::counter_access::AccessAction,
+) -> Option<Vec2> {
     let scale =
         world.query::<&Window>().single(world).ok()?.scale_factor() * world.resource::<UiScale>().0;
     world

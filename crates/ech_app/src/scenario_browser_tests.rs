@@ -374,7 +374,8 @@ fn review_browser_uses_cli_starts_and_checks_free_play_before_replacement() {
     click(&mut app, Action::Group(ScenarioGroup::DeveloperLegacy));
     click(&mut app, Action::Group(ScenarioGroup::Review));
     let opening = Review::from_launch("milan", FactionId::SideA, false).unwrap();
-    assert_eq!(REVIEWS.len(), 57);
+    assert_eq!(REVIEWS.len(), 62);
+    assert!(actions(&mut app).contains(&Action::ReviewCategory(Category::Tactical)));
     assert!(actions(&mut app).contains(&Action::ReviewCategory(Category::CommandUx)));
     assert!(!actions(&mut app).contains(&Action::SelectReview(opening)));
     for category in Category::ALL {
@@ -560,8 +561,8 @@ fn gameplay_review_pauses_every_opening_and_does_not_leak_into_free_play() {
                 .expect("selected command");
             if march != ech_sim::MarchReview::Headquarters {
                 let expected = match march {
-                    Opening::DirectBrigade => 115,
-                    Opening::DirectRegiment => 112,
+                    Opening::DirectBrigade | Opening::TacticalBrigade => 115,
+                    Opening::DirectRegiment | Opening::TacticalRegiment => 112,
                     Opening::OrganicRegiment => 111,
                     Opening::ArmyAllocation | Opening::ChangeCorps | Opening::JoinSector => 140,
                     Opening::ArmyMarch | Opening::IdleArmy => {
@@ -571,7 +572,8 @@ fn gameplay_review_pauses_every_opening_and_does_not_leak_into_free_play() {
                         );
                         owner.value()
                     }
-                    Opening::HoldFront => {
+                    Opening::SecondDivision => 130,
+                    Opening::HoldFront | Opening::ActiveCorps => {
                         assert_eq!(
                             sim.state().oob().formation(owner).unwrap().kind(),
                             ech_sim::FormationKind::ArmyCorps

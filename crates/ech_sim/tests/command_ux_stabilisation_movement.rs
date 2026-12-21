@@ -537,3 +537,182 @@ fn pending_mixed_handoff_protects_parent_and_subordinate_leases() {
     );
     game.validate_combat_indexes().unwrap();
 }
+
+/// A full opening roster reports through two existing Corps. Only explicit
+/// Army orders may supersede their independent movement and routine defence.
+#[test]
+#[ignore = "installed Northern Italy V3"]
+fn full_army_march_arrives_with_existing_corps_defence_and_holds() {
+    let original = free_play();
+    for (faction, _, anchor, target) in sides() {
+        let mut base = original.clone();
+        let actor = base.unique_country_for_faction(faction).unwrap();
+        let offset: u32 = if faction == FactionId::SideA { 0 } else { 100 };
+        let mut corps = Vec::new();
+        for group in [vec![110, 130], vec![112, 115, 140]] {
+            let receipt = issue(
+                &mut base,
+                actor,
+                &GameCommand::CreateCorps {
+                    issuing_faction: faction,
+                    subordinate_formations: group
+                        .into_iter()
+                        .map(|id| FormationId::new(id + offset))
+                        .collect(),
+                },
+            );
+            let CommandResult::CorpsCreation(CorpsCreationResult::Created { corps_id, .. }) =
+                receipt
+            else {
+                panic!("Create Corps failed: {receipt:?}");
+            };
+            corps.push(corps_id);
+        }
+
+        for active_duties in [false, true] {
+            let mut game = base.clone();
+            let mut source = None;
+            let mut held = None;
+            if active_duties {
+                let edges = (-4..=3)
+                    .flat_map(|r| {
+                        let west = MicroHexCoord::new(0, r);
+                        [
+                            (
+                                west,
+                                MicroHexCoord::new(1, r - 1),
+                                HexDirection::NorthEast,
+                                HexDirection::SouthWest,
+                            ),
+                            (
+                                west,
+                                MicroHexCoord::new(1, r),
+                                HexDirection::East,
+                                HexDirection::West,
+                            ),
+                        ]
+                    })
+                    .map(|(west, east, eastward, westward)| {
+                        if faction == FactionId::SideA {
+                            FrontLineEdge::new(west, east, eastward)
+                        } else {
+                            FrontLineEdge::new(east, west, westward)
+                        }
+                    })
+                    .collect();
+                let result = issue(
+                    &mut game,
+                    actor,
+                    &GameCommand::CreateDefensiveFrontLineOrder {
+                        issuing_faction: faction,
+                        commanding_formation: corps[0],
+                        edges,
+                    },
+                );
+                let CommandResult::FrontLineOrder(FrontLineCommandResult::Created {
+                    order_id, ..
+                }) = result
+                else {
+                    panic!("Defensive Corps line was rejected: {result:?}");
+                };
+                source = Some(order_id);
+                let review = march(&game, faction, corps[1], anchor).unwrap();
+                let plan = accepted(&mut game, actor, &review);
+                game.advance_ticks(600);
+                assert_arrival(&game, plan);
+                assert!(
+                    game.physical_frontage_observation(order_id)
+                        .unwrap()
+                        .occupied()
+                        > 0
+                );
+                held = Some(plan);
+            }
+
+            let before_form = game.clone();
+            let (owner, retained_corps) = army(&mut game, actor, faction, corps.clone());
+            assert_eq!(retained_corps, corps);
+            assert_eq!(
+                game.effective_operational_manoeuvre_battalion_ids(owner)
+                    .len(),
+                34
+            );
+            for old_unit in before_form.units() {
+                let id = old_unit.id();
+                assert_eq!(game.unit(id).unwrap().position(), old_unit.position());
+                assert_eq!(game.order(id), before_form.order(id));
+                assert_eq!(game.relocation_owner(id), before_form.relocation_owner(id));
+            }
+
+            let before = game.clone();
+            let review = march(&game, faction, owner, target).unwrap_or_else(|reason| {
+                panic!("{faction:?} full Army active_duties={active_duties}: {reason:?}")
+            });
+            assert!(game == before);
+            assert_eq!(
+                review
+                    .march
+                    .preview
+                    .participants
+                    .iter()
+                    .filter(|p| p.role == UnitRole::Battalion)
+                    .count(),
+                34,
+                "{faction:?} active duties {active_duties}: {:?}",
+                review.march.excluded
+            );
+            assert_eq!(
+                review
+                    .march
+                    .preview
+                    .participants
+                    .iter()
+                    .filter(|p| p.role == UnitRole::Headquarters)
+                    .count(),
+                8,
+            );
+            assert!(review.march.excluded.is_empty());
+            if let Some(prior) = held {
+                assert!(review.requires_review());
+                assert!(
+                    review
+                        .released_duties
+                        .iter()
+                        .any(|d| d.reason == RelocationExclusionReason::FrontlineDuty
+                            || d.reason == RelocationExclusionReason::DefensiveDuty)
+                );
+                for participant in &game.relocation_plan(prior).unwrap().preview.participants {
+                    assert!(
+                        review
+                            .released_duties
+                            .iter()
+                            .any(|d| d.unit_id == participant.unit_id
+                                && d.reason == RelocationExclusionReason::ExistingRelocation)
+                    );
+                }
+                let mut stale = review.clone();
+                stale.released_duties.clear();
+                assert!(matches!(
+                    issue(&mut game, actor, &stale.command()),
+                    CommandResult::FormationRelocation(RelocationCommandResult::Rejected(
+                        RelocationRejection::PreviewChanged
+                    ))
+                ));
+                assert!(game == before);
+            }
+            let plan = accepted(&mut game, actor, &review);
+            game.advance_ticks(750);
+            assert_arrival(&game, plan);
+            if let Some(line) = source {
+                assert_eq!(
+                    game.front_line_order(line).unwrap().commanding_formation(),
+                    corps[0]
+                );
+            }
+            println!(
+                "{faction:?} full Army active_duties={active_duties}: {} physical arrivals",
+                review.march.preview.participants.len()
+            );
+        }
+    }
+}

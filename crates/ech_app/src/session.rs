@@ -1315,6 +1315,11 @@ fn focus_march_review(
                 | Opening::ActiveTransfer
                 | Opening::HeldTransfer
                 | Opening::IdleArmy
+                | Opening::ActiveCorps
+                | Opening::SecondDivision
+                | Opening::TacticalRegiment
+                | Opening::TacticalBrigade
+                | Opening::TacticalContact
                 | Opening::MultiRoot
         ) {
             world
@@ -1322,7 +1327,13 @@ fn focus_march_review(
                 .open_details(crate::hud::HudDetails::Selection);
         }
     }
-    if review == Opening::MultiRoot {
+    if matches!(
+        review,
+        Opening::MultiRoot
+            | Opening::TacticalRegiment
+            | Opening::TacticalBrigade
+            | Opening::TacticalContact
+    ) {
         world
             .resource_mut::<crate::overview::Overview>()
             .force_micro();
@@ -1346,7 +1357,13 @@ fn focus_march_review(
     let target = review
         .draft()
         .or_else(|| match review {
-            Opening::JoinSector | Opening::HoldFront => Some(ech_core::MicroHexCoord::new(0, 0)),
+            Opening::JoinSector | Opening::HoldFront | Opening::ActiveCorps => {
+                Some(ech_core::MicroHexCoord::new(0, 0))
+            }
+            Opening::SecondDivision => Some(ech_core::MicroHexCoord::new(-2, 3)),
+            Opening::TacticalRegiment | Opening::TacticalBrigade | Opening::TacticalContact => {
+                Some(ech_core::MicroHexCoord::new(1, 2))
+            }
             Opening::IdleArmy => Some(ech_core::MicroHexCoord::new(-5, 1)),
             Opening::MultiRoot => state
                 .oob()

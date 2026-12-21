@@ -25,7 +25,10 @@ $reviews = [ordered]@{
 $strength = @('weak','local-small','reserve','reinforce','contact','advantage-large','human-A','human-B')
 $movement = @('ux','uxline','direct-march-join','direct-march-army-move','direct-march-advance','direct-march-release','pointer','direct-march-regiment','direct-march-organic','direct-march-brigade','direct-march-direct','browser','stack','rapidA','rapidB','handoffA','handoffB','legacy','march-full','march-duty','march-release','march-join','march-army-move','march-advance','hostile-click','march-partial','march-load','march-two')
 $stability = @('stable-flow','stable-ux-hold-front','stable-ux-active-transfer','stable-ux-held-transfer','stable-ux-idle-army','stable-ux-multi','stable-march-pending','stable-corps','stable-army','stable-multi','stable-ctrl','stable-cards','stable-oob')
-$all = $stability + $movement + @($reviews.Keys) + $strength
+$stability += @('stable-tray-actions','stable-army-full-shelf','stable-army-full-oob','stable-army-full-hq','stable-army-full-tray')
+$stability += @('stable-tactical-flow-a','stable-tactical-flow-b','stable-tactical-division')
+$participation = @('participation-A','participation-B')
+$all = $stability + $movement + @($reviews.Keys) + $strength + $participation
 if (!$Cases) { $Cases = $all }
 $failed = 0
 foreach ($case in $Cases) {
@@ -43,13 +46,17 @@ foreach ($case in $Cases) {
         'ECH_RELOCATION_CAPTURE', 'ECH_REINFORCEMENT_CAPTURE', 'ECH_RAPID_ROUTE',
         'ECH_HANDOFF_ROUTE', 'ECH_HANDOFF_PENDING', 'ECH_REINFORCEMENT_SCALE',
         'ECH_REINFORCEMENT_COUNTRY', 'ECH_REINFORCEMENT_CORPS_FIRST', 'ECH_COMMAND_INPUT_CAPTURE',
-        'ECH_COMMAND_INPUT_FIXTURE', 'ECH_ADVANCE_ROUTE', 'ECH_STABILITY_ROUTE'
+        'ECH_COMMAND_INPUT_FIXTURE', 'ECH_ADVANCE_ROUTE', 'ECH_STABILITY_ROUTE',
+        'ECH_FRONTLINE_PARTICIPATION_CAPTURE'
     )) {
         [Environment]::SetEnvironmentVariable($variable, $null, 'Process')
     }
     $env:ECH_STRATEGIC_WIDTH='1920'
     $arguments=@('--scenario=free-play','--faction=A')
-    if ($case -in $strength -or $reviews.Contains($case)) {
+    if ($case -in $participation) {
+        $env:ECH_FRONTLINE_PARTICIPATION_CAPTURE = $dir
+        $arguments=@('--scenario=free-play',"--faction=$($case.Split('-')[1])")
+    } elseif ($case -in $strength -or $reviews.Contains($case)) {
         $env:ECH_REINFORCEMENT_CAPTURE = $dir
         $env:ECH_OPERATIONAL_V3_REQUIRE_SUCCESS = '1'
         if ($case -in $strength) {
@@ -79,6 +86,13 @@ foreach ($case in $Cases) {
         $route = $case.Substring(7)
         $env:ECH_STABILITY_ROUTE = $route
         $env:ECH_FORMATION_MARCH_CAPTURE = $dir
+        if ($route -in @('army-full-oob','army-full-tray','tactical-flow-b')) {
+            $env:ECH_FREE_PLAY_SIDE = 'B'
+            $arguments = @('--scenario=free-play','--faction=B')
+        }
+        if ($route -in @('army-full-hq','army-full-tray')) {
+            $env:ECH_STRATEGIC_WIDTH = '1280'
+        }
         if ($route -like 'ux-*' -or $route -eq 'march-pending') {
             $env:ECH_FRONTAGE_REVIEW = $route
         }

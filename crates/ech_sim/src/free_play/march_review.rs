@@ -48,11 +48,21 @@ pub enum MarchReview {
     HeldTransfer,
     IdleArmy,
     MultiRoot,
+    /// Two independently commanded Corps, one defending and one holding a reserve.
+    ActiveCorps,
+    /// The 2nd Division reports to the Corps responsible for a distant sector.
+    SecondDivision,
+    TacticalRegiment,
+    TacticalBrigade,
+    TacticalContact,
 }
 
 impl MarchReview {
     pub const fn tick(self) -> u64 {
         match self {
+            Self::TacticalRegiment => 0,
+            Self::TacticalBrigade => 40,
+            Self::TacticalContact => 82,
             Self::Intact
             | Self::ReleaseFront
             | Self::JoinSector
@@ -68,8 +78,8 @@ impl MarchReview {
             | Self::ArmyAllocation
             | Self::ChangeCorps
             | Self::MultiRoot => 0,
-            Self::Repeat | Self::PendingHandoff | Self::ActiveTransfer => 12,
-            Self::HoldFront | Self::HeldTransfer | Self::IdleArmy => 600,
+            Self::Repeat | Self::PendingHandoff | Self::ActiveTransfer | Self::ActiveCorps => 12,
+            Self::HoldFront | Self::HeldTransfer | Self::IdleArmy | Self::SecondDivision => 600,
             Self::Congestion => 96,
             Self::Split => 90,
             Self::Partial => 192,
@@ -118,6 +128,68 @@ fn stage(
 ) -> Result<FormationId, String> {
     use MarchReview::*;
     match review {
+        TacticalRegiment => return Ok(FormationId::new(112)),
+        TacticalContact | TacticalBrigade => {
+            let owner = if review == TacticalContact {
+                FIRST
+            } else {
+                FormationId::new(115)
+            };
+            let target = MicroHexCoord::new(1, 2);
+            let order = game.preview_formation_advance(owner, SIDE, target, false)?;
+            let result = issue(game, actor, order.command())?;
+            if !matches!(
+                result,
+                CommandResult::FrontLineObjective(
+                    crate::FrontLineObjectiveCommandResult::Updated { .. }
+                )
+            ) {
+                return Err(format!("Tactical approach rejected {result:?}"));
+            }
+            game.advance_ticks(review.tick());
+            let contact = game.active_combat_at(target).is_some();
+            if contact != (review == TacticalContact) {
+                return Err(format!(
+                    "Unexpected contact state at tick {}",
+                    review.tick()
+                ));
+            }
+            return Ok(owner);
+        }
+        ActiveCorps => {
+            let first = create_corps(game, actor, [FIRST, SECOND])?;
+            let brigade = FormationId::new(115);
+            let second = create_corps(
+                game,
+                actor,
+                [FormationId::new(140), brigade, FormationId::new(112)],
+            )?;
+            let designation = issue(
+                game,
+                actor,
+                GameCommand::SetReserveFormation {
+                    issuing_faction: SIDE,
+                    owner: second,
+                    formation: brigade,
+                    designated: true,
+                },
+            )?;
+            if !matches!(designation, CommandResult::ReserveFormation(crate::ReserveFormationResult::Updated(id)) if id == brigade)
+            {
+                return Err(format!(
+                    "Could not designate the Brigade reserve. {designation:?}"
+                ));
+            }
+            defend(game, actor, first, -4..=3)?;
+            game.advance_ticks(review.tick());
+            return Ok(first);
+        }
+        SecondDivision => {
+            let first = create_corps(game, actor, [FIRST, SECOND])?;
+            defend(game, actor, first, 2..=7)?;
+            game.advance_ticks(review.tick());
+            return Ok(SECOND);
+        }
         HoldFront | ActiveTransfer | HeldTransfer | IdleArmy | MultiRoot => {
             return transition_review(game, actor, review);
         }
@@ -265,10 +337,10 @@ fn stage(
     Ok(FIRST)
 }
 
-fn create_corps(
+fn create_corps<const N: usize>(
     game: &mut GameState,
     actor: CountryId,
-    roots: [FormationId; 2],
+    roots: [FormationId; N],
 ) -> Result<FormationId, String> {
     let result = issue(
         game,

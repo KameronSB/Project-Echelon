@@ -1036,10 +1036,14 @@ impl OobPanelState {
     /// Native evidence changes only browser filters to expose one real row.
     /// The actual pointer gesture still goes through ordinary OOB selection.
     pub(crate) fn configure_hierarchy_probe_view(&mut self, name: &str) {
+        self.configure_hierarchy_probe_for(name, FactionId::SideA);
+    }
+
+    pub(crate) fn configure_hierarchy_probe_for(&mut self, name: &str, side: FactionId) {
         self.view(View::Hierarchy);
         self.adjust_filter(Widget::All, false);
         self.search = name.into();
-        self.scope = Some(FactionId::SideA);
+        self.scope = Some(side);
         self.scroll = 0;
         self.hud_scroll = 0.0;
         self.focus = Focus::None;

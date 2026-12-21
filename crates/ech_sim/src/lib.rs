@@ -53,7 +53,7 @@ mod diagnostics;
 mod frontline;
 mod frontline_objective;
 pub use frontline_objective::*;
-pub use state::{FormationAdvanceReview, PlayerMarchBatch};
+pub use state::{FormationAdvanceReview, PlayerMarchBatch, TacticalCapability};
 mod objective_observation;
 pub use objective_observation::*;
 mod objective_encounter;
@@ -92,7 +92,9 @@ mod state;
 mod supply;
 mod unit;
 mod unit_duty;
-pub use unit_duty::{UnitDuty, UnitDutyExecution, UnitDutyRole};
+pub use unit_duty::{
+    UnitDuty, UnitDutyExecution, UnitDutyRole, UnitFrontlineParticipation, UnitFrontlineSlotStatus,
+};
 
 pub use breakthrough::{
     OffensiveBreach, OffensiveBreachId, OffensiveBreachPhase, OffensiveBreachReason,

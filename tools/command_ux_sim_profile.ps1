@@ -6,7 +6,7 @@ param(
     [Parameter(Mandatory)] [string] $OutputDirectory,
     [Parameter(Mandatory)] [string] $MapDirectory,
     [string] $StageExecutable,
-    [ValidateSet('all','fronts','march','congestion','intelligence')] [string] $RunSet = 'all',
+    [ValidateSet('all','fronts','march','congestion','intelligence','tactical')] [string] $RunSet = 'all',
     [int] $Repeats = 3,
     [int[]] $Sizes = @(1000,5000,10000,20000)
 )
@@ -58,6 +58,12 @@ function Invoke-SimWorker {
 }
 try {
     $env:ECH_V3_ASSET_DIR = $assets
+    if ($RunSet -eq 'tactical') {
+        foreach ($size in $Sizes) {
+            $name = "tactical-$size"
+            Invoke-SimWorker $name (Join-Path $examples 'tactical_formation_profile.exe') @("--count=$size","--repeats=$Repeats","--output=`"$(Join-Path $output "$name.json")`"")
+        }
+    }
     $env:ECH_V31_PROFILE_OUTPUT = (New-Item -ItemType Directory -Path (Join-Path $output 'fronts') -Force).FullName
     if ($RunSet -in @('all','fronts')) {
         if (!$StageExecutable) { throw 'Provide -StageExecutable for frontage profiles' }

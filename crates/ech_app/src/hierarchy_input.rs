@@ -149,7 +149,7 @@ pub(crate) fn preview_sources(
         return Err("Select eligible command sources.".into());
     };
     for &id in &selected {
-        if state.formation_has_operational_conflict(id) {
+        if action == HierarchyAction::CreateCorps && state.formation_has_operational_conflict(id) {
             return Err(operational_conflict_reason(state, id));
         }
     }
@@ -164,7 +164,13 @@ pub(crate) fn preview_sources(
                 corps_rejection(&reason)
             }
         })?,
-        HierarchyAction::FormArmy => state.validate_army_sources(issuing_faction, &raw).map_err(|reason|army_rejection(&reason))?,
+        HierarchyAction::FormArmy => state.validate_army_sources(issuing_faction, &raw).map_err(|reason| {
+            if let ech_sim::CommandHierarchyRejection::OperationalConflict(id) = reason {
+                operational_conflict_reason(state, id)
+            } else {
+                army_rejection(&reason)
+            }
+        })?,
     };
     let command = match action {
         HierarchyAction::CreateCorps => GameCommand::CreateCorps {
@@ -224,8 +230,13 @@ pub(crate) fn army_rejection(reason: &ech_sim::CommandHierarchyRejection) -> Str
         R::WrongFaction => "Form Army rejected: select formations from your own faction.".into(),
         R::AmbiguousCountryOwner => "Select formations belonging to one country to fund the new Army headquarters.".into(),
         R::CountryAuthorityRequired => "Use the owning country's controls to form this Army.".into(),
-        R::OperationalConflict(_) => "A selected command has an active operation or reserve responsibility. Resolve that responsibility first.".into(),
-        R::InvalidHierarchy => "Form Army rejected: selected formations cannot share this command hierarchy. Check their administrative command roots and existing attachments.".into(),
+        R::OperationalConflict(id) => format!("Formation #{} has a conflicting operation or reserve responsibility. Review its current duty before regrouping.", id.value()),
+        R::RequiresReviewedHandoff(id) => format!("Formation #{} reports to another command. Review its independence using Organise before forming this Army.", id.value()),
+        R::PendingHandoff(id) => format!("Formation #{} has a pending handoff. Complete or cancel that review first.", id.value()),
+        R::TimedReporting(id) => format!("Formation #{} has a timed reporting assignment. Wait for it to expire or review its release first.", id.value()),
+        R::IndependentMission(id) => format!("Formation #{} has an independent containment mission. Finish or release that mission before reporting to an Army.", id.value()),
+        R::MissingHeadquarters(id) => format!("Formation #{} needs its existing physical headquarters to report to an Army.", id.value()),
+        R::InvalidHierarchy => "Check administrative roots and existing attachments. Select a detached formation separately from its former superior.".into(),
         R::NoHeadquartersPlacement => "Form Army rejected: no friendly traversable cell has room for the required physical HQs.".into(),
         R::IdentityExhausted => "No more command identities are available.".into(),
         _ => "Unable to form the Army. Check the selected commands and their current responsibilities.".into(),

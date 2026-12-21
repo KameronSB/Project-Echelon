@@ -117,6 +117,11 @@ pub(super) struct Navigation {
 }
 
 #[cfg(debug_assertions)]
+pub(crate) fn show_unit_operations(world: &mut World) {
+    world.resource_mut::<InspectorState>().dossier.page = Page::Operations;
+}
+
+#[cfg(debug_assertions)]
 pub(crate) fn visible_page(world: &World) -> Option<Page> {
     let nav = world.resource::<InspectorState>().dossier;
     nav.subject.map(|_| nav.page)

@@ -1,0 +1,1342 @@
+{
+  "1000": {
+    "before": {
+      "repeats": 2,
+      "measured_ticks": 96,
+      "map_fingerprint": "5a915deb421df182c8cdf478ba2c8f0e711567608b567519bcf99708b422fc63",
+      "initial_digest": "dc7c8c523d81fb983ded72d43308212714d609c66b5921ad58a58b2e700ec9b8",
+      "counts": {
+        "combat_ids": 6,
+        "combat_ticks": 70,
+        "defensive_commands": 2,
+        "final_loan_groups": 0,
+        "initial_loan_groups": 2,
+        "offensive_commands": 4,
+        "peak_simultaneous_combats": 6,
+        "physical_units": 1000,
+        "point_combat_ids": 4,
+        "point_combat_ticks": 70,
+        "point_members_moved": 23,
+        "point_participants": 38
+      },
+      "work": {
+        "command_summary_children": 2008,
+        "command_summary_units": 3098,
+        "coverage_evaluations": 102,
+        "coverage_repairs": 0,
+        "defensive_reconsiderations": 143,
+        "defensive_routes": 16,
+        "destination_intent_passes": 0,
+        "front_line_partitions": 0,
+        "front_line_projections": 4,
+        "front_line_reconciliations": 63,
+        "front_line_routes": 0,
+        "front_topology_boundary_edges": 5130,
+        "front_topology_rebuilds": 4,
+        "headquarters_reservation_visits": 32,
+        "headquarters_routes": 0,
+        "headquarters_solves": 12,
+        "movement_nodes_visited": 211,
+        "movement_searches": 38,
+        "objective_capture_reconsiderations": 28,
+        "objective_hold_reconsiderations": 41,
+        "offensive_candidate_groups": 10,
+        "offensive_enemy_estimates": 145,
+        "offensive_exposure_evaluations": 28,
+        "offensive_friendly_estimates": 10,
+        "offensive_inputs_unchanged": 57,
+        "offensive_intent_writes": 14,
+        "offensive_local_targets": 14,
+        "offensive_participants_reconsidered": 98,
+        "offensive_path_requests": 22,
+        "offensive_planner_revisions": 39,
+        "offensive_plans_reconsidered": 96,
+        "offensive_reserve_selections": 23,
+        "offensive_route_proposals_reused": 0,
+        "operational_reintegrations": 262
+      },
+      "loan_work": {
+        "changed_members": 2,
+        "expiry_visits": 2,
+        "loss_visits": 0,
+        "preview_members": 0
+      },
+      "trace": [
+        {
+          "active_combats": 2,
+          "active_frontlines": 6,
+          "digest": "62ea8de6d23058141192384f5dfe0e94cc08f808806879eeb3f71a4082afa2ee",
+          "live_groups": 2,
+          "roles": {
+            "Hold": 38
+          },
+          "tick": 0,
+          "physically_secured": 0
+        },
+        {
+          "active_combats": 6,
+          "active_frontlines": 6,
+          "digest": "f7caeca15aa96c7b84cb51e7cdc4b75539ff78a1b6cde6f9f085f4856c879e38",
+          "live_groups": 2,
+          "roles": {
+            "Attack": 5,
+            "Hold": 22,
+            "Reserve": 6,
+            "Support": 5
+          },
+          "tick": 24,
+          "physically_secured": 0
+        },
+        {
+          "active_combats": 4,
+          "active_frontlines": 6,
+          "digest": "ce9c9472600bd90c20982760f880d56a8c682cc9b84095ebc87dc3d8d4bc62e0",
+          "live_groups": 0,
+          "roles": {
+            "Attack": 2,
+            "Hold": 30,
+            "Reserve": 4,
+            "Support": 2
+          },
+          "tick": 48,
+          "physically_secured": 2
+        },
+        {
+          "active_combats": 0,
+          "active_frontlines": 6,
+          "digest": "37d0cd18ca378be6cc7a5c110df2a735e21fa2cac71490119a4759bb1c38ddbc",
+          "live_groups": 0,
+          "roles": {
+            "Hold": 38
+          },
+          "tick": 72,
+          "physically_secured": 4
+        },
+        {
+          "active_combats": 0,
+          "active_frontlines": 6,
+          "digest": "899546f8f065732549d454e5c6266c23895a75b2654bc2b853b8bd9e3835a9e5",
+          "live_groups": 0,
+          "roles": {
+            "Hold": 38
+          },
+          "tick": 96,
+          "physically_secured": 4
+        }
+      ],
+      "time": {
+        "ticks": {
+          "samples": 192,
+          "median_ms": 0.74525,
+          "p95_ms": 2.6841,
+          "p99_ms": 4.3321,
+          "max_ms": 4.5324
+        },
+        "admission": {
+          "samples": 8,
+          "median_ms": 1.2283,
+          "p95_ms": 1.6005,
+          "p99_ms": 1.6005,
+          "max_ms": 1.6005
+        },
+        "preview": {
+          "samples": 8,
+          "median_ms": 1.29055,
+          "p95_ms": 2.2287,
+          "p99_ms": 2.2287,
+          "max_ms": 2.2287
+        }
+      },
+      "memory_bytes": {
+        "peak_working_set_bytes": 13627392,
+        "sampled_working_set_bytes": 13094912,
+        "sampled_private_bytes": 6590464
+      }
+    },
+    "after": {
+      "repeats": 2,
+      "measured_ticks": 96,
+      "map_fingerprint": "5a915deb421df182c8cdf478ba2c8f0e711567608b567519bcf99708b422fc63",
+      "initial_digest": "dc7c8c523d81fb983ded72d43308212714d609c66b5921ad58a58b2e700ec9b8",
+      "counts": {
+        "combat_ids": 6,
+        "combat_ticks": 74,
+        "defensive_commands": 2,
+        "final_loan_groups": 0,
+        "initial_loan_groups": 2,
+        "offensive_commands": 4,
+        "peak_simultaneous_combats": 6,
+        "physical_units": 1000,
+        "point_combat_ids": 4,
+        "point_combat_ticks": 74,
+        "point_members_moved": 21,
+        "point_participants": 38
+      },
+      "work": {
+        "command_summary_children": 2025,
+        "command_summary_units": 3146,
+        "coverage_evaluations": 104,
+        "coverage_repairs": 0,
+        "defensive_reconsiderations": 146,
+        "defensive_routes": 16,
+        "destination_intent_passes": 0,
+        "front_line_partitions": 0,
+        "front_line_projections": 4,
+        "front_line_reconciliations": 68,
+        "front_line_routes": 0,
+        "front_topology_boundary_edges": 5130,
+        "front_topology_rebuilds": 4,
+        "headquarters_reservation_visits": 29,
+        "headquarters_routes": 0,
+        "headquarters_solves": 12,
+        "movement_nodes_visited": 299,
+        "movement_searches": 42,
+        "objective_capture_reconsiderations": 30,
+        "objective_hold_reconsiderations": 40,
+        "offensive_candidate_groups": 10,
+        "offensive_enemy_estimates": 157,
+        "offensive_exposure_evaluations": 36,
+        "offensive_friendly_estimates": 10,
+        "offensive_inputs_unchanged": 61,
+        "offensive_intent_writes": 14,
+        "offensive_local_targets": 18,
+        "offensive_participants_reconsidered": 108,
+        "offensive_path_requests": 26,
+        "offensive_planner_revisions": 43,
+        "offensive_plans_reconsidered": 104,
+        "offensive_reserve_selections": 25,
+        "offensive_route_proposals_reused": 0,
+        "operational_reintegrations": 261
+      },
+      "loan_work": {
+        "changed_members": 2,
+        "expiry_visits": 2,
+        "loss_visits": 0,
+        "preview_members": 0
+      },
+      "trace": [
+        {
+          "active_combats": 2,
+          "active_frontlines": 6,
+          "digest": "a3d6ec57f0761fd2d8fb7be78bdc6987024ed8a382fe8e843514f74a7fb905f8",
+          "live_groups": 2,
+          "roles": {
+            "Hold": 38
+          },
+          "tick": 0,
+          "physically_secured": 0
+        },
+        {
+          "active_combats": 6,
+          "active_frontlines": 6,
+          "digest": "413a417a4435c986a0ad6b2da33632d44fba99e99ae076f3be73be1d8185b2fc",
+          "live_groups": 2,
+          "roles": {
+            "Attack": 5,
+            "Hold": 22,
+            "Reserve": 6,
+            "Support": 5
+          },
+          "tick": 24,
+          "physically_secured": 0
+        },
+        {
+          "active_combats": 5,
+          "active_frontlines": 6,
+          "digest": "805eb06cc731c12bf901041528a292a3ae72069267d54fcba0d20c661a41fc44",
+          "live_groups": 0,
+          "roles": {
+            "Attack": 6,
+            "Hold": 26,
+            "Reserve": 5,
+            "Support": 1
+          },
+          "tick": 48,
+          "physically_secured": 1
+        },
+        {
+          "active_combats": 1,
+          "active_frontlines": 6,
+          "digest": "21e65fcf8b494763bf72c8edb1daa94cbbe03cdef3c62a29973e37a8a78c17da",
+          "live_groups": 0,
+          "roles": {
+            "Attack": 2,
+            "Hold": 34,
+            "Reserve": 2
+          },
+          "tick": 72,
+          "physically_secured": 3
+        },
+        {
+          "active_combats": 0,
+          "active_frontlines": 6,
+          "digest": "3bdf94958f10846f0f61f41037cbb7a7863f95b5e6cc638b35c475df65b14a1c",
+          "live_groups": 0,
+          "roles": {
+            "Hold": 38
+          },
+          "tick": 96,
+          "physically_secured": 4
+        }
+      ],
+      "time": {
+        "ticks": {
+          "samples": 192,
+          "median_ms": 0.63435,
+          "p95_ms": 2.4263,
+          "p99_ms": 4.2268,
+          "max_ms": 4.8232
+        },
+        "admission": {
+          "samples": 8,
+          "median_ms": 1.24845,
+          "p95_ms": 1.6658,
+          "p99_ms": 1.6658,
+          "max_ms": 1.6658
+        },
+        "preview": {
+          "samples": 8,
+          "median_ms": 1.3039,
+          "p95_ms": 1.6902,
+          "p99_ms": 1.6902,
+          "max_ms": 1.6902
+        }
+      },
+      "memory_bytes": {
+        "peak_working_set_bytes": 13541376,
+        "sampled_working_set_bytes": 13242368,
+        "sampled_private_bytes": 6619136
+      }
+    },
+    "changed_fields": {
+      "0": [
+        "digest"
+      ],
+      "24": [
+        "digest",
+        "objectives"
+      ],
+      "48": [
+        "active_combats",
+        "digest",
+        "objectives",
+        "roles"
+      ],
+      "72": [
+        "active_combats",
+        "digest",
+        "objectives",
+        "roles"
+      ],
+      "96": [
+        "digest",
+        "objectives"
+      ]
+    }
+  },
+  "5000": {
+    "before": {
+      "repeats": 2,
+      "measured_ticks": 96,
+      "map_fingerprint": "91e876d9de5dae2ba84b7dcc3329b07c3afc31332645cc5157984c2ac9ebb431",
+      "initial_digest": "071b3d9a976cfec8f6aa07f57ac2d5c2b29cb4384cdaccf0220f642576090269",
+      "counts": {
+        "combat_ids": 10,
+        "combat_ticks": 70,
+        "defensive_commands": 2,
+        "final_loan_groups": 0,
+        "initial_loan_groups": 2,
+        "offensive_commands": 8,
+        "peak_simultaneous_combats": 10,
+        "physical_units": 5000,
+        "point_combat_ids": 8,
+        "point_combat_ticks": 70,
+        "point_members_moved": 45,
+        "point_participants": 74
+      },
+      "work": {
+        "command_summary_children": 7402,
+        "command_summary_units": 8204,
+        "coverage_evaluations": 192,
+        "coverage_repairs": 0,
+        "defensive_reconsiderations": 263,
+        "defensive_routes": 20,
+        "destination_intent_passes": 0,
+        "front_line_partitions": 0,
+        "front_line_projections": 8,
+        "front_line_reconciliations": 115,
+        "front_line_routes": 0,
+        "front_topology_boundary_edges": 10158,
+        "front_topology_rebuilds": 8,
+        "headquarters_reservation_visits": 52,
+        "headquarters_routes": 0,
+        "headquarters_solves": 20,
+        "movement_nodes_visited": 349,
+        "movement_searches": 66,
+        "objective_capture_reconsiderations": 50,
+        "objective_hold_reconsiderations": 71,
+        "offensive_candidate_groups": 22,
+        "offensive_enemy_estimates": 267,
+        "offensive_exposure_evaluations": 60,
+        "offensive_friendly_estimates": 22,
+        "offensive_inputs_unchanged": 103,
+        "offensive_intent_writes": 30,
+        "offensive_local_targets": 30,
+        "offensive_participants_reconsidered": 194,
+        "offensive_path_requests": 46,
+        "offensive_planner_revisions": 71,
+        "offensive_plans_reconsidered": 174,
+        "offensive_reserve_selections": 41,
+        "offensive_route_proposals_reused": 0,
+        "operational_reintegrations": 396
+      },
+      "loan_work": {
+        "changed_members": 2,
+        "expiry_visits": 2,
+        "loss_visits": 0,
+        "preview_members": 0
+      },
+      "trace": [
+        {
+          "active_combats": 2,
+          "active_frontlines": 10,
+          "digest": "7572486ad59e3f3856076be6d3d733720c587cb7cb420314b8e57d0c7dfa6033",
+          "live_groups": 2,
+          "roles": {
+            "Hold": 74
+          },
+          "tick": 0,
+          "physically_secured": 0
+        },
+        {
+          "active_combats": 10,
+          "active_frontlines": 10,
+          "digest": "85d03c7f3acce00b23ad120d6073ad473d6f0d36bf561de918ace123148137d3",
+          "live_groups": 2,
+          "roles": {
+            "Attack": 11,
+            "Hold": 42,
+            "Reserve": 10,
+            "Support": 11
+          },
+          "tick": 24,
+          "physically_secured": 0
+        },
+        {
+          "active_combats": 4,
+          "active_frontlines": 10,
+          "digest": "4b63f3e023de9f77714f6c887c6df8d1c8a9678662a6c83ea0b8733a10df2d84",
+          "live_groups": 0,
+          "roles": {
+            "Attack": 2,
+            "Hold": 66,
+            "Reserve": 4,
+            "Support": 2
+          },
+          "tick": 48,
+          "physically_secured": 6
+        },
+        {
+          "active_combats": 0,
+          "active_frontlines": 10,
+          "digest": "b761697ff0a6c5faefd4999a0cf9f6af91aec9d89445517a4b2ce3a606c01726",
+          "live_groups": 0,
+          "roles": {
+            "Hold": 74
+          },
+          "tick": 72,
+          "physically_secured": 8
+        },
+        {
+          "active_combats": 0,
+          "active_frontlines": 10,
+          "digest": "ccb54d384621c2fc5620230cba263526f8da116b482e70d979879752d3117634",
+          "live_groups": 0,
+          "roles": {
+            "Hold": 74
+          },
+          "tick": 96,
+          "physically_secured": 8
+        }
+      ],
+      "time": {
+        "ticks": {
+          "samples": 192,
+          "median_ms": 0.80315,
+          "p95_ms": 5.1079,
+          "p99_ms": 11.0954,
+          "max_ms": 11.4001
+        },
+        "admission": {
+          "samples": 16,
+          "median_ms": 2.90995,
+          "p95_ms": 4.0408,
+          "p99_ms": 4.0408,
+          "max_ms": 4.0408
+        },
+        "preview": {
+          "samples": 16,
+          "median_ms": 3.01115,
+          "p95_ms": 4.3879,
+          "p99_ms": 4.3879,
+          "max_ms": 4.3879
+        }
+      },
+      "memory_bytes": {
+        "peak_working_set_bytes": 22888448,
+        "sampled_working_set_bytes": 22564864,
+        "sampled_private_bytes": 16302080
+      }
+    },
+    "after": {
+      "repeats": 2,
+      "measured_ticks": 96,
+      "map_fingerprint": "91e876d9de5dae2ba84b7dcc3329b07c3afc31332645cc5157984c2ac9ebb431",
+      "initial_digest": "071b3d9a976cfec8f6aa07f57ac2d5c2b29cb4384cdaccf0220f642576090269",
+      "counts": {
+        "combat_ids": 10,
+        "combat_ticks": 74,
+        "defensive_commands": 2,
+        "final_loan_groups": 0,
+        "initial_loan_groups": 2,
+        "offensive_commands": 8,
+        "peak_simultaneous_combats": 10,
+        "physical_units": 5000,
+        "point_combat_ids": 8,
+        "point_combat_ticks": 74,
+        "point_members_moved": 41,
+        "point_participants": 74
+      },
+      "work": {
+        "command_summary_children": 7419,
+        "command_summary_units": 8298,
+        "coverage_evaluations": 194,
+        "coverage_repairs": 0,
+        "defensive_reconsiderations": 266,
+        "defensive_routes": 20,
+        "destination_intent_passes": 0,
+        "front_line_partitions": 0,
+        "front_line_projections": 8,
+        "front_line_reconciliations": 126,
+        "front_line_routes": 0,
+        "front_topology_boundary_edges": 10158,
+        "front_topology_rebuilds": 8,
+        "headquarters_reservation_visits": 45,
+        "headquarters_routes": 0,
+        "headquarters_solves": 20,
+        "movement_nodes_visited": 527,
+        "movement_searches": 74,
+        "objective_capture_reconsiderations": 54,
+        "objective_hold_reconsiderations": 68,
+        "offensive_candidate_groups": 22,
+        "offensive_enemy_estimates": 291,
+        "offensive_exposure_evaluations": 76,
+        "offensive_friendly_estimates": 22,
+        "offensive_inputs_unchanged": 111,
+        "offensive_intent_writes": 30,
+        "offensive_local_targets": 38,
+        "offensive_participants_reconsidered": 216,
+        "offensive_path_requests": 54,
+        "offensive_planner_revisions": 79,
+        "offensive_plans_reconsidered": 190,
+        "offensive_reserve_selections": 45,
+        "offensive_route_proposals_reused": 0,
+        "operational_reintegrations": 395
+      },
+      "loan_work": {
+        "changed_members": 2,
+        "expiry_visits": 2,
+        "loss_visits": 0,
+        "preview_members": 0
+      },
+      "trace": [
+        {
+          "active_combats": 2,
+          "active_frontlines": 10,
+          "digest": "67a7b47e2930344ad87c71f56fa43e47f33f9203eabbb26620b6440f898fd96e",
+          "live_groups": 2,
+          "roles": {
+            "Hold": 74
+          },
+          "tick": 0,
+          "physically_secured": 0
+        },
+        {
+          "active_combats": 10,
+          "active_frontlines": 10,
+          "digest": "93bf6ab9b72e842dc10fc9ba907843269c486b592abe8bf17b18e47b57f67425",
+          "live_groups": 2,
+          "roles": {
+            "Attack": 11,
+            "Hold": 42,
+            "Reserve": 10,
+            "Support": 11
+          },
+          "tick": 24,
+          "physically_secured": 0
+        },
+        {
+          "active_combats": 7,
+          "active_frontlines": 10,
+          "digest": "60c731f5656a8659b67d44ca8933cc6093c6f6649be8d350deeab96cbaaf069b",
+          "live_groups": 0,
+          "roles": {
+            "Attack": 12,
+            "Hold": 54,
+            "Reserve": 7,
+            "Support": 1
+          },
+          "tick": 48,
+          "physically_secured": 3
+        },
+        {
+          "active_combats": 1,
+          "active_frontlines": 10,
+          "digest": "4232dd5caffd535ee16a98710c921fe743d243b282c5481bccd3ebb36a92babb",
+          "live_groups": 0,
+          "roles": {
+            "Attack": 2,
+            "Hold": 70,
+            "Reserve": 2
+          },
+          "tick": 72,
+          "physically_secured": 7
+        },
+        {
+          "active_combats": 0,
+          "active_frontlines": 10,
+          "digest": "3c474b2d36b174853758c4dcd638049ac35a7595c2844f6dba93df94fb96da66",
+          "live_groups": 0,
+          "roles": {
+            "Hold": 74
+          },
+          "tick": 96,
+          "physically_secured": 8
+        }
+      ],
+      "time": {
+        "ticks": {
+          "samples": 192,
+          "median_ms": 0.8658,
+          "p95_ms": 5.3193,
+          "p99_ms": 9.6397,
+          "max_ms": 9.9576
+        },
+        "admission": {
+          "samples": 16,
+          "median_ms": 3.42705,
+          "p95_ms": 4.0172,
+          "p99_ms": 4.0172,
+          "max_ms": 4.0172
+        },
+        "preview": {
+          "samples": 16,
+          "median_ms": 3.40405,
+          "p95_ms": 4.6963,
+          "p99_ms": 4.6963,
+          "max_ms": 4.6963
+        }
+      },
+      "memory_bytes": {
+        "peak_working_set_bytes": 22581248,
+        "sampled_working_set_bytes": 19603456,
+        "sampled_private_bytes": 13365248
+      }
+    },
+    "changed_fields": {
+      "0": [
+        "digest"
+      ],
+      "24": [
+        "digest",
+        "objectives"
+      ],
+      "48": [
+        "active_combats",
+        "digest",
+        "objectives",
+        "roles"
+      ],
+      "72": [
+        "active_combats",
+        "digest",
+        "objectives",
+        "roles"
+      ],
+      "96": [
+        "digest",
+        "objectives"
+      ]
+    }
+  },
+  "10000": {
+    "before": {
+      "repeats": 2,
+      "measured_ticks": 96,
+      "map_fingerprint": "acf11558c3198bb20424815e887deaeba779a506f690d48b7ae920f70afc7f95",
+      "initial_digest": "a81267ff3e7434d80ff31a1a72b81bfcc5fe0db75c97547370221eed0a1712ae",
+      "counts": {
+        "combat_ids": 14,
+        "combat_ticks": 70,
+        "defensive_commands": 2,
+        "final_loan_groups": 0,
+        "initial_loan_groups": 2,
+        "offensive_commands": 12,
+        "peak_simultaneous_combats": 14,
+        "physical_units": 10000,
+        "point_combat_ids": 12,
+        "point_combat_ticks": 70,
+        "point_members_moved": 67,
+        "point_participants": 110
+      },
+      "work": {
+        "command_summary_children": 13996,
+        "command_summary_units": 14210,
+        "coverage_evaluations": 282,
+        "coverage_repairs": 0,
+        "defensive_reconsiderations": 383,
+        "defensive_routes": 24,
+        "destination_intent_passes": 0,
+        "front_line_partitions": 0,
+        "front_line_projections": 12,
+        "front_line_reconciliations": 167,
+        "front_line_routes": 0,
+        "front_topology_boundary_edges": 15186,
+        "front_topology_rebuilds": 12,
+        "headquarters_reservation_visits": 72,
+        "headquarters_routes": 0,
+        "headquarters_solves": 28,
+        "movement_nodes_visited": 487,
+        "movement_searches": 94,
+        "objective_capture_reconsiderations": 72,
+        "objective_hold_reconsiderations": 101,
+        "offensive_candidate_groups": 34,
+        "offensive_enemy_estimates": 389,
+        "offensive_exposure_evaluations": 92,
+        "offensive_friendly_estimates": 34,
+        "offensive_inputs_unchanged": 149,
+        "offensive_intent_writes": 46,
+        "offensive_local_targets": 46,
+        "offensive_participants_reconsidered": 290,
+        "offensive_path_requests": 70,
+        "offensive_planner_revisions": 103,
+        "offensive_plans_reconsidered": 252,
+        "offensive_reserve_selections": 59,
+        "offensive_route_proposals_reused": 0,
+        "operational_reintegrations": 530
+      },
+      "loan_work": {
+        "changed_members": 2,
+        "expiry_visits": 2,
+        "loss_visits": 0,
+        "preview_members": 0
+      },
+      "trace": [
+        {
+          "active_combats": 2,
+          "active_frontlines": 14,
+          "digest": "e502f2dad6e7963eba6e8e0a06088f0163abb650655085d7514e1e17136426af",
+          "live_groups": 2,
+          "roles": {
+            "Hold": 110
+          },
+          "tick": 0,
+          "physically_secured": 0
+        },
+        {
+          "active_combats": 14,
+          "active_frontlines": 14,
+          "digest": "e10defe9f6f85bd70e06be5e626d7a7d384685aa91b8d1ff03a3372f37930ffe",
+          "live_groups": 2,
+          "roles": {
+            "Attack": 17,
+            "Hold": 62,
+            "Reserve": 14,
+            "Support": 17
+          },
+          "tick": 24,
+          "physically_secured": 0
+        },
+        {
+          "active_combats": 4,
+          "active_frontlines": 14,
+          "digest": "90ee50fe81b7c7170508ead64626f3ff90bbc3edf0542e8825ef86f4eb2a3b4d",
+          "live_groups": 0,
+          "roles": {
+            "Attack": 2,
+            "Hold": 102,
+            "Reserve": 4,
+            "Support": 2
+          },
+          "tick": 48,
+          "physically_secured": 10
+        },
+        {
+          "active_combats": 0,
+          "active_frontlines": 14,
+          "digest": "e1e068e38ecb488dd577af11422208cb10078f07f00620aac196fa0a615035db",
+          "live_groups": 0,
+          "roles": {
+            "Hold": 110
+          },
+          "tick": 72,
+          "physically_secured": 12
+        },
+        {
+          "active_combats": 0,
+          "active_frontlines": 14,
+          "digest": "3e79cce50d7d2f0a4f84171ecd866c18b361ff0191cf79eab8faa2b6cf21a8a2",
+          "live_groups": 0,
+          "roles": {
+            "Hold": 110
+          },
+          "tick": 96,
+          "physically_secured": 12
+        }
+      ],
+      "time": {
+        "ticks": {
+          "samples": 192,
+          "median_ms": 1.06635,
+          "p95_ms": 7.3229,
+          "p99_ms": 20.3817,
+          "max_ms": 20.5146
+        },
+        "admission": {
+          "samples": 24,
+          "median_ms": 6.62265,
+          "p95_ms": 8.8647,
+          "p99_ms": 9.0868,
+          "max_ms": 9.0868
+        },
+        "preview": {
+          "samples": 24,
+          "median_ms": 6.69035,
+          "p95_ms": 8.619,
+          "p99_ms": 9.0306,
+          "max_ms": 9.0306
+        }
+      },
+      "memory_bytes": {
+        "peak_working_set_bytes": 34189312,
+        "sampled_working_set_bytes": 31903744,
+        "sampled_private_bytes": 26824704
+      }
+    },
+    "after": {
+      "repeats": 2,
+      "measured_ticks": 96,
+      "map_fingerprint": "acf11558c3198bb20424815e887deaeba779a506f690d48b7ae920f70afc7f95",
+      "initial_digest": "a81267ff3e7434d80ff31a1a72b81bfcc5fe0db75c97547370221eed0a1712ae",
+      "counts": {
+        "combat_ids": 14,
+        "combat_ticks": 74,
+        "defensive_commands": 2,
+        "final_loan_groups": 0,
+        "initial_loan_groups": 2,
+        "offensive_commands": 12,
+        "peak_simultaneous_combats": 14,
+        "physical_units": 10000,
+        "point_combat_ids": 12,
+        "point_combat_ticks": 74,
+        "point_members_moved": 61,
+        "point_participants": 110
+      },
+      "work": {
+        "command_summary_children": 14013,
+        "command_summary_units": 14350,
+        "coverage_evaluations": 284,
+        "coverage_repairs": 0,
+        "defensive_reconsiderations": 386,
+        "defensive_routes": 24,
+        "destination_intent_passes": 0,
+        "front_line_partitions": 0,
+        "front_line_projections": 12,
+        "front_line_reconciliations": 184,
+        "front_line_routes": 0,
+        "front_topology_boundary_edges": 15186,
+        "front_topology_rebuilds": 12,
+        "headquarters_reservation_visits": 61,
+        "headquarters_routes": 0,
+        "headquarters_solves": 28,
+        "movement_nodes_visited": 754,
+        "movement_searches": 106,
+        "objective_capture_reconsiderations": 78,
+        "objective_hold_reconsiderations": 96,
+        "offensive_candidate_groups": 34,
+        "offensive_enemy_estimates": 425,
+        "offensive_exposure_evaluations": 116,
+        "offensive_friendly_estimates": 34,
+        "offensive_inputs_unchanged": 161,
+        "offensive_intent_writes": 46,
+        "offensive_local_targets": 58,
+        "offensive_participants_reconsidered": 324,
+        "offensive_path_requests": 82,
+        "offensive_planner_revisions": 115,
+        "offensive_plans_reconsidered": 276,
+        "offensive_reserve_selections": 65,
+        "offensive_route_proposals_reused": 0,
+        "operational_reintegrations": 529
+      },
+      "loan_work": {
+        "changed_members": 2,
+        "expiry_visits": 2,
+        "loss_visits": 0,
+        "preview_members": 0
+      },
+      "trace": [
+        {
+          "active_combats": 2,
+          "active_frontlines": 14,
+          "digest": "9620f95099adb23bd651e7d5168198f048d96842b659f47ec5638936b258d6ef",
+          "live_groups": 2,
+          "roles": {
+            "Hold": 110
+          },
+          "tick": 0,
+          "physically_secured": 0
+        },
+        {
+          "active_combats": 14,
+          "active_frontlines": 14,
+          "digest": "f8a84e38141ea93061010e7e190df2c842eb9c8bc5bd40870dfc97bafd211fbf",
+          "live_groups": 2,
+          "roles": {
+            "Attack": 17,
+            "Hold": 62,
+            "Reserve": 14,
+            "Support": 17
+          },
+          "tick": 24,
+          "physically_secured": 0
+        },
+        {
+          "active_combats": 9,
+          "active_frontlines": 14,
+          "digest": "80564fe5d166e33bdcf6779927d316ac689836091e46bdc3e5440b81010b6689",
+          "live_groups": 0,
+          "roles": {
+            "Attack": 18,
+            "Hold": 82,
+            "Reserve": 9,
+            "Support": 1
+          },
+          "tick": 48,
+          "physically_secured": 5
+        },
+        {
+          "active_combats": 1,
+          "active_frontlines": 14,
+          "digest": "e5440fb91ada27428a071867c86a34e0c8f4a05831f6ae219c5f82ac2bd8b929",
+          "live_groups": 0,
+          "roles": {
+            "Attack": 2,
+            "Hold": 106,
+            "Reserve": 2
+          },
+          "tick": 72,
+          "physically_secured": 11
+        },
+        {
+          "active_combats": 0,
+          "active_frontlines": 14,
+          "digest": "7b9983304e89268afd31be236051e0073d3cc33754f502745f50ad7eceb6c1fb",
+          "live_groups": 0,
+          "roles": {
+            "Hold": 110
+          },
+          "tick": 96,
+          "physically_secured": 12
+        }
+      ],
+      "time": {
+        "ticks": {
+          "samples": 192,
+          "median_ms": 1.351,
+          "p95_ms": 7.8932,
+          "p99_ms": 18.8167,
+          "max_ms": 18.8289
+        },
+        "admission": {
+          "samples": 24,
+          "median_ms": 6.31175,
+          "p95_ms": 7.5653,
+          "p99_ms": 8.4415,
+          "max_ms": 8.4415
+        },
+        "preview": {
+          "samples": 24,
+          "median_ms": 6.2553,
+          "p95_ms": 8.0377,
+          "p99_ms": 8.0931,
+          "max_ms": 8.0931
+        }
+      },
+      "memory_bytes": {
+        "peak_working_set_bytes": 33927168,
+        "sampled_working_set_bytes": 30826496,
+        "sampled_private_bytes": 24604672
+      }
+    },
+    "changed_fields": {
+      "0": [
+        "digest"
+      ],
+      "24": [
+        "digest",
+        "objectives"
+      ],
+      "48": [
+        "active_combats",
+        "digest",
+        "objectives",
+        "roles"
+      ],
+      "72": [
+        "active_combats",
+        "digest",
+        "objectives",
+        "roles"
+      ],
+      "96": [
+        "digest",
+        "objectives"
+      ]
+    }
+  },
+  "20000": {
+    "before": {
+      "repeats": 2,
+      "measured_ticks": 96,
+      "map_fingerprint": "a962f0853451a58cb6758b077dcdbbe0e7c33759e6c52ab484a6c6cd2e3dca58",
+      "initial_digest": "c17f00fd28bb4725e15e0f1284b63b51a0497a39411557cc56f3da573db8f8dc",
+      "counts": {
+        "combat_ids": 18,
+        "combat_ticks": 70,
+        "defensive_commands": 2,
+        "final_loan_groups": 0,
+        "initial_loan_groups": 2,
+        "offensive_commands": 16,
+        "peak_simultaneous_combats": 18,
+        "physical_units": 20000,
+        "point_combat_ids": 16,
+        "point_combat_ticks": 70,
+        "point_members_moved": 89,
+        "point_participants": 146
+      },
+      "work": {
+        "command_summary_children": 26590,
+        "command_summary_units": 24716,
+        "coverage_evaluations": 372,
+        "coverage_repairs": 0,
+        "defensive_reconsiderations": 503,
+        "defensive_routes": 28,
+        "destination_intent_passes": 0,
+        "front_line_partitions": 0,
+        "front_line_projections": 16,
+        "front_line_reconciliations": 219,
+        "front_line_routes": 0,
+        "front_topology_boundary_edges": 20214,
+        "front_topology_rebuilds": 16,
+        "headquarters_reservation_visits": 92,
+        "headquarters_routes": 0,
+        "headquarters_solves": 36,
+        "movement_nodes_visited": 627,
+        "movement_searches": 122,
+        "objective_capture_reconsiderations": 94,
+        "objective_hold_reconsiderations": 131,
+        "offensive_candidate_groups": 46,
+        "offensive_enemy_estimates": 511,
+        "offensive_exposure_evaluations": 124,
+        "offensive_friendly_estimates": 46,
+        "offensive_inputs_unchanged": 195,
+        "offensive_intent_writes": 62,
+        "offensive_local_targets": 62,
+        "offensive_participants_reconsidered": 386,
+        "offensive_path_requests": 94,
+        "offensive_planner_revisions": 135,
+        "offensive_plans_reconsidered": 330,
+        "offensive_reserve_selections": 77,
+        "offensive_route_proposals_reused": 0,
+        "operational_reintegrations": 664
+      },
+      "loan_work": {
+        "changed_members": 2,
+        "expiry_visits": 2,
+        "loss_visits": 0,
+        "preview_members": 0
+      },
+      "trace": [
+        {
+          "active_combats": 2,
+          "active_frontlines": 18,
+          "digest": "f40e2d0de97c478cc168200b8139043a4a91b934aa22a2114df9a1932ea59ce0",
+          "live_groups": 2,
+          "roles": {
+            "Hold": 146
+          },
+          "tick": 0,
+          "physically_secured": 0
+        },
+        {
+          "active_combats": 18,
+          "active_frontlines": 18,
+          "digest": "7adb886b114087765c570aab8cc48457d334543e4cf5c346d02c32bbd76a071d",
+          "live_groups": 2,
+          "roles": {
+            "Attack": 23,
+            "Hold": 82,
+            "Reserve": 18,
+            "Support": 23
+          },
+          "tick": 24,
+          "physically_secured": 0
+        },
+        {
+          "active_combats": 4,
+          "active_frontlines": 18,
+          "digest": "75ece765c6906fbcadfc91a49447a71136644055375d60122dfc2c172ea6aa33",
+          "live_groups": 0,
+          "roles": {
+            "Attack": 2,
+            "Hold": 138,
+            "Reserve": 4,
+            "Support": 2
+          },
+          "tick": 48,
+          "physically_secured": 14
+        },
+        {
+          "active_combats": 0,
+          "active_frontlines": 18,
+          "digest": "4f4f891a1458591aa4d5c30fefab4f1ea4d0d2cdfe1305ef9c4b775c9e8247f7",
+          "live_groups": 0,
+          "roles": {
+            "Hold": 146
+          },
+          "tick": 72,
+          "physically_secured": 16
+        },
+        {
+          "active_combats": 0,
+          "active_frontlines": 18,
+          "digest": "ef47279672cebf541437fe8c489e1352d6843afc00f8e2360c67287cde7610f6",
+          "live_groups": 0,
+          "roles": {
+            "Hold": 146
+          },
+          "tick": 96,
+          "physically_secured": 16
+        }
+      ],
+      "time": {
+        "ticks": {
+          "samples": 192,
+          "median_ms": 1.20945,
+          "p95_ms": 10.3585,
+          "p99_ms": 39.1369,
+          "max_ms": 39.2393
+        },
+        "admission": {
+          "samples": 32,
+          "median_ms": 14.6698,
+          "p95_ms": 17.1477,
+          "p99_ms": 20.2129,
+          "max_ms": 20.2129
+        },
+        "preview": {
+          "samples": 32,
+          "median_ms": 14.9857,
+          "p95_ms": 17.3939,
+          "p99_ms": 18.0147,
+          "max_ms": 18.0147
+        }
+      },
+      "memory_bytes": {
+        "peak_working_set_bytes": 58236928,
+        "sampled_working_set_bytes": 58232832,
+        "sampled_private_bytes": 52965376
+      }
+    },
+    "after": {
+      "repeats": 2,
+      "measured_ticks": 96,
+      "map_fingerprint": "a962f0853451a58cb6758b077dcdbbe0e7c33759e6c52ab484a6c6cd2e3dca58",
+      "initial_digest": "c17f00fd28bb4725e15e0f1284b63b51a0497a39411557cc56f3da573db8f8dc",
+      "counts": {
+        "combat_ids": 18,
+        "combat_ticks": 74,
+        "defensive_commands": 2,
+        "final_loan_groups": 0,
+        "initial_loan_groups": 2,
+        "offensive_commands": 16,
+        "peak_simultaneous_combats": 18,
+        "physical_units": 20000,
+        "point_combat_ids": 16,
+        "point_combat_ticks": 74,
+        "point_members_moved": 81,
+        "point_participants": 146
+      },
+      "work": {
+        "command_summary_children": 26607,
+        "command_summary_units": 24902,
+        "coverage_evaluations": 374,
+        "coverage_repairs": 0,
+        "defensive_reconsiderations": 506,
+        "defensive_routes": 28,
+        "destination_intent_passes": 0,
+        "front_line_partitions": 0,
+        "front_line_projections": 16,
+        "front_line_reconciliations": 242,
+        "front_line_routes": 0,
+        "front_topology_boundary_edges": 20214,
+        "front_topology_rebuilds": 16,
+        "headquarters_reservation_visits": 77,
+        "headquarters_routes": 0,
+        "headquarters_solves": 36,
+        "movement_nodes_visited": 984,
+        "movement_searches": 138,
+        "objective_capture_reconsiderations": 102,
+        "objective_hold_reconsiderations": 124,
+        "offensive_candidate_groups": 46,
+        "offensive_enemy_estimates": 559,
+        "offensive_exposure_evaluations": 156,
+        "offensive_friendly_estimates": 46,
+        "offensive_inputs_unchanged": 211,
+        "offensive_intent_writes": 62,
+        "offensive_local_targets": 78,
+        "offensive_participants_reconsidered": 432,
+        "offensive_path_requests": 110,
+        "offensive_planner_revisions": 151,
+        "offensive_plans_reconsidered": 362,
+        "offensive_reserve_selections": 85,
+        "offensive_route_proposals_reused": 0,
+        "operational_reintegrations": 663
+      },
+      "loan_work": {
+        "changed_members": 2,
+        "expiry_visits": 2,
+        "loss_visits": 0,
+        "preview_members": 0
+      },
+      "trace": [
+        {
+          "active_combats": 2,
+          "active_frontlines": 18,
+          "digest": "2485c7b01f0fad2606e98709dc8d74e17e77b712de5d3cf3d3d554fe53888d94",
+          "live_groups": 2,
+          "roles": {
+            "Hold": 146
+          },
+          "tick": 0,
+          "physically_secured": 0
+        },
+        {
+          "active_combats": 18,
+          "active_frontlines": 18,
+          "digest": "86204d9cdd685101be433c364563e38cf3c87c76edafc409aea4f8e0c3ee69b5",
+          "live_groups": 2,
+          "roles": {
+            "Attack": 23,
+            "Hold": 82,
+            "Reserve": 18,
+            "Support": 23
+          },
+          "tick": 24,
+          "physically_secured": 0
+        },
+        {
+          "active_combats": 11,
+          "active_frontlines": 18,
+          "digest": "a2302d6bdeaefcb8feeb24df3ace7aeb93d462038b77751fbf93837c0384d5e5",
+          "live_groups": 0,
+          "roles": {
+            "Attack": 24,
+            "Hold": 110,
+            "Reserve": 11,
+            "Support": 1
+          },
+          "tick": 48,
+          "physically_secured": 7
+        },
+        {
+          "active_combats": 1,
+          "active_frontlines": 18,
+          "digest": "bd95f01bfd553e57360aefb90e888fd16dc4097ed5f1f068280b5737dbbd9193",
+          "live_groups": 0,
+          "roles": {
+            "Attack": 2,
+            "Hold": 142,
+            "Reserve": 2
+          },
+          "tick": 72,
+          "physically_secured": 15
+        },
+        {
+          "active_combats": 0,
+          "active_frontlines": 18,
+          "digest": "23ec484df536066901e48926e6abacb7e86f3acb9a5a53316c67a5154f5348dc",
+          "live_groups": 0,
+          "roles": {
+            "Hold": 146
+          },
+          "tick": 96,
+          "physically_secured": 16
+        }
+      ],
+      "time": {
+        "ticks": {
+          "samples": 192,
+          "median_ms": 1.48385,
+          "p95_ms": 10.4099,
+          "p99_ms": 37.3576,
+          "max_ms": 37.5046
+        },
+        "admission": {
+          "samples": 32,
+          "median_ms": 14.95465,
+          "p95_ms": 18.0454,
+          "p99_ms": 19.0584,
+          "max_ms": 19.0584
+        },
+        "preview": {
+          "samples": 32,
+          "median_ms": 14.82185,
+          "p95_ms": 17.4895,
+          "p99_ms": 18.526,
+          "max_ms": 18.526
+        }
+      },
+      "memory_bytes": {
+        "peak_working_set_bytes": 58351616,
+        "sampled_working_set_bytes": 56807424,
+        "sampled_private_bytes": 52432896
+      }
+    },
+    "changed_fields": {
+      "0": [
+        "digest"
+      ],
+      "24": [
+        "digest",
+        "objectives"
+      ],
+      "48": [
+        "active_combats",
+        "digest",
+        "objectives",
+        "roles"
+      ],
+      "72": [
+        "active_combats",
+        "digest",
+        "objectives",
+        "roles"
+      ],
+      "96": [
+        "digest",
+        "objectives"
+      ]
+    }
+  }
+}

@@ -1,6 +1,9 @@
 //! Passive, indexed role and execution observations shared by every unit view.
 use super::*;
-use crate::{UnitDuty, UnitDutyExecution as Execution, UnitDutyRole as Role};
+use crate::{
+    UnitDuty, UnitDutyExecution as Execution, UnitDutyRole as Role, UnitFrontlineParticipation,
+    UnitFrontlineSlotStatus as SlotStatus,
+};
 
 impl GameState {
     /// Reads retained assignments and normal movement. Never projects, routes,
@@ -8,6 +11,87 @@ impl GameState {
     #[must_use]
     pub fn unit_duty(&self, id: UnitId) -> Option<UnitDuty> {
         self.observe_unit_duty(id, true)?.0
+    }
+
+    /// Read a single indexed frontline association and its retained physical
+    /// progress. Never projects a line, derives a partition or requests a route.
+    #[must_use]
+    pub fn unit_frontline_participation(&self, id: UnitId) -> Option<UnitFrontlineParticipation> {
+        let unit = self.unit(id)?;
+        let source = *self.front_line_assignment_by_unit.get(&id)?;
+        let line = self.front_line_order(source)?;
+        let owner = line.commanding_formation();
+        let deployment = line.deployment();
+        let topology = self.committed_frontage_topology(source);
+        let component = topology.and_then(|t| t.responsibilities.get(&id).copied());
+        let sector = component.and_then(|component| {
+            let topology = topology?;
+            if topology.primary != Some(component) {
+                return topology
+                    .sectors
+                    .iter()
+                    .find(|sector| sector.component == component && sector.units.contains(&id))
+                    .map(|sector| sector.formation);
+            }
+            // Shared primary sectors are derived from effective direct children.
+            // The indexed unit ancestry identifies that sector without rebuilding
+            // a partition that belongs to authoritative reconciliation.
+            if self.oob.formation(owner)?.kind() != FormationKind::ArmyCorps {
+                return Some(owner);
+            }
+            let mut formation = self.oob.battalion_formation_for_unit(id)?.id();
+            while let Some(parent) = self.oob.effective_parent(formation, self.clock.elapsed()) {
+                if parent.id() == owner {
+                    return line
+                        .participating_formations()
+                        .contains(&formation)
+                        .then_some(formation);
+                }
+                formation = parent.id();
+            }
+            None
+        });
+        let target = deployment
+            .assignments()
+            .binary_search_by_key(&id, |a| a.unit_id())
+            .ok()
+            .and_then(|index| deployment.assignments().get(index))
+            .map(|a| a.target());
+        let route = self.order(id).filter(|order| {
+            order.status().is_active() && order.destination() == target
+                && matches!(order.source(), MovementPlanSource::FrontLine { order_id, .. } if order_id == source)
+        });
+        let status = if topology.is_none_or(|t| t.unresolved.is_some()) {
+            SlotStatus::PendingProjection
+        } else if !unit.is_organised_combat_unit() {
+            SlotStatus::Unavailable
+        } else if target == Some(unit.position()) {
+            SlotStatus::AtTarget
+        } else if deployment
+            .route_waiting_unit_ids()
+            .binary_search(&id)
+            .is_ok()
+        {
+            SlotStatus::NoRoute
+        } else if let Some(route) = route {
+            if route.status() == OrderStatus::Blocked {
+                SlotStatus::Blocked
+            } else {
+                SlotStatus::Incoming
+            }
+        } else if target.is_some() {
+            SlotStatus::Away
+        } else {
+            SlotStatus::NoSlot
+        };
+        Some(UnitFrontlineParticipation {
+            source,
+            owner,
+            component,
+            sector,
+            target,
+            status,
+        })
     }
 
     /// Returns reserve identity and existing commitment using the same retained
@@ -55,6 +139,7 @@ impl GameState {
                         .map(FormationRecord::id)
                         .collect(),
                     source: None,
+                    frontage: self.unit_frontline_participation(id),
                     offensive: None,
                     manual_protected: true,
                     committed: true,
@@ -475,6 +560,7 @@ impl GameState {
                 reserve_formation: reserve.map(|r| r.formation),
                 headquarters_formations,
                 source: source.or(headquarters_source),
+                frontage: self.unit_frontline_participation(id),
                 offensive: plan.map(|p| p.id),
                 manual_protected,
                 committed,

@@ -71,6 +71,31 @@ use Opening::{Adaptive, Counterattack, Manual, Observe};
 
 pub(crate) const REVIEWS: &[Review] = &[
     Review::march(
+        "tactical-regiment",
+        "Order a Regiment forward",
+        MarchReview::TacticalRegiment,
+    ),
+    Review::march(
+        "tactical-brigade",
+        "Inspect a Brigade approach",
+        MarchReview::TacticalBrigade,
+    ),
+    Review::march(
+        "tactical-contact",
+        "Intervene during combat",
+        MarchReview::TacticalContact,
+    ),
+    Review::march(
+        "tactical-army",
+        "Form an Army over active Corps",
+        MarchReview::ActiveCorps,
+    ),
+    Review::march(
+        "tactical-depth",
+        "Inspect the 2nd Division",
+        MarchReview::SecondDivision,
+    ),
+    Review::march(
         "ux-hold-front",
         "Deploy after assembly",
         MarchReview::HoldFront,
@@ -242,6 +267,7 @@ pub(crate) const REVIEWS: &[Review] = &[
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Category {
     Essential,
+    Tactical,
     CommandUx,
     Movement,
     OperationalV3,
@@ -251,8 +277,9 @@ pub(crate) enum Category {
 }
 
 impl Category {
-    pub(crate) const ALL: [Self; 7] = [
+    pub(crate) const ALL: [Self; 8] = [
         Self::Essential,
+        Self::Tactical,
         Self::CommandUx,
         Self::Movement,
         Self::OperationalV3,
@@ -264,6 +291,7 @@ impl Category {
     pub(crate) const fn label(self) -> &'static str {
         match self {
             Self::Essential => "Essential tests",
+            Self::Tactical => "Tactical Formation AI V1",
             Self::CommandUx => "Command UX V1.1",
             Self::Movement => "Formation Movement",
             Self::OperationalV3 => "Operational AI V3",
@@ -288,6 +316,46 @@ impl Review {
     pub(crate) fn guide(self) -> Guide {
         use Category::*;
         let (category, milestone, start, controls, expected, minutes) = match self.key {
+            "tactical-regiment" => (
+                Tactical,
+                "Tactical Formation AI V1",
+                "Country A's independent Regiment is idle. Country B occupies (1, 2).",
+                "Right-click the hostile cell (1, 2). Resume. Use Inspect → Operations to follow the three Battalions.",
+                "The Regiment approaches, fights and holds the objective. A friendly destination instead starts a march.",
+                2,
+            ),
+            "tactical-brigade" => (
+                Tactical,
+                "Tactical Formation AI V1",
+                "A's independent Brigade is moving to capture (1, 2). Combat has yet to begin.",
+                "Open Operations. Compare the four Battalions with the Brigade HQ. Resume to contact and inspect the battle.",
+                "Local roles change with the approach. The HQ remains behind the attackers. The Brigade takes and holds the point.",
+                2,
+            ),
+            "tactical-contact" => (
+                Tactical,
+                "Tactical Formation AI V1",
+                "A's 1st Division is fighting at (1, 2). Its three Regiments share one capture order.",
+                "Inspect Operations and the battle. Order an unengaged Battalion to a friendly rear hex. Save and reload while paused.",
+                "The battle and objective persist. Resume to see the individual order take priority while the other members continue.",
+                3,
+            ),
+            "tactical-army" => (
+                Tactical,
+                "Tactical Formation AI V1",
+                "Corps 1 defends eight positions. Corps 2 has a Brigade in reserve. Combined strength is 34 Battalions.",
+                "Open Independent. Select Corps 1, Ctrl-click Corps 2, choose Form Army and confirm. Inspect both Corps while paused.",
+                "Both HQs, the line, reserve and orders remain. Only the new Army HQ is added.",
+                3,
+            ),
+            "tactical-depth" => (
+                Tactical,
+                "Tactical Formation AI V1",
+                "The 1st and 2nd Divisions defend six Corps positions from (0, 2) to (0, 7). Battalion 1028 started at (-10, 0).",
+                "Find 1028 in OOB Units. Compare its physical position, task and route with a frontline holder.",
+                "1028 moves up to rear support. The Corps covers six positions without putting all 18 Battalions on the line.",
+                2,
+            ),
             "ux-hold-front" => (
                 CommandUx,
                 "Command UX V1.1 · b67f600 follow-up",
@@ -324,7 +392,7 @@ impl Review {
                 CommandUx,
                 "Command UX V1.1 · b67f600 follow-up",
                 "Independent 1st and 2nd Divisions, with 1st selected.",
-                "Ctrl-double-click the second HQ or Ctrl-click its card. Right-click friendly (-7, 6), then resume.",
+                "Ctrl-double-click the second HQ or Ctrl-click its Independent row. Right-click friendly (-7, 6), then resume.",
                 "Both commands move to coherent separate areas. Their reporting relationships stay independent.",
                 3,
             ),
@@ -954,7 +1022,7 @@ mod tests {
     #[test]
     #[ignore = "paired static browser model timing; run separately from build and native capture"]
     fn review_browser_model_timing() {
-        // Identical old row labels/actions from b67f600, excluding V1.1 rows.
+        // Keep the original b67f600 labels and actions for the reference list.
         // This times model construction only, with the same in-process catalogue.
         let catalogue = ScenarioCatalogue::from_world(&mut World::new());
         let mut browser = ScenarioBrowser::default();
@@ -962,7 +1030,9 @@ mod tests {
         let baseline = || {
             let mut buttons = REVIEWS
                 .iter()
-                .filter(|review| !review.key.starts_with("ux-"))
+                .filter(|review| {
+                    !review.key.starts_with("ux-") && !review.key.starts_with("tactical-")
+                })
                 .copied()
                 .map(|review| {
                     (
@@ -1004,8 +1074,8 @@ mod tests {
         }
         for (name, rows, samples) in [
             ("b67f600 list", old_rows, &mut old),
-            ("V1.1 collapsed", new_rows, &mut new),
-            ("V1.1 exact search", filtered_rows, &mut search),
+            ("Current collapsed", new_rows, &mut new),
+            ("Current exact search", filtered_rows, &mut search),
         ] {
             samples.sort_unstable();
             eprintln!(

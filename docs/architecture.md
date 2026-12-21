@@ -1,5 +1,41 @@
 # Architecture
 
+## Tactical Formation AI V1
+
+The [player walkthrough](tactical-formation-ai-v1.md) follows the ordinary
+Free Play command path. A friendly destination uses the reviewed march.
+A hostile point requires an eligible source and a valid local objective.
+An Army delegates it to one Corps. An independently capable Regiment,
+Brigade or Division with an unpartitioned source uses the tactical policy.
+Queued direct orders, explicit participant scopes, Army delegation and
+organic Regiments keep their existing controllers.
+
+The simulation snapshots effective branch responsibility and adds up to
+six adjacent, traversable friendly approach cells per participant at the
+primary source anchor, within four cells of the target. These are ordinary
+saved lanes. The tactical policy applies only where the operation has no
+explicit participating formations or component sectors. This keeps all
+previously delegated sector responsibilities intact. Local breach support
+remains bound to the captured branch and the existing depth and connection
+tests. The retained objective policy is 2 for these new captures. Version 1
+continues through the previous ordering logic. The binary layout is unchanged.
+
+Each dirty offensive review uses its admitted inputs and a temporary local
+position index for adjacent supporters. Occupancy, readiness, supply-adjusted
+power, terrain, exposure, formation reserves and committed frontage still
+gate action. A branch gets its first eligible mover before follow-on movement
+uses the remaining commitment budget. Inbound stack points are counted within
+the plan. The movement engine validates final capacity across all commands.
+HQ movement stays under existing positioning policy. Tactical capability
+returns neutral experience, staff, initiative, caution and communications
+adjustments. It cannot grant a country actor or commander permissions.
+
+The HUD badge and tray enumerate current independent roots separately from
+the national attention roster. They share the OOB and map selection. The
+Operations tab reads the retained point, participants and physical orders.
+Opening it cannot dispatch a review. The [acceptance report](tactical-formation-ai-v1-acceptance.md)
+records coverage, measurements and limits.
+
 ## Command transitions in Free Play
 
 The [V1.1 controls](command-ux-v11.md) use current operational ancestry for
@@ -366,9 +402,12 @@ snapshots needed for continuation.
 Create Corps and Form Army have visible text buttons. Local browsing with retained
 selection shows a grouping-only toolbar, so inspection keeps explicit hierarchy
 actions available without turning local members into recipients. The adapter
-reads the same operational-conflict predicate used at authoritative admission;
-existing defensive, offensive, fallback and reserve responsibilities remain
-blocking until explicitly released. Selection toolbar dimensions and command-card
+uses the authoritative creation preview. A new Army can keep an independent
+Corps with its defensive, offensive, march, reserve and combat duties intact.
+A pending handoff protects both ends, including the implicit organic return
+destination. Existing superior authority, timed reporting and an independent
+containment mission require resolution before creation. Regrouping loose
+formations still checks conflicts. Selection toolbar dimensions and command-card
 clearance are shared by drawing and picking. Generated logs/captures stay under
 ignored `target/`; only a small review set is kept in `artifacts/`.
 

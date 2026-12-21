@@ -217,7 +217,7 @@ impl GameState {
             objective.reverse();
         }
         let count = assignments.len();
-        assignments
+        let mut participants = assignments
             .into_iter()
             .enumerate()
             .map(|(index, (_, _, unit_id, anchor, position))| {
@@ -261,7 +261,9 @@ impl GameState {
                     decision: crate::OffensiveLocalDecision::default(),
                 }
             })
-            .collect()
+            .collect::<Vec<_>>();
+        self.stage_tactical_point(plan, &mut participants);
+        participants
     }
 
     pub(super) fn store_offensive_execution(

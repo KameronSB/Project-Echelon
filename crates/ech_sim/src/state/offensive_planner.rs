@@ -24,6 +24,23 @@ struct LocalAttack {
     decision: Decision,
 }
 
+/// A disposable lookup for this single review. Only available, physically
+/// adjacent members can support a contact. Recheck availability after each
+/// group consumes its members, even when several proposals share an axis.
+struct LocalForces {
+    positions: BTreeMap<MicroHexCoord, Vec<usize>>,
+    tactical: bool,
+}
+
+impl LocalForces {
+    fn adjacent(&self, cell: MicroHexCoord) -> impl Iterator<Item = usize> + '_ {
+        HexDirection::ALL
+            .into_iter()
+            .filter_map(move |direction| crate::frontline::offset_coordinate(cell, direction))
+            .flat_map(|c| self.positions.get(&c).into_iter().flatten().copied())
+    }
+}
+
 impl GameState {
     pub(crate) fn set_offensive_posture(
         &mut self,
@@ -742,7 +759,12 @@ impl GameState {
         let mut remaining = budget.saturating_sub(committed);
         // Rank local targets by quality, original frontage order and coordinate.
         // Route search already accounts for terrain within each fixed lane.
-        let mut attacks = steps
+        let tactical = self.is_tactical_point(plan.id);
+        let mut forces = LocalForces {
+            positions: BTreeMap::new(),
+            tactical,
+        };
+        let contacts = steps
             .iter()
             .filter(|step| {
                 self.coordinate_has_hostile_occupant_for(
@@ -750,7 +772,17 @@ impl GameState {
                     step.target,
                 )
             })
-            .map(|step| self.local_attack(plan, execution, step, &available, remaining))
+            .collect::<Vec<_>>();
+        if !contacts.is_empty() {
+            for &index in &available {
+                if let Some(cell) = inputs.units.get(index).and_then(|u| u.position) {
+                    forces.positions.entry(cell).or_default().push(index);
+                }
+            }
+        }
+        let mut attacks = contacts
+            .into_iter()
+            .map(|step| self.local_attack(plan, execution, step, &available, remaining, &forces))
             .collect::<Vec<_>>();
         attacks.sort_by_key(|a| {
             let quality = u64::from(a.decision.friendly.attack_power) * 100
@@ -771,7 +803,7 @@ impl GameState {
                 continue;
             }
             let mut attack = if selection_changed {
-                self.local_attack(plan, execution, step, &available, remaining)
+                self.local_attack(plan, execution, step, &available, remaining, &forces)
             } else {
                 attack
             };
@@ -838,9 +870,72 @@ impl GameState {
                 }
             }
         }
-        // There is exactly one next step per participant, so duration cannot
-        // break a tie after the unique participant index.
-        steps.sort_by_key(|step| (step.participant, step.target));
+        let mut advancing = BTreeSet::new();
+        let mut inbound = BTreeMap::<MicroHexCoord, u16>::new();
+        if tactical {
+            // Spend the existing commitment budget on one leading element per
+            // effective branch before sending follow-on elements. A moving
+            // member keeps its place. Use only retained attack power (including
+            // supply), watched terrain, contact friction and crossing costs.
+            for p in &execution.participants {
+                if p.status == Status::Advancing {
+                    advancing.insert(p.responsibility);
+                }
+                // Include still-moving staging and safety orders, even before
+                // a lead is chosen. Other formations remain under ordinary
+                // stack admission and are never read through unwatched orders.
+                if let Some(cell) = self
+                    .order(p.unit_id)
+                    .filter(|order| {
+                        order.status().is_active()
+                            && order.source()
+                                == (MovementPlanSource::OffensivePlan { plan_id: plan.id })
+                    })
+                    .and_then(MovementOrder::destination)
+                    && let Some(unit) = self.unit(p.unit_id)
+                    && unit.position() != cell
+                {
+                    let load = inbound.entry(cell).or_default();
+                    *load = load.saturating_add(unit.stack_cost().value());
+                }
+            }
+            steps.retain(|s| {
+                available.contains(&s.participant)
+                    && !self.coordinate_has_hostile_occupant_for(
+                        execution.participants[s.participant].unit_id,
+                        s.target,
+                    )
+            });
+            steps.sort_by_cached_key(|step| {
+                let p = &execution.participants[step.participant];
+                let input = inputs.units.get(step.participant);
+                let time = input
+                    .and_then(|u| u.position)
+                    .and_then(|from| self.adjacent_travel_cost(p.unit_id, from, step.target))
+                    .map_or(u64::MAX, |cost| cost.total.value());
+                let distance = p
+                    .objectives
+                    .first()
+                    .map_or(u64::MAX, |target| step.target.distance_to(*target));
+                (
+                    distance,
+                    time,
+                    std::cmp::Reverse(input.map_or(0, |u| u.attack_power)),
+                    p.unit_id,
+                )
+            });
+            let mut led = advancing.clone();
+            let leads = steps
+                .iter()
+                .filter_map(|s| {
+                    led.insert(execution.participants[s.participant].responsibility)
+                        .then_some(s.participant)
+                })
+                .collect::<BTreeSet<_>>();
+            steps.sort_by_key(|s| !leads.contains(&s.participant));
+        } else {
+            steps.sort_by_key(|step| (step.participant, step.target));
+        }
         for step in steps {
             if !available.contains(&step.participant) {
                 continue;
@@ -878,9 +973,28 @@ impl GameState {
                 p.decision.reason = Reason::FrontageHold;
                 continue;
             }
-            let Some(position) = self.units.get(&p.unit_id).map(Unit::position) else {
+            let Some(unit) = self.units.get(&p.unit_id) else {
                 continue;
             };
+            let position = unit.position();
+            // A pending approach does not yet consume physical stack points.
+            // Reserve its space locally until the next watched change. Actual
+            // movement still validates each entry and owns all travel timing.
+            let cost = unit.stack_cost().value();
+            if tactical
+                && !rejoining
+                && inbound
+                    .get(&step.target)
+                    .copied()
+                    .unwrap_or(0)
+                    .saturating_add(cost)
+                    > self
+                        .remaining_capacity(step.target, plan.faction)
+                        .map_or(0, |v| v.value())
+            {
+                p.decision.reason = Reason::NoLegalApproach;
+                continue;
+            }
             let cells = BTreeSet::from([position, step.target]);
             self.record_work(crate::WorkMetric::OffensivePathRequests, 1);
             if let Ok(AdvanceRoutePlan::Found(route)) = crate::movement::plan_advance_route_in_cells(
@@ -898,7 +1012,17 @@ impl GameState {
                     DestinationIntentSource::OffensivePlan { plan_id: plan.id },
                 );
                 p.status = Status::Advancing;
-                p.decision.role = Role::Attack;
+                p.decision.role = if tactical {
+                    let load = inbound.entry(step.target).or_default();
+                    *load = load.saturating_add(cost);
+                    if advancing.insert(p.responsibility) {
+                        Role::Attack
+                    } else {
+                        Role::Support
+                    }
+                } else {
+                    Role::Attack
+                };
                 p.decision.reason = if execution.local_tasks.rejoin_cells.contains_key(&p.unit_id) {
                     Reason::RejoiningObjective
                 } else {
@@ -1024,13 +1148,14 @@ impl GameState {
         step: &LocalStep,
         available: &BTreeSet<usize>,
         budget: usize,
+        forces: &LocalForces,
     ) -> LocalAttack {
         self.record_work(crate::WorkMetric::OffensiveCandidateGroups, 1);
         let primary = &execution.participants[step.participant];
         let rules = execution.posture.rules();
-        let mut participants = available
-            .iter()
-            .copied()
+        let mut participants = forces
+            .adjacent(step.target)
+            .filter(|i| available.contains(i))
             .filter(|index| {
                 let p = &execution.participants[*index];
                 p.source_anchor.distance_to(primary.source_anchor) <= 2
@@ -1045,6 +1170,7 @@ impl GameState {
             (
                 *i != step.participant,
                 !p.lane.contains(&step.target),
+                forces.tactical && p.responsibility != primary.responsibility,
                 i.abs_diff(step.participant),
                 p.unit_id,
             )
