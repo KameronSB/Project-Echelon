@@ -118,11 +118,17 @@ fn stage(
     }
     match review {
         Defence | Recovery | Contact => {
-            oppose(game, other, 210, -4..=-1)?;
+            // Give the inferior Army a genuine additional opposing contact
+            // position. Its strength review should not depend on a surplus
+            // enemy Battalion drifting out of its assigned rear sector.
+            let north = if review == Contact { -4 } else { -5 };
+            oppose(game, other, 210, north..=-1)?;
             oppose(game, other, 230, 0..=3)?;
         }
         Local => {
-            oppose(game, other, 210, -3..=0)?;
+            // Retain the exposed northern flank, with a stronger defended
+            // stretch alongside it to contrast local and aggregate estimates.
+            oppose(game, other, 210, -4..=0)?;
             oppose(game, other, 230, 1..=4)?;
         }
         Advantage => {

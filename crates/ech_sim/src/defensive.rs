@@ -51,7 +51,7 @@ impl DefensivePosture {
 
     pub const fn rules(self) -> DefensiveRules {
         DefensiveRules {
-            version: 6,
+            version: 7,
             pressure_percent: 150,
             approach_minimum_stack: 2,
             critical_percent: 250,

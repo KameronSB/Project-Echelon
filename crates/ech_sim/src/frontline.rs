@@ -534,6 +534,14 @@ impl FrontLineOrder {
     pub const fn deployment(&self) -> &FrontLineDeployment {
         &self.deployment
     }
+    /// Select the deployment rules before publishing a newly authored order.
+    /// Existing lines retain their persisted version through reconciliation.
+    pub(crate) fn set_deployment_policy_version(
+        &mut self,
+        policy: FrontLineDeploymentPolicyVersion,
+    ) {
+        self.deployment.policy_version = policy;
+    }
     pub(crate) fn replace_edges(&mut self, edges: Vec<FrontLineEdge>) -> bool {
         let sector_intent = FrontLineSectorIntent::from_validated_reference_edges(edges);
         if self.sector_intent == sector_intent {
@@ -630,6 +638,12 @@ pub struct FrontLineDeploymentPolicyVersion(u16);
 
 impl FrontLineDeploymentPolicyVersion {
     pub const CURRENT: Self = Self(2);
+    /// Ordinary Free Play sources explicitly admitted with sector-aware rear staging.
+    pub const SECTOR_REAR_STAGING: Self = Self(3);
+    #[must_use]
+    pub const fn is_supported(self) -> bool {
+        self.0 == Self::CURRENT.0 || self.0 == Self::SECTOR_REAR_STAGING.0
+    }
 
     #[must_use]
     pub const fn new(value: u16) -> Self {

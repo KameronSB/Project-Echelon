@@ -552,6 +552,44 @@ impl GameState {
                 "No operational destination assigned".to_owned(),
             )
         };
+        // The destination and rationale refer to the retained allocation. A
+        // regional anchor is reported separately from the Battalion's cell.
+        let reason = if !manual_protected
+            && !engaged
+            && destination.is_some()
+            && matches!(role, Role::Reserve | Role::RearSupport)
+        {
+            if let Some(group) = reserve.filter(|group| !group.committed.contains(&id))
+                && let Some(anchor) = group.staging
+                && group.destinations.get(&id).copied() == destination
+            {
+                let owner = self
+                    .oob
+                    .formation(group.owner)
+                    .map_or("Command", FormationRecord::technical_label);
+                format!(
+                    "{reason}; {owner} reserve group, rear region ({}, {})",
+                    anchor.q(),
+                    anchor.r()
+                )
+            } else if let Some(local) = local_reserve
+                .or(surplus)
+                .filter(|local| local.destination == destination)
+            {
+                let owner = defence
+                    .and_then(|record| self.oob.formation(record.owner))
+                    .map_or("Command", FormationRecord::technical_label);
+                format!(
+                    "{reason}; {owner} rear duty supports frontage near ({}, {})",
+                    local.anchor.q(),
+                    local.anchor.r()
+                )
+            } else {
+                reason
+            }
+        } else {
+            reason
+        };
         Some((
             Some(UnitDuty {
                 role,

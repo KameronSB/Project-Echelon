@@ -17,13 +17,16 @@ Open **Scenarios → Developer / Legacy → Gameplay review**. These are
 ordinary Free Play games with country commands already issued. All six
 start with the player in charge of A and the clock paused. They share
 the installed [Northern Italy V3 package](northern-italy-v3-package.md).
-The figures below are the most recent published observations at each pause.
+The figures below reflect the current review openings. The linked V3.1
+captures predate V1.1 sector staging. The weak, local and recovery setups
+now give the opposing Division one more row of frontage to keep the
+comparison below parity without relying on a displaced rear Battalion.
 
 | Opening and CLI key | Pause | What to check |
 | --- | ---: | --- |
-| [Understrength defence](images/operational-ai-v31/weak.png) · `weak` | 96 | 84 available against 90 defence gives 0.93×. Preservation holds. [Change posture](images/operational-ai-v31/weak-posture.png) and [check the reason](images/operational-ai-v31/weak-posture-changed.png). |
-| [Local advantage](images/operational-ai-v31/local.png) · `local` | 96 | A wider deployment still gives 0.93× overall. Locate a 26 against 10 opportunity at 2.60×. A local advantage alone cannot author a general advance. |
-| [Reinforcement and recovery](images/operational-ai-v31/reinforce.png) · `reinforce` | 112 | Compare with the weak opening. A real transfer at tick 96 brings effective attack to 192. Only 108 is available locally. 1.20× still falls short of Preservation. |
+| [Understrength defence](images/operational-ai-v31/weak.png) · `weak` | 96 | 84 available against 110 defence gives 0.76×. Preservation holds. [Change posture](images/operational-ai-v31/weak-posture.png) and [check the reason](images/operational-ai-v31/weak-posture-changed.png). |
+| [Local advantage](images/operational-ai-v31/local.png) · `local` | 96 | A wider deployment still gives 0.76× overall. Locate a 26 against 10 opportunity at 2.60×. A local advantage alone cannot author a general advance. |
+| [Reinforcement and recovery](images/operational-ai-v31/reinforce.png) · `reinforce` | 112 | Compare with the weak opening. A real transfer at tick 96 brings effective attack to 192. Only 108 is available locally. 1.08× still falls short of Preservation. |
 | [Major offensive eligibility](images/operational-ai-v31/advantage.png) · `advantage` | 96 | 48 against 30 passes Offensive at 1.60×. The four-cell plan is drawn. Execute it or retain control and wait. |
 | [Estimates change on contact](images/operational-ai-v31/contact.png) · `contact` | 8 | Advance to [tick 21](images/operational-ai-v31/contact-changed.png). Enemy defence rises from 30 to 50 as formations arrive. Watch the age reset. |
 | [Held command reserve](images/operational-ai-v31/reserve.png) · `reserve` | 16 | Review reserve commands. The [held Corps](images/operational-ai-v31/reserve-corps.png) has 144 attack and contributes zero local attack. Both Corps retain their defensive sectors. |
@@ -108,7 +111,7 @@ Balanced asks for an advantage with enough power to meet the current line
 requirement. Preservation also asks for a coverage margin. Offensive can
 accept a thin line. All four require resolved frontage without critical gaps.
 Coverage is present plus incoming power divided by required power.
-The 1.20× reinforcement review illustrates why an extra Division can
+The 1.08× reinforcement review illustrates why an extra Division can
 improve the situation while the chosen posture still recommends waiting.
 These examples exercise decisions. They do not establish competitive balance.
 

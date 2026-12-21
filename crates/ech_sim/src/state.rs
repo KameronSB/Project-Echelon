@@ -2910,6 +2910,11 @@ impl GameState {
         self.next_front_line_order_id = self.next_front_line_order_id.saturating_add(1);
         let initial_participation = self.front_line_eligible_subordinates_for_formation(formation);
         let mut order = FrontLineOrder::new(id, faction, formation, edges, self.clock.elapsed());
+        if self.sector_rear_staging_eligible(faction) {
+            order.set_deployment_policy_version(
+                crate::FrontLineDeploymentPolicyVersion::SECTOR_REAR_STAGING,
+            );
+        }
         order.set_initial_participation(initial_participation);
         let revision = order.revision();
         self.front_line_orders.insert(id, order);
@@ -5117,8 +5122,7 @@ impl GameState {
             && previous_effective
                 .as_ref()
                 .is_none_or(|previous| previous != &effective);
-        let positions_result = if policy_version != crate::FrontLineDeploymentPolicyVersion::CURRENT
-        {
+        let positions_result = if !policy_version.is_supported() {
             Err(EffectiveFrontLineUnresolvedReason::UnsupportedDeploymentPolicy(policy_version))
         } else {
             match &effective {
