@@ -5,7 +5,7 @@ use bevy::{ecs::system::SystemParam, prelude::*, window::PrimaryWindow};
 use ech_core::MicroHexCoord;
 use ech_sim::{
     CombatId, CombatProfileId, FactionId, GameState, MovementPlanSource, OrderStatus,
-    ParticipantState, Unit, UnitDisposition, UnitId,
+    ParticipantState, Unit, UnitDisposition, UnitId, UnitRole,
 };
 
 use super::{CounterIdentityLabel, CounterLabelObstacle, CounterRegion};
@@ -123,6 +123,27 @@ impl StackFilter {
     }
     pub(crate) fn faction(self) -> FactionId {
         self.faction
+    }
+
+    /// Resolve only a projected exact HQ or an explicit local HQ stack face.
+    /// An ordinary combat aggregate does not imply a destination.
+    pub(crate) fn headquarters_candidates(self, state: &GameState) -> Vec<UnitId> {
+        if let Some(id) = self.group.and_then(|group| group.headquarters) {
+            return vec![id];
+        }
+        if !self.headquarters_only {
+            return Vec::new();
+        }
+        state
+            .occupants_at(self.coordinate)
+            .iter()
+            .copied()
+            .filter(|&id| {
+                state.unit(id).is_some_and(|unit| {
+                    unit.role() == UnitRole::Headquarters && unit.faction() == self.faction
+                })
+            })
+            .collect()
     }
 }
 
@@ -1436,7 +1457,8 @@ fn project_counters(
         }
     }
     regions.stacks.extend(local_blocks.into_values());
-    let panel_hovered = surface_hovered
+    let panel_hovered = input.blocks_counter_click()
+        || surface_hovered
         || context
             .combat
             .as_deref()

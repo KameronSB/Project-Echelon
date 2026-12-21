@@ -412,7 +412,8 @@ fn project_counters(
         );
     }
     let cursor = ui.cursor_to_ui(window.cursor_position());
-    let blocked = view.micro_hover.target.is_some()
+    let blocked = capture.blocks_counter_click()
+        || view.micro_hover.target.is_some()
         || window.physical_cursor_position().is_some_and(|p| {
             surfaces.iter().any(|(n, t, i, v, l)| {
                 *v != Visibility::Hidden

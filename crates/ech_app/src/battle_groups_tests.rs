@@ -91,6 +91,100 @@ fn battle_group_controls_existing_host_members_are_never_owned_loans_and_visibil
     );
 }
 
+#[test]
+fn direct_loan_reviews_exact_batch_and_returns_without_changing_organic_parentage() {
+    let mut app = app();
+    let host = FormationId::new(112);
+    let selected = [UnitId::new(1001), UnitId::new(1002)];
+    select(&mut app, &[1001, 1002]);
+    let before = app.world().resource::<SimulationResource>().state().clone();
+    open_direct_loan(app.world_mut(), host, &selected).unwrap();
+    let ui = app.world().resource::<BattleGroupUi>();
+    assert_eq!(ui.host, Some(host));
+    let preview = ui.preview.as_ref().unwrap();
+    assert_eq!(
+        preview
+            .roster
+            .iter()
+            .filter(|member| member.loan)
+            .map(|member| member.unit_id)
+            .collect::<Vec<_>>(),
+        selected
+    );
+    assert_eq!(
+        app.world().resource::<SimulationResource>().state(),
+        &before
+    );
+    assert!(app.world().resource::<CommandQueue>().is_empty());
+    app.update();
+    press(&mut app, Action::Confirm);
+    let state = app.world().resource::<SimulationResource>().state();
+    assert_eq!(state.battle_group_for_host(host).unwrap().loans.len(), 2);
+    for &unit in &selected {
+        let formation = state.oob().battalion_formation_for_unit(unit).unwrap().id();
+        assert_eq!(
+            state.oob().administrative_parent(formation),
+            before.oob().administrative_parent(formation)
+        );
+        assert_eq!(
+            state
+                .oob()
+                .effective_parent(formation, state.clock().elapsed())
+                .unwrap()
+                .id(),
+            host
+        );
+    }
+    press(&mut app, Action::Close);
+    select(&mut app, &[1001, 1002]);
+    let attached = app.world().resource::<SimulationResource>().state().clone();
+    open_direct_loan(app.world_mut(), host, &selected).unwrap();
+    let ui = app.world().resource::<BattleGroupUi>();
+    assert_eq!(ui.removals, selected);
+    assert_eq!(
+        app.world().resource::<SimulationResource>().state(),
+        &attached
+    );
+    app.update();
+    press(&mut app, Action::Confirm);
+    let state = app.world().resource::<SimulationResource>().state();
+    for &unit in &selected {
+        let formation = state.oob().battalion_formation_for_unit(unit).unwrap().id();
+        let parent = before
+            .oob()
+            .effective_parent(formation, before.clock().elapsed())
+            .unwrap()
+            .id();
+        assert_eq!(
+            state
+                .oob()
+                .effective_parent(formation, state.clock().elapsed())
+                .unwrap()
+                .id(),
+            parent
+        );
+    }
+}
+
+#[test]
+fn direct_loan_refuses_mixed_host_members_instead_of_silently_dropping_sources() {
+    let mut app = app();
+    select(&mut app, &[1001, 1010]);
+    let before = app.world().resource::<SimulationResource>().state().clone();
+    let error = open_direct_loan(
+        app.world_mut(),
+        FormationId::new(112),
+        &[UnitId::new(1001), UnitId::new(1010)],
+    )
+    .unwrap_err();
+    assert!(error.contains("current host members"));
+    assert_eq!(
+        app.world().resource::<SimulationResource>().state(),
+        &before
+    );
+    assert!(!app.world().resource::<BattleGroupUi>().open);
+}
+
 fn select(app: &mut App, ids: &[u32]) {
     let ids = ids.iter().copied().map(UnitId::new).collect::<Vec<_>>();
     app.world_mut()

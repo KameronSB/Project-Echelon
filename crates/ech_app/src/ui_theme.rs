@@ -300,6 +300,8 @@ pub(crate) struct UiButtonEnabled(pub(crate) bool);
 pub(crate) struct UiInputCapture {
     captured: bool,
     blocked: bool,
+    panel_press: bool,
+    counter_click_blocked: bool,
     focused: Option<Entity>,
     keyboard_pressed: Option<Entity>,
     keyboard_consumed: bool,
@@ -315,6 +317,20 @@ impl UiInputCapture {
     pub(crate) const fn blocks_map_pointer(&self) -> bool {
         self.blocked
     }
+    /// Projected counters may use their own pointer surfaces. Only a press
+    /// originating on ordinary UI blocks their gesture for its full lifetime.
+    pub(crate) const fn blocks_counter_click(&self) -> bool {
+        self.counter_click_blocked
+    }
+
+    fn counter_pointer_frame(&mut self, panel_pressed: bool, held: bool) {
+        self.panel_press |= panel_pressed;
+        self.counter_click_blocked = self.panel_press;
+        if !held {
+            self.panel_press = false;
+        }
+    }
+
     pub(crate) const fn focused_button(&self) -> Option<Entity> {
         self.focused
     }
@@ -455,6 +471,24 @@ pub(crate) fn route_ui_input(
             )
         });
     }
+    // A modal can rebuild or close its retained node in Update, between the
+    // early input pass and map counter projection. Preserve its press origin
+    // independently of current visibility and ordinary decorative counter hits.
+    let panel_pressed = over
+        && mouse.just_pressed(MouseButton::Left)
+        && cursor.is_some_and(|point| {
+            surfaces.iter().any(
+                |(_, computed, transform, node, inherited, visible, _, clip, counter, marker)| {
+                    !counter
+                        && !marker
+                        && node.display != Display::None
+                        && *visible != Visibility::Hidden
+                        && inherited.get()
+                        && ui_node_contains_point(computed, transform, clip, point)
+                },
+            )
+        });
+    capture.counter_pointer_frame(panel_pressed, mouse.pressed(MouseButton::Left));
     capture.pointer_frame(
         over,
         mouse.get_just_pressed().next().is_some(),

@@ -26,7 +26,9 @@ pub(crate) use handoff::{InspectorHandoff, inspector_handoff, review_inspector_h
 pub(crate) use handoff::{operation_brief, physical_formation, resume_frontline_source};
 mod manager;
 mod rapid;
-pub(crate) use rapid::CommandShortcut;
+pub(crate) use rapid::{CommandShortcut, overlap_open};
+#[cfg(debug_assertions)]
+pub(crate) use rapid::{TransferChoice, overlap_targets};
 mod reinforcement;
 mod review;
 pub(crate) use manager::{
@@ -44,7 +46,6 @@ pub(crate) mod strategic_probe;
 use assignment::{AssignmentFilter, AssignmentRosterStamp};
 mod tooltips;
 pub(crate) use tooltips::PersonnelTarget;
-#[cfg(test)]
 #[path = "../../ech_sim/examples/support/personnel_fixture.rs"]
 pub(crate) mod personnel_fixture;
 #[cfg(test)]
@@ -60,13 +61,17 @@ impl Plugin for PersonnelCommandUiPlugin {
         probe::install(app);
         app.init_session_resource::<PersonnelUi>()
             .init_session_resource::<rapid::Pending>()
+            .init_session_resource::<rapid::OverlapChooser>()
             .add_session_systems(
                 PostUpdate,
-                rapid::route
+                (rapid::route, rapid::render_overlap)
+                    .chain()
                     .after(crate::selection::SelectionResolved)
                     .before(update)
+                    .before(bevy::ui::UiSystems::Layout)
                     .in_set(crate::clock::GameplayCommandCollection::Map),
             )
+            .add_session_systems(Update, (rapid::overlap_input, rapid::scroll_overlap))
             .add_systems(
                 PreUpdate,
                 capture_search_keyboard
@@ -594,6 +599,17 @@ fn capture_search_keyboard(
 }
 
 fn escape_panel(world: &mut World) {
+    if world
+        .resource::<ButtonInput<KeyCode>>()
+        .just_pressed(KeyCode::Escape)
+        && rapid::overlap_open(world)
+    {
+        rapid::cancel_overlap(world);
+        world
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .clear_just_pressed(KeyCode::Escape);
+        return;
+    }
     if !world
         .resource::<ButtonInput<KeyCode>>()
         .just_pressed(KeyCode::Escape)

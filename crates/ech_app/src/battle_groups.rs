@@ -169,6 +169,61 @@ fn eligible_host(simulation: &SimulationResource, id: FormationId) -> bool {
             })
 }
 
+/// Open an exact, reviewed temporary attachment or return from a hierarchy gesture.
+/// Existing organic membership never becomes a group-owned loan.
+pub(crate) fn open_direct_loan(
+    world: &mut World,
+    host: FormationId,
+    selected: &[UnitId],
+) -> Result<(), String> {
+    let simulation = world.resource::<SimulationResource>();
+    let state = simulation.state();
+    let selection = world.resource::<MapSelection>();
+    if !selection.units().iter().eq(selected.iter().copied()) {
+        return Err("Battalion selection changed. Choose the host again.".into());
+    }
+    if let Some(reason) = selection_unavailable(simulation, selection) {
+        return Err(reason);
+    }
+    let country = simulation
+        .strategic_country()
+        .ok_or("Choose a controlled country.")?;
+    if !eligible_host(simulation, host) || state.command_formation_country(host) != Some(country) {
+        return Err(
+            "Choose a friendly Regiment, Brigade or Division with its own eligible physical HQ."
+                .into(),
+        );
+    }
+    let all_owned = selected
+        .iter()
+        .all(|&id| state.unit_country(id) == Some(country));
+    if !all_owned {
+        return Err("Every selected Battalion must belong to your controlled country.".into());
+    }
+    let host_members = state.effective_operational_manoeuvre_battalion_ids(host);
+    let returning = state.battle_group_for_host(host).is_some_and(|group| {
+        selected
+            .iter()
+            .all(|id| group.loans.iter().any(|loan| loan.unit_id == *id))
+    });
+    if !returning && selected.iter().any(|id| host_members.contains(id)) {
+        return Err("The selection includes current host members. Select new Battalions or select only this host's temporary loans to review a return.".into());
+    }
+    let selected = selected.to_vec();
+    crate::command_tray::close(world);
+    world.resource_scope(|world, mut ui: Mut<BattleGroupUi>| {
+        let simulation = world.resource::<SimulationResource>();
+        if returning {
+            ui.open(simulation, Vec::new(), Some(host));
+            ui.removals = selected;
+            ui.rebuild_preview(simulation);
+        } else {
+            ui.open(simulation, selected, Some(host));
+        }
+    });
+    Ok(())
+}
+
 impl BattleGroupUi {
     /// Inspect the rendered review without validating again or changing draft state.
     #[cfg(debug_assertions)]

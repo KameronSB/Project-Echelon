@@ -15,6 +15,7 @@ use std::{collections::BTreeSet, time::Duration};
 
 pub(crate) fn modal(world: &World) -> bool {
     crate::session::menu_visible(world)
+        || personnel_ui::overlap_open(world)
         || world
             .get_resource::<crate::save_load::SaveLoad>()
             .is_some_and(|s| s.blocks_gameplay())

@@ -704,6 +704,9 @@ fn launch_job(
     let worker_cancel = Arc::clone(&cancel);
     match std::thread::Builder::new()
         .name("ech-save-load".into())
+        // Match the nested restore worker used for scenario reviews. The
+        // versioned payload and validated snapshot coexist during decoding.
+        .stack_size(8 * 1024 * 1024)
         .spawn(move || {
             let result = work(Arc::clone(&worker_cancel), send.clone());
             if !worker_cancel.load(Ordering::Acquire) {
