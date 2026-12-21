@@ -131,6 +131,61 @@ fn sides() -> [(FactionId, [FormationId; 3], MicroHexCoord, MicroHexCoord); 2] {
 
 #[test]
 #[ignore = "installed Northern Italy V3"]
+fn transfer_review_keeps_the_original_march_through_physical_arrival() {
+    let mut game = free_play();
+    let first = game.prepare_march_review(MarchReview::V12Transfer).unwrap();
+    let actor = game.unique_country_for_faction(FactionId::SideA).unwrap();
+    let destination = game
+        .oob()
+        .effective_parent(FormationId::new(130), game.clock().elapsed())
+        .unwrap()
+        .id();
+    let march = game.formation_relocation(first).unwrap().clone();
+    let roster = game.effective_operational_manoeuvre_battalion_ids(first);
+    assert_eq!(roster.len(), 9);
+    let review = game
+        .preview_rapid_assignment(actor, &[first], Some(destination))
+        .unwrap();
+    let receipt = issue(&mut game, actor, &review.command);
+    assert_eq!(
+        game.oob()
+            .effective_parent(first, game.clock().elapsed())
+            .unwrap()
+            .id(),
+        destination,
+        "{receipt:?}"
+    );
+    assert_eq!(game.formation_relocation(first), Some(&march));
+    let headquarters = game
+        .oob()
+        .formation(destination)
+        .unwrap()
+        .hq_unit()
+        .unwrap();
+    println!(
+        "Receiving Corps {destination} HQ {headquarters} at {:?}, {receipt:?}",
+        game.unit(headquarters).unwrap().position()
+    );
+    for _ in 0..600 {
+        if game.relocation_plan(march.id).unwrap().status == RelocationStatus::Completed {
+            break;
+        }
+        game.advance_one_tick();
+    }
+    assert_arrival(&game, march.id);
+    assert_eq!(
+        game.effective_operational_manoeuvre_battalion_ids(first),
+        roster
+    );
+    println!(
+        "All {} physical participants arrived by tick {}",
+        march.preview.participants.len(),
+        game.clock().elapsed().value()
+    );
+}
+
+#[test]
+#[ignore = "installed Northern Italy V3"]
 fn ordinary_idle_army_and_corps_march_at_fixed_friendly_anchors() {
     let original = free_play();
     for (faction, [first, second, _], target, _) in sides() {

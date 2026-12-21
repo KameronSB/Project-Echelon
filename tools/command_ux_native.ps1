@@ -27,6 +27,9 @@ $movement = @('ux','uxline','direct-march-join','direct-march-army-move','direct
 $stability = @('stable-flow','stable-ux-hold-front','stable-ux-active-transfer','stable-ux-held-transfer','stable-ux-idle-army','stable-ux-multi','stable-march-pending','stable-corps','stable-army','stable-multi','stable-ctrl','stable-cards','stable-oob')
 $stability += @('stable-tray-actions','stable-army-full-shelf','stable-army-full-oob','stable-army-full-hq','stable-army-full-tray')
 $stability += @('stable-tactical-flow-a','stable-tactical-flow-b','stable-tactical-division')
+$tactical12 = @('v12-vacant','v12-defended','v12-piacenza','v12-broad','v12-penetrate','v12-review','v12-loan','v12-transfer')
+$stability += @($tactical12 | ForEach-Object { "stable-$_" })
+$stability += @('stable-v12-piacenza-live-a','stable-v12-piacenza-live-b','stable-v12-piacenza-compact','stable-v12-vacant-running','stable-v12-loan-single')
 $stability += @('stable-depth-a','stable-depth-b','stable-progress-a','stable-resistance-a','stable-resistance-b','stable-live-a','stable-live-b','stable-border-a','stable-border-b')
 $movement += @('tactical-live','tactical-border','tactical-group','tactical-piacenza','tactical-advance')
 $participation = @('participation-A','participation-B')
@@ -49,7 +52,7 @@ foreach ($case in $Cases) {
         'ECH_HANDOFF_ROUTE', 'ECH_HANDOFF_PENDING', 'ECH_REINFORCEMENT_SCALE',
         'ECH_REINFORCEMENT_COUNTRY', 'ECH_REINFORCEMENT_CORPS_FIRST', 'ECH_COMMAND_INPUT_CAPTURE',
         'ECH_COMMAND_INPUT_FIXTURE', 'ECH_ADVANCE_ROUTE', 'ECH_STABILITY_ROUTE',
-        'ECH_FRONTLINE_PARTICIPATION_CAPTURE'
+        'ECH_FRONTLINE_PARTICIPATION_CAPTURE','ECH_V12_UI_SCALE','ECH_V12_VIEW'
     )) {
         [Environment]::SetEnvironmentVariable($variable, $null, 'Process')
     }
@@ -88,6 +91,18 @@ foreach ($case in $Cases) {
         $route = $case.Substring(7)
         $env:ECH_STABILITY_ROUTE = $route
         $env:ECH_FORMATION_MARCH_CAPTURE = $dir
+        if ($route -in $tactical12) { $env:ECH_FRONTAGE_REVIEW = $route }
+        if ($route -eq 'v12-vacant-running') { $env:ECH_FRONTAGE_REVIEW = 'v12-vacant' }
+        if ($route -eq 'v12-piacenza-live-b') {
+            $env:ECH_FREE_PLAY_SIDE = 'B'
+            $arguments = @('--scenario=free-play','--faction=B')
+        }
+        if ($route -eq 'v12-piacenza-compact') {
+            $env:ECH_FRONTAGE_REVIEW = 'v12-piacenza'
+            $env:ECH_STRATEGIC_WIDTH = '1280'
+            $env:ECH_V12_UI_SCALE = '1.25'
+            $env:ECH_V12_VIEW = 'formations'
+        }
         if ($route -in @('army-full-oob','army-full-tray','tactical-flow-b','depth-b','resistance-b','live-b','border-b')) {
             $env:ECH_FREE_PLAY_SIDE = 'B'
             $arguments = @('--scenario=free-play','--faction=B')

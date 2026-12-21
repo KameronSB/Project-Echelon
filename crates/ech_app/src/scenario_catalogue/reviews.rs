@@ -71,6 +71,46 @@ use Opening::{Adaptive, Counterattack, Manual, Observe};
 
 pub(crate) const REVIEWS: &[Review] = &[
     Review::march(
+        "v12-vacant",
+        "Take a vacant border cell",
+        MarchReview::V12Vacant,
+    ),
+    Review::march(
+        "v12-defended",
+        "Win a defended point",
+        MarchReview::V12Defended,
+    ),
+    Review::march(
+        "v12-piacenza",
+        "Request an attack through Corps 2",
+        MarchReview::V12Piacenza,
+    ),
+    Review::march(
+        "v12-broad",
+        "Advance across several lanes",
+        MarchReview::V12Broad,
+    ),
+    Review::march(
+        "v12-penetrate",
+        "Concentrate and guard the flanks",
+        MarchReview::V12Penetrate,
+    ),
+    Review::march(
+        "v12-review",
+        "Review a target outside the sector",
+        MarchReview::V12Review,
+    ),
+    Review::march(
+        "v12-loan",
+        "Lend Battalions and return them",
+        MarchReview::V12Loan,
+    ),
+    Review::march(
+        "v12-transfer",
+        "Transfer a marching Division",
+        MarchReview::V12Transfer,
+    ),
+    Review::march(
         "tactical-live",
         "Form a Corps during two marches",
         MarchReview::TacticalLive,
@@ -292,6 +332,7 @@ pub(crate) const REVIEWS: &[Review] = &[
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Category {
     Essential,
+    Tactical12,
     Tactical11,
     Tactical,
     CommandUx,
@@ -303,8 +344,9 @@ pub(crate) enum Category {
 }
 
 impl Category {
-    pub(crate) const ALL: [Self; 9] = [
+    pub(crate) const ALL: [Self; 10] = [
         Self::Essential,
+        Self::Tactical12,
         Self::Tactical11,
         Self::Tactical,
         Self::CommandUx,
@@ -318,6 +360,7 @@ impl Category {
     pub(crate) const fn label(self) -> &'static str {
         match self {
             Self::Essential => "Essential tests",
+            Self::Tactical12 => "Tactical Formation AI V1.2",
             Self::Tactical11 => "Tactical Formation AI V1.1",
             Self::Tactical => "Tactical Formation AI V1",
             Self::CommandUx => "Command UX V1.1",
@@ -344,6 +387,70 @@ impl Review {
     pub(crate) fn guide(self) -> Guide {
         use Category::*;
         let (category, milestone, start, controls, expected, minutes) = match self.key {
+            "v12-vacant" => (
+                Tactical12,
+                "Tactical Formation AI V1.2",
+                "Independent Regiment 112 is selected. B controls the vacant cell (1, 0).",
+                "Right-click (1, 0) in Select mode and resume. Inspect the objective and the Regiment's three Battalions.",
+                "An accepted capture order sends a Battalion onto (1, 0). Its colour changes to A and the Regiment keeps its HQ behind the front.",
+                3,
+            ),
+            "v12-defended" => (
+                Tactical12,
+                "Tactical Formation AI V1.2",
+                "A 1st Infantry Division is selected. B defends (1, 2).",
+                "Right-click (1, 2), resume, then click the battle. Follow the Division until it takes or loses contact.",
+                "The order is accepted. A fights for the point through normal combat and a surviving participant must occupy it to secure it.",
+                3,
+            ),
+            "v12-piacenza" => (
+                Tactical12,
+                "Tactical Formation AI V1.2",
+                "A 3rd Infantry Division (F140) is selected as a whole. Its nine Battalions hold part of Corps 2's sector for Army 1.",
+                "Right-click (1, 1). Check the superior and participants, click Approve advance, then resume.",
+                "The Army keeps its line. Corps 2 directs F140's limited advance. Watch for an A holder at (1, 1) and coverage on the flanks.",
+                3,
+            ),
+            "v12-broad" => (
+                Tactical12,
+                "Tactical Formation AI V1.2",
+                "A 1st Infantry Division is selected. The objective lies beyond a stretch of open front.",
+                "Open Relocate and select Broad front. Right-click (2, 5), accept any review and resume.",
+                "A broad order distributes effort over related edges. Observe distinct occupied gains, a reserve and the protected HQ.",
+                3,
+            ),
+            "v12-penetrate" => (
+                Tactical12,
+                "Tactical Formation AI V1.2",
+                "A 1st Infantry Division is ready to advance in the same area as the broad attack.",
+                "Open Relocate and select Concentrated. Right-click (2, 5), accept any review and resume.",
+                "The lead effort moves toward (2, 5). Neighbours secure its shoulders. Check actual positions and coverage while it advances.",
+                3,
+            ),
+            "v12-review" => (
+                Tactical12,
+                "Tactical Formation AI V1.2",
+                "F140 reports to Corps 2. The target (1, -4) faces a different Corps on Army 1's line.",
+                "Right-click (1, -4). Read the refusal. Click Review through superior twice to see the Army proposal, then cancel.",
+                "F140 has no authority in that sector. A separate superior review needs consent. Cancelling leaves both Corps and their orders in place.",
+                3,
+            ),
+            "v12-loan" => (
+                Tactical12,
+                "Tactical Formation AI V1.2",
+                "A 2nd Infantry Division is selected. A 1st Infantry Division is the host.",
+                "Select 1020 at (-8, -2) and Ctrl-select 1021 at (-8, -1). Ctrl-right-click (-5, -1), choose F110 and confirm the loan. Choose Dissolve and confirm the return.",
+                "The loan receipt changes effective command only. Check that both Battalions return to the 2nd Division and each keeps one counter.",
+                3,
+            ),
+            "v12-transfer" => (
+                Tactical12,
+                "Tactical Formation AI V1.2",
+                "The 1st Division in Corps 1 is marching toward (-7, 6). Corps 2 has two other Divisions.",
+                "Ctrl-right-click the Corps 2 portrait or its HQ, confirm the reporting change and resume.",
+                "The transfer retains the march. Corps 2 gains nine Battalions and the selected Division finishes its original assembly.",
+                3,
+            ),
             "tactical-live" => (
                 Tactical11,
                 "Tactical Formation AI V1.1",
@@ -1099,7 +1206,9 @@ mod tests {
             let mut buttons = REVIEWS
                 .iter()
                 .filter(|review| {
-                    !review.key.starts_with("ux-") && !review.key.starts_with("tactical-")
+                    !review.key.starts_with("ux-")
+                        && !review.key.starts_with("tactical-")
+                        && !review.key.starts_with("v12-")
                 })
                 .copied()
                 .map(|review| {
