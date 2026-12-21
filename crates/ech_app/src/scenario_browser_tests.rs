@@ -374,7 +374,15 @@ fn review_browser_uses_cli_starts_and_checks_free_play_before_replacement() {
     click(&mut app, Action::Group(ScenarioGroup::DeveloperLegacy));
     click(&mut app, Action::Group(ScenarioGroup::Review));
     let opening = Review::from_launch("milan", FactionId::SideA, false).unwrap();
-    assert_eq!(REVIEWS.len(), 67);
+    assert_eq!(REVIEWS.len(), 75);
+    assert!(actions(&mut app).contains(&Action::ReviewCategory(Category::Tactical12)));
+    assert_eq!(
+        REVIEWS
+            .iter()
+            .filter(|r| r.guide().category == Category::Tactical12)
+            .count(),
+        8
+    );
     assert!(actions(&mut app).contains(&Action::ReviewCategory(Category::Tactical11)));
     assert_eq!(
         REVIEWS
@@ -397,6 +405,14 @@ fn review_browser_uses_cli_starts_and_checks_free_play_before_replacement() {
         }
     }
     for key in [
+        "v12-vacant",
+        "v12-defended",
+        "v12-piacenza",
+        "v12-broad",
+        "v12-penetrate",
+        "v12-review",
+        "v12-loan",
+        "v12-transfer",
         "tactical-live",
         "tactical-border",
         "tactical-group",
@@ -578,6 +594,9 @@ fn gameplay_review_pauses_every_opening_and_does_not_leak_into_free_play() {
                     Opening::DirectRegiment
                     | Opening::TacticalRegiment
                     | Opening::TacticalAdvance => 112,
+                    Opening::V12Vacant => 112,
+                    Opening::V12Piacenza | Opening::V12Review => 140,
+                    Opening::V12Loan => 130,
                     Opening::OrganicRegiment => 111,
                     Opening::ArmyAllocation | Opening::ChangeCorps | Opening::JoinSector => 140,
                     Opening::ArmyMarch | Opening::IdleArmy | Opening::TacticalGroup => {
@@ -602,6 +621,60 @@ fn gameplay_review_pauses_every_opening_and_does_not_leak_into_free_play() {
                 };
                 assert_eq!(owner, FormationId::new(expected));
                 match march {
+                    Opening::V12Piacenza | Opening::V12Review => {
+                        let state = sim.state();
+                        let parent = state
+                            .oob()
+                            .effective_parent(owner, sim.clock().elapsed())
+                            .unwrap();
+                        let army = state
+                            .oob()
+                            .effective_parent(parent.id(), sim.clock().elapsed())
+                            .unwrap();
+                        assert_eq!(parent.kind(), ech_sim::FormationKind::ArmyCorps);
+                        assert_eq!(army.kind(), ech_sim::FormationKind::Army);
+                        assert_eq!(
+                            state
+                                .effective_operational_manoeuvre_battalion_ids(owner)
+                                .len(),
+                            9
+                        );
+                        assert!(state.front_line_order_for_formation(parent.id()).is_some());
+                        assert!(state.front_line_order_for_formation(army.id()).is_some());
+                        assert!(state.frontline_objectives().next().is_none());
+                        assert_eq!(
+                            crate::command_cards::operation_status(state, owner),
+                            "On Corps front"
+                        );
+                    }
+                    Opening::V12Loan => {
+                        let state = sim.state();
+                        let cell = ech_core::MicroHexCoord::new(-5, -1);
+                        for id in [110, 115] {
+                            let hq = state
+                                .oob()
+                                .formation(FormationId::new(id))
+                                .unwrap()
+                                .hq_unit()
+                                .unwrap();
+                            assert!(state.occupants_at(cell).contains(&hq));
+                        }
+                    }
+                    Opening::V12Transfer => {
+                        let state = sim.state();
+                        assert_eq!(
+                            state.formation_relocation(owner).unwrap().status,
+                            ech_sim::RelocationStatus::Moving
+                        );
+                        assert_eq!(
+                            state
+                                .oob()
+                                .effective_parent(owner, sim.clock().elapsed())
+                                .unwrap()
+                                .kind(),
+                            ech_sim::FormationKind::ArmyCorps
+                        );
+                    }
                     Opening::TacticalLive => {
                         for id in [110, 130].map(FormationId::new) {
                             let order = sim

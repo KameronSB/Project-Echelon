@@ -495,6 +495,18 @@ pub(crate) fn operation_status(state: &GameState, id: FormationId) -> &'static s
     if state.reserve_formation(id).is_some() {
         return "Reserve";
     }
+    // Reporting to a command with a line is insufficient. The branch must
+    // actually be on the parent's retained frontline roster.
+    if let Some(parent) = state.oob().effective_parent(id, state.clock().elapsed())
+        && let Some(line) = state.front_line_order_for_formation(parent.id())
+        && line.participating_formations().contains(&id)
+    {
+        return match parent.kind() {
+            FormationKind::ArmyCorps => "On Corps front",
+            FormationKind::Division => "On Division front",
+            _ => "On parent front",
+        };
+    }
     if march.is_some_and(|plan| plan.status == ech_sim::RelocationStatus::Cancelled) {
         return "Cancelled";
     }

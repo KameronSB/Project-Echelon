@@ -1,0 +1,867 @@
+{
+  "baseline": [
+    "tick=603 selected=[FormationId(140)] target=MicroHexCoord { q: 1, r: 0 } tool=None",
+    "receipt=None revision=0",
+    "feedback=Cannot start the hostile tactical advance. Already on duty. Use the responsible front or Leave Frontline first.",
+    "digest=\"9aafcfcd06cf32f04c4fcd30e41794a13df2c29d3c045b8a498de644ac7f6042\""
+  ],
+  "baseline_pointer": "PIACENZA pointer=Some(Vec2(960.0001, 442.00006)) projected=MicroHexCoord { q: 1, r: 0 } hovered=Some(MicroHexCoord { q: 1, r: 0 }) tool=None",
+  "native3": {
+    "stable-v12-piacenza-live-a": {
+      "exit_code": 0,
+      "events": [
+        "t0 OpenTray",
+        "t0 Tray(FormationId(110), false)",
+        "t0 Tray(FormationId(130), true)",
+        "t0 Create(CreateCorps)",
+        "t0 Button(\"Confirm\")",
+        "t0 CloseReports",
+        "t0 OpenTray",
+        "t0 Tray(FormationId(112), false)",
+        "t0 Tray(FormationId(115), true)",
+        "t0 Tray(FormationId(140), true)",
+        "t0 Create(CreateCorps)",
+        "t0 Button(\"Confirm\")",
+        "t0 CloseReports",
+        "t0 OpenTray",
+        "t0 TrayCorps(0, false)",
+        "t0 Create(FormArmy)",
+        "t0 Button(\"Confirm\")",
+        "t0 CheckFirstArmy",
+        "t0 CloseReports",
+        "t0 OpenTray",
+        "t0 TrayCorps(1, false)",
+        "t0 CloseReports",
+        "t0 AssignArmy",
+        "t0 CheckArmyAssignment",
+        "t0 CloseAssignment",
+        "t0 Root(Army)",
+        "t0 CloseReports",
+        "t0 Draw",
+        "t0 PiacenzaStroke",
+        "t0 Commit",
+        "t0 Speed",
+        "t149 Pause",
+        "t602 PauseContact",
+        "t602 Oob(FormationId(140), false)",
+        "t602 Snapshot(\"01-whole-command-selected\")",
+        "V1.2 pointer selected=140 cursor=Some(Vec2(960.0001, 442.00006)) terrain=Some(MicroHexCoord { q: 1, r: 0 }) tool=None",
+        "t602 Snapshot(\"02-hostile-pointer-result\")",
+        "t602 Snapshot(\"04-admitted\")",
+        "t602 Speed",
+        "t720 Pause",
+        "t731 PauseContact",
+        "t731 Snapshot(\"05-physical-outcome\")",
+        "t731 Finish",
+        "Project Echelon stability route PASS"
+      ],
+      "v12-admission": [
+        "start=SimTick(602) admitted_tick=SimTick(602) owner=140 target=MicroHexCoord { q: 1, r: 0 }",
+        "receipt=CommandOutcome { intelligence_result: None, result: Some(FrontLineObjective(Updated { source: FrontLineOrderId(1), revision: 1 })), authority_rejection: None, relocation_result: None, relocation_revision: 0, advance_receipt: Some((FormationId(140), \"Capture and hold accepted on line 1. Inspect the objective for progress.\")), advance_revision: 1, objective_result: Some(Ok(Updated { source: FrontLineOrderId(1), revision: 1 })), objective_revision: 1, battle_group_result: None, battle_group_revision: 0, personnel_result: Some(Ok(Handoff(Completed(1)))), personnel_revision: 1 }",
+        "digest=\"f65d33389f616a936dd20d05b26fe104af8061e10531934f929729a1848830d7\""
+      ],
+      "v12-physical": [
+        "tick=731 owner=140 target=MicroHexCoord { q: 1, r: 0 } captures={MicroHexCoord { q: 1, r: 0 }, MicroHexCoord { q: 1, r: 1 }}",
+        "combat_observed=false",
+        "hq=MicroHexCoord { q: -2, r: 2 }",
+        "digest=\"47e9b28129fc5af8ab3b5171716c9d3ea6c0f0e2d909c306e49a51fa5b67a66d\""
+      ],
+      "observations": [
+        "V1.2 hostile outcome: draft=true Hostile tactical advance Capture and hold (1, 0) - 9/9 eligible Battalions - keep line 3 - Approve via A Army 1 through A Corps 2 for A 3rd Infantry Division; other duties retained - local exploitation only",
+        "V1.2 retained point owner=20051 execution=20050 participants={UnitId(1040), UnitId(1041), UnitId(1042), UnitId(1043), UnitId(1044), UnitId(1045), UnitId(1046), UnitId(1047), UnitId(1048)}"
+      ]
+    },
+    "stable-v12-piacenza-live-b": {
+      "exit_code": 0,
+      "events": [
+        "t0 OpenTray",
+        "t0 Tray(FormationId(210), false)",
+        "t0 Tray(FormationId(230), true)",
+        "t0 Create(CreateCorps)",
+        "t0 Button(\"Confirm\")",
+        "t0 CloseReports",
+        "t0 OpenTray",
+        "t0 Tray(FormationId(212), false)",
+        "t0 Tray(FormationId(215), true)",
+        "t0 Tray(FormationId(240), true)",
+        "t0 Create(CreateCorps)",
+        "t0 Button(\"Confirm\")",
+        "t0 CloseReports",
+        "t0 OpenTray",
+        "t0 TrayCorps(0, false)",
+        "t0 Create(FormArmy)",
+        "t0 Button(\"Confirm\")",
+        "t0 CheckFirstArmy",
+        "t0 CloseReports",
+        "t0 OpenTray",
+        "t0 TrayCorps(1, false)",
+        "t0 CloseReports",
+        "t0 AssignArmy",
+        "t0 CheckArmyAssignment",
+        "t0 CloseAssignment",
+        "t0 Root(Army)",
+        "t0 CloseReports",
+        "t0 Draw",
+        "t0 PiacenzaStroke",
+        "t0 Commit",
+        "t0 Speed",
+        "t130 Pause",
+        "t606 PauseContact",
+        "t606 Oob(FormationId(240), false)",
+        "t606 Snapshot(\"01-whole-command-selected\")",
+        "V1.2 pointer selected=240 cursor=Some(Vec2(960.00024, 442.0001)) terrain=Some(MicroHexCoord { q: 0, r: -6 }) tool=None",
+        "t606 Snapshot(\"02-hostile-pointer-result\")",
+        "t606 Snapshot(\"04-admitted\")",
+        "t606 Speed",
+        "t723 Pause",
+        "t732 PauseContact",
+        "t732 Snapshot(\"05-physical-outcome\")",
+        "t732 Finish",
+        "Project Echelon stability route PASS"
+      ],
+      "v12-admission": [
+        "start=SimTick(606) admitted_tick=SimTick(606) owner=240 target=MicroHexCoord { q: 0, r: -6 }",
+        "receipt=CommandOutcome { intelligence_result: None, result: Some(FrontLineObjective(Updated { source: FrontLineOrderId(1), revision: 1 })), authority_rejection: None, relocation_result: None, relocation_revision: 0, advance_receipt: Some((FormationId(240), \"Capture and hold accepted on line 1. Inspect the objective for progress.\")), advance_revision: 1, objective_result: Some(Ok(Updated { source: FrontLineOrderId(1), revision: 1 })), objective_revision: 1, battle_group_result: None, battle_group_revision: 0, personnel_result: Some(Ok(Handoff(Completed(1)))), personnel_revision: 1 }",
+        "digest=\"71e58a13c6f0f42ffe7833f8ac2531e62581f243cf84c65dd5b399b51949ae39\""
+      ],
+      "v12-physical": [
+        "tick=732 owner=240 target=MicroHexCoord { q: 0, r: -6 } captures={MicroHexCoord { q: 0, r: -6 }, MicroHexCoord { q: 0, r: -5 }}",
+        "combat_observed=false",
+        "hq=MicroHexCoord { q: 7, r: -5 }",
+        "digest=\"beda6cd36f8daa2d925ed0725672eabf61a4c02887b94bd69689d0c1ff109d3e\""
+      ],
+      "observations": [
+        "V1.2 hostile outcome: draft=true Hostile tactical advance Capture and hold (0, -6) - 9/9 eligible Battalions - keep line 2 - Approve via B Army 1 through B Corps 2 for B 3rd Infantry Division; other duties retained - local exploitation only",
+        "V1.2 retained point owner=20051 execution=20050 participants={UnitId(2040), UnitId(2041), UnitId(2042), UnitId(2043), UnitId(2044), UnitId(2045), UnitId(2046), UnitId(2047), UnitId(2048)}"
+      ]
+    },
+    "stable-v12-piacenza-compact": {
+      "exit_code": 0,
+      "events": [
+        "t600 Snapshot(\"01-whole-command-selected\")",
+        "V1.2 pointer selected=140 cursor=Some(Vec2(706.0002, 217.00005)) terrain=Some(MicroHexCoord { q: 1, r: 1 }) tool=None",
+        "t600 Snapshot(\"02-hostile-pointer-result\")",
+        "t600 Snapshot(\"04-admitted\")",
+        "t600 Speed",
+        "t713 Pause",
+        "t721 PauseContact",
+        "t721 Snapshot(\"05-physical-outcome\")",
+        "t721 Finish",
+        "Project Echelon stability route PASS"
+      ],
+      "v12-admission": [
+        "start=SimTick(600) admitted_tick=SimTick(600) owner=140 target=MicroHexCoord { q: 1, r: 1 }",
+        "receipt=CommandOutcome { intelligence_result: None, result: Some(FrontLineObjective(Updated { source: FrontLineOrderId(1), revision: 1 })), authority_rejection: None, relocation_result: None, relocation_revision: 0, advance_receipt: Some((FormationId(140), \"Capture and hold accepted on line 1. Inspect the objective for progress.\")), advance_revision: 1, objective_result: Some(Ok(Updated { source: FrontLineOrderId(1), revision: 1 })), objective_revision: 1, battle_group_result: None, battle_group_revision: 0, personnel_result: None, personnel_revision: 0 }",
+        "digest=\"b74385af399aab1c8eb8165ada9efda773ba3e5fe8212571e8d6b6ac9b28a6f8\""
+      ],
+      "v12-physical": [
+        "tick=721 owner=140 target=MicroHexCoord { q: 1, r: 1 } captures={MicroHexCoord { q: 1, r: 0 }, MicroHexCoord { q: 1, r: 1 }}",
+        "combat_observed=false",
+        "hq=MicroHexCoord { q: -2, r: 2 }",
+        "digest=\"4c8020b5fd9a6c75c5068d04c7974289e252af4ab0c30e958cc6c552e3d7878b\""
+      ],
+      "observations": [
+        "V1.2 compact filtered OOB selection F140 at configured scale",
+        "V1.2 hostile outcome: draft=true Hostile tactical advance Capture and hold (1, 1) - 9/9 eligible Battalions - keep line 3 - Approve via A Army 1 through A Corps 2 for A 3rd Infantry Division; other duties retained - local exploitation only",
+        "V1.2 retained point owner=20051 execution=20050 participants={UnitId(1040), UnitId(1041), UnitId(1042), UnitId(1043), UnitId(1044), UnitId(1045), UnitId(1046), UnitId(1047), UnitId(1048)}"
+      ]
+    },
+    "stable-v12-review": {
+      "exit_code": 0,
+      "events": [
+        "t600 Oob(FormationId(140), false)",
+        "t600 Snapshot(\"01-whole-command-selected\")",
+        "V1.2 pointer selected=140 cursor=Some(Vec2(960.00024, 460.0002)) terrain=Some(MicroHexCoord { q: 1, r: -4 }) tool=None",
+        "t600 Snapshot(\"02-hostile-pointer-result\")",
+        "t600 Snapshot(\"03-parent-reviewed\")",
+        "V1.2 parent review cancelled through rendered control; exact authority retained",
+        "t600 Snapshot(\"04-parent-review-cancelled\")",
+        "t600 Finish",
+        "Project Echelon stability route PASS"
+      ],
+      "v12-refusal": [
+        "Advance refused to (1, -4)",
+        "9 Battalions",
+        "Responsible command: A Army 1 through A Corps 2. The target must be local to this command's assigned primary sector. Select the superior to review its operation, or use Leave Frontline when safe. Hostile advance refused. Read the movement panel for the responsible command and legal options."
+      ],
+      "observations": [
+        "V1.2 retained authority after explicit refusal Advance refused to (1, -4) 9 Battalions Responsible command: A Army 1 through A Corps 2. The target must be local to this command's assigned primary sector. Select the superior to review its operation, or use Leave Frontline when safe. Hostile advance refused. Read the movement panel for the responsible command and legal options.",
+        "V1.2 approved route available from superior 20051, explicit confirmation still needed: Hostile tactical advance Capture and hold (1, -4) - 18/34 eligible Battalions - keep line 2 - local exploitation only"
+      ]
+    },
+    "stable-v12-piacenza": {
+      "exit_code": 0,
+      "events": [
+        "t600 Oob(FormationId(140), false)",
+        "t600 Snapshot(\"01-whole-command-selected\")",
+        "V1.2 pointer selected=140 cursor=Some(Vec2(960.00024, 460.00015)) terrain=Some(MicroHexCoord { q: 1, r: 1 }) tool=None",
+        "t600 Snapshot(\"02-hostile-pointer-result\")",
+        "t600 Snapshot(\"04-admitted\")",
+        "t600 Speed",
+        "t716 Pause",
+        "t724 PauseContact",
+        "t724 Snapshot(\"05-physical-outcome\")",
+        "t724 OpenSave",
+        "t724 SubmitSave",
+        "t724 WaitSaved",
+        "t724 SelectLoad",
+        "t724 SubmitLoad",
+        "t724 WaitLoaded",
+        "t724 CheckRestored",
+        "t724 Snapshot(\"06-save-restored\")",
+        "t724 Finish",
+        "Project Echelon stability route PASS"
+      ],
+      "v12-admission": [
+        "start=SimTick(600) admitted_tick=SimTick(600) owner=140 target=MicroHexCoord { q: 1, r: 1 }",
+        "receipt=CommandOutcome { intelligence_result: None, result: Some(FrontLineObjective(Updated { source: FrontLineOrderId(1), revision: 1 })), authority_rejection: None, relocation_result: None, relocation_revision: 0, advance_receipt: Some((FormationId(140), \"Capture and hold accepted on line 1. Inspect the objective for progress.\")), advance_revision: 1, objective_result: Some(Ok(Updated { source: FrontLineOrderId(1), revision: 1 })), objective_revision: 1, battle_group_result: None, battle_group_revision: 0, personnel_result: None, personnel_revision: 0 }",
+        "digest=\"b74385af399aab1c8eb8165ada9efda773ba3e5fe8212571e8d6b6ac9b28a6f8\""
+      ],
+      "v12-physical": [
+        "tick=724 owner=140 target=MicroHexCoord { q: 1, r: 1 } captures={MicroHexCoord { q: 1, r: 0 }, MicroHexCoord { q: 1, r: 1 }}",
+        "combat_observed=false",
+        "hq=MicroHexCoord { q: -2, r: 2 }",
+        "digest=\"57d92fc8f6928e4d9e4261e52ac26e9f59e6569caf9c2fe4c54679b2cad2d222\""
+      ],
+      "observations": [
+        "V1.2 hostile outcome: draft=true Hostile tactical advance Capture and hold (1, 1) - 9/9 eligible Battalions - keep line 3 - Approve via A Army 1 through A Corps 2 for A 3rd Infantry Division; other duties retained - local exploitation only",
+        "V1.2 retained point owner=20051 execution=20050 participants={UnitId(1040), UnitId(1041), UnitId(1042), UnitId(1043), UnitId(1044), UnitId(1045), UnitId(1046), UnitId(1047), UnitId(1048)}"
+      ]
+    },
+    "stable-v12-broad": {
+      "exit_code": 0,
+      "events": [
+        "t0 Oob(FormationId(110), false)",
+        "t0 Snapshot(\"00-explicit-mode-selected\")",
+        "t0 Snapshot(\"01-whole-command-selected\")",
+        "V1.2 pointer selected=110 cursor=Some(Vec2(960.00024, 467.00012)) terrain=Some(MicroHexCoord { q: 2, r: 5 }) tool=None",
+        "t0 Snapshot(\"02-hostile-pointer-result\")",
+        "t0 Snapshot(\"04-admitted\")",
+        "t0 Speed",
+        "t92 Pause",
+        "t130 PauseContact",
+        "t130 Snapshot(\"05-physical-outcome\")",
+        "t130 Finish",
+        "Project Echelon stability route PASS"
+      ],
+      "v12-admission": [
+        "start=SimTick(0) admitted_tick=SimTick(0) owner=110 target=MicroHexCoord { q: 2, r: 5 }",
+        "receipt=CommandOutcome { intelligence_result: None, result: Some(FrontLineObjective(Updated { source: FrontLineOrderId(1), revision: 1 })), authority_rejection: None, relocation_result: None, relocation_revision: 0, advance_receipt: Some((FormationId(110), \"Capture and hold accepted on line 1. Inspect the objective for progress.\")), advance_revision: 1, objective_result: Some(Ok(Updated { source: FrontLineOrderId(1), revision: 1 })), objective_revision: 1, battle_group_result: None, battle_group_revision: 0, personnel_result: None, personnel_revision: 0 }",
+        "digest=\"4aec544023cf4cecb3050cf4eb50f11de0025cd9d5b462f1d10794f07eb4c1da\""
+      ],
+      "v12-physical": [
+        "tick=130 owner=110 target=MicroHexCoord { q: 2, r: 5 } captures={MicroHexCoord { q: 1, r: 5 }, MicroHexCoord { q: 1, r: 6 }, MicroHexCoord { q: 2, r: 5 }}",
+        "combat_observed=false",
+        "hq=MicroHexCoord { q: -2, r: 7 }",
+        "digest=\"a86cb3d10f448be9171ca7e62923e046bc46160889b3acfd17082fa1283f9452\""
+      ],
+      "observations": [
+        "V1.2 hostile outcome: draft=false Hostile tactical advance | Capture and hold accepted on line 1. Inspect the objective for progress.",
+        "V1.2 retained point owner=110 execution=110 participants={UnitId(1001), UnitId(1002), UnitId(1003), UnitId(1004), UnitId(1005), UnitId(1006), UnitId(1007), UnitId(1008), UnitId(1009)}"
+      ]
+    },
+    "stable-v12-penetrate": {
+      "exit_code": 0,
+      "events": [
+        "t0 Oob(FormationId(110), false)",
+        "t0 Snapshot(\"00-explicit-mode-selected\")",
+        "t0 Snapshot(\"01-whole-command-selected\")",
+        "V1.2 pointer selected=110 cursor=Some(Vec2(960.00024, 467.00012)) terrain=Some(MicroHexCoord { q: 2, r: 5 }) tool=None",
+        "t0 Snapshot(\"02-hostile-pointer-result\")",
+        "t0 Snapshot(\"04-admitted\")",
+        "t0 Speed",
+        "t75 Pause",
+        "t132 PauseContact",
+        "t132 Snapshot(\"05-physical-outcome\")",
+        "t132 Finish",
+        "Project Echelon stability route PASS"
+      ],
+      "v12-admission": [
+        "start=SimTick(0) admitted_tick=SimTick(0) owner=110 target=MicroHexCoord { q: 2, r: 5 }",
+        "receipt=CommandOutcome { intelligence_result: None, result: Some(FrontLineObjective(Updated { source: FrontLineOrderId(1), revision: 1 })), authority_rejection: None, relocation_result: None, relocation_revision: 0, advance_receipt: Some((FormationId(110), \"Capture and hold accepted on line 1. Inspect the objective for progress.\")), advance_revision: 1, objective_result: Some(Ok(Updated { source: FrontLineOrderId(1), revision: 1 })), objective_revision: 1, battle_group_result: None, battle_group_revision: 0, personnel_result: None, personnel_revision: 0 }",
+        "digest=\"badc8280e0ee31d2ac46ee813d03691d8802b52f0f41b7a08f6042d206bc5702\""
+      ],
+      "v12-physical": [
+        "tick=132 owner=110 target=MicroHexCoord { q: 2, r: 5 } captures={MicroHexCoord { q: 1, r: 5 }, MicroHexCoord { q: 1, r: 6 }, MicroHexCoord { q: 2, r: 5 }}",
+        "combat_observed=false",
+        "hq=MicroHexCoord { q: -1, r: 7 }",
+        "digest=\"e407d4ef2895844938d4f94c64183b0b4e7062c0f7ad632a1c928d40e6e03376\""
+      ],
+      "observations": [
+        "V1.2 hostile outcome: draft=false Hostile tactical advance | Capture and hold accepted on line 1. Inspect the objective for progress.",
+        "V1.2 retained point owner=110 execution=110 participants={UnitId(1001), UnitId(1002), UnitId(1003), UnitId(1004), UnitId(1005), UnitId(1006), UnitId(1007), UnitId(1008), UnitId(1009)}"
+      ]
+    },
+    "stable-v12-defended": {
+      "exit_code": 0,
+      "events": [
+        "t0 Oob(FormationId(110), false)",
+        "t0 Snapshot(\"01-whole-command-selected\")",
+        "V1.2 pointer selected=110 cursor=Some(Vec2(960.00024, 467.0001)) terrain=Some(MicroHexCoord { q: 1, r: 2 }) tool=None",
+        "t0 Snapshot(\"02-hostile-pointer-result\")",
+        "t0 Snapshot(\"04-admitted\")",
+        "t0 ContactSpeed",
+        "t6 Pause",
+        "t138 PauseContact",
+        "t138 Snapshot(\"05-physical-outcome\")",
+        "t138 Finish",
+        "Project Echelon stability route PASS"
+      ],
+      "v12-admission": [
+        "start=SimTick(0) admitted_tick=SimTick(0) owner=110 target=MicroHexCoord { q: 1, r: 2 }",
+        "receipt=CommandOutcome { intelligence_result: None, result: Some(FrontLineObjective(Updated { source: FrontLineOrderId(1), revision: 1 })), authority_rejection: None, relocation_result: None, relocation_revision: 0, advance_receipt: Some((FormationId(110), \"Capture and hold accepted on line 1. Inspect the objective for progress.\")), advance_revision: 1, objective_result: Some(Ok(Updated { source: FrontLineOrderId(1), revision: 1 })), objective_revision: 1, battle_group_result: None, battle_group_revision: 0, personnel_result: None, personnel_revision: 0 }",
+        "digest=\"8e43778d71dc77d92fc7f9dda9f10661f81fece79049f439dad3be43db385108\""
+      ],
+      "v12-physical": [
+        "tick=138 owner=110 target=MicroHexCoord { q: 1, r: 2 } captures={MicroHexCoord { q: 1, r: 1 }, MicroHexCoord { q: 1, r: 2 }}",
+        "combat_observed=true",
+        "hq=MicroHexCoord { q: -5, r: -1 }",
+        "digest=\"40193d29743d7843e32fcfe4a088f6dc446282ba96d843f01345b7e4a02fe779\""
+      ],
+      "observations": [
+        "V1.2 hostile outcome: draft=false Hostile tactical advance | Capture and hold accepted on line 1. Inspect the objective for progress.",
+        "V1.2 retained point owner=110 execution=110 participants={UnitId(1001), UnitId(1002), UnitId(1003), UnitId(1004), UnitId(1005), UnitId(1006), UnitId(1007), UnitId(1008), UnitId(1009)}"
+      ]
+    },
+    "stable-v12-vacant": {
+      "exit_code": 0,
+      "events": [
+        "t0 Oob(FormationId(112), false)",
+        "t0 Snapshot(\"01-whole-command-selected\")",
+        "V1.2 pointer selected=112 cursor=Some(Vec2(960.00024, 467.0001)) terrain=Some(MicroHexCoord { q: 1, r: 0 }) tool=None",
+        "t0 Snapshot(\"02-hostile-pointer-result\")",
+        "t0 Snapshot(\"04-admitted\")",
+        "t0 Speed",
+        "t71 Pause",
+        "t80 PauseContact",
+        "t80 Snapshot(\"05-physical-outcome\")",
+        "t80 Finish",
+        "Project Echelon stability route PASS"
+      ],
+      "v12-admission": [
+        "start=SimTick(0) admitted_tick=SimTick(0) owner=112 target=MicroHexCoord { q: 1, r: 0 }",
+        "receipt=CommandOutcome { intelligence_result: None, result: Some(FrontLineObjective(Updated { source: FrontLineOrderId(1), revision: 1 })), authority_rejection: None, relocation_result: None, relocation_revision: 0, advance_receipt: Some((FormationId(112), \"Capture and hold accepted on line 1. Inspect the objective for progress.\")), advance_revision: 1, objective_result: Some(Ok(Updated { source: FrontLineOrderId(1), revision: 1 })), objective_revision: 1, battle_group_result: None, battle_group_revision: 0, personnel_result: None, personnel_revision: 0 }",
+        "digest=\"ad40d60fcf287907156ab37053a35215832cdc024fa7de15fe0395f1fe7c28cf\""
+      ],
+      "v12-physical": [
+        "tick=80 owner=112 target=MicroHexCoord { q: 1, r: 0 } captures={MicroHexCoord { q: 1, r: 0 }}",
+        "combat_observed=false",
+        "hq=MicroHexCoord { q: -1, r: 1 }",
+        "digest=\"0c8b8a857ff0c035b4cc5026da7ed17d92b5205606a1b9ecea68c8d781483236\""
+      ],
+      "observations": [
+        "V1.2 hostile outcome: draft=false Hostile tactical advance | Capture and hold accepted on line 1. Inspect the objective for progress.",
+        "V1.2 retained point owner=112 execution=112 participants={UnitId(1010), UnitId(1011), UnitId(1012)}"
+      ]
+    },
+    "stable-v12-vacant-running": {
+      "exit_code": 0,
+      "events": [
+        "t0 Oob(FormationId(112), false)",
+        "t0 ContactSpeed",
+        "t6 Pause",
+        "t18 Snapshot(\"01-whole-command-selected\")",
+        "V1.2 pointer selected=112 cursor=Some(Vec2(960.00024, 467.0001)) terrain=Some(MicroHexCoord { q: 1, r: 0 }) tool=None",
+        "t48 Snapshot(\"02-hostile-pointer-result\")",
+        "t107 Snapshot(\"04-admitted\")",
+        "t108 PauseContact",
+        "t108 Snapshot(\"05-physical-outcome\")",
+        "t108 Finish",
+        "Project Echelon stability route PASS"
+      ],
+      "v12-admission": [
+        "start=SimTick(18) admitted_tick=SimTick(91) owner=112 target=MicroHexCoord { q: 1, r: 0 }",
+        "receipt=CommandOutcome { intelligence_result: None, result: Some(FrontLineObjective(Updated { source: FrontLineOrderId(1), revision: 1 })), authority_rejection: None, relocation_result: None, relocation_revision: 0, advance_receipt: Some((FormationId(112), \"Capture and hold accepted on line 1. Inspect the objective for progress.\")), advance_revision: 1, objective_result: Some(Ok(Updated { source: FrontLineOrderId(1), revision: 1 })), objective_revision: 1, battle_group_result: None, battle_group_revision: 0, personnel_result: None, personnel_revision: 0 }",
+        "digest=\"8634cf9b9a5afb986ff9d8c0cdb4eca6c8e2d96486780e1234822247db01d98c\""
+      ],
+      "v12-physical": [
+        "tick=108 owner=112 target=MicroHexCoord { q: 1, r: 0 } captures={MicroHexCoord { q: 1, r: 0 }}",
+        "combat_observed=false",
+        "hq=MicroHexCoord { q: -1, r: 1 }",
+        "digest=\"76e605a9b2ff6f5c659d438e889c6deb244a56e89e4ea6844d74e24cdf08ee1a\""
+      ],
+      "observations": [
+        "V1.2 hostile outcome: draft=false Hostile tactical advance | Capture and hold accepted on line 1. Inspect the objective for progress.",
+        "V1.2 retained point owner=112 execution=112 participants={UnitId(1010), UnitId(1011), UnitId(1012)}"
+      ]
+    },
+    "stable-v12-loan": {
+      "exit_code": 0,
+      "events": [
+        "t48 Snapshot(\"00-overlap-destinations\")",
+        "t48 Snapshot(\"01-direct-attachment-review\")",
+        "t48 Snapshot(\"02-attached\")",
+        "t48 Snapshot(\"03-return-one-review\")",
+        "t48 Snapshot(\"04-one-returned\")",
+        "t48 Snapshot(\"05-organic-command-restored\")",
+        "t48 Finish",
+        "Project Echelon stability route PASS"
+      ],
+      "observations": [
+        "V1.2 exact overlapping destination set [FormationId(110), FormationId(115)], choose 110",
+        "V1.2 exact direct loan review host=Some(FormationId(110)): Preview ready. Confirm changes membership only. Use the host's existing Hold / Capture / Reposition controls for orders.",
+        "V1.2 loan effective host=F110 roster=[UnitId(1020), UnitId(1021)]; organic ancestry and physical units retained. Receipt=Some(Ok(Created { group_id: BattleGroupId(1) }))",
+        "V1.2 loan effective host=F110 roster=[UnitId(1021)]; organic ancestry and physical units retained. Receipt=Some(Ok(Updated { group_id: BattleGroupId(1) }))",
+        "V1.2 loan effective host=F110 roster=[]; organic ancestry and physical units retained. Receipt=Some(Ok(Dissolved { group_id: BattleGroupId(1) }))"
+      ]
+    },
+    "stable-v12-loan-single": {
+      "exit_code": 0,
+      "events": [
+        "t0 Snapshot(\"01-direct-attachment-review\")",
+        "t0 Snapshot(\"02-attached\")",
+        "t0 Snapshot(\"05-organic-command-restored\")",
+        "t0 Finish",
+        "Project Echelon stability route PASS"
+      ],
+      "observations": [
+        "V1.2 exact direct loan review host=Some(FormationId(110)): Preview ready. Confirm changes membership only. Use the host's existing Hold / Capture / Reposition controls for orders.",
+        "V1.2 loan effective host=F110 roster=[UnitId(1020)]; organic ancestry and physical units retained. Receipt=Some(Ok(Created { group_id: BattleGroupId(1) }))",
+        "V1.2 loan effective host=F110 roster=[]; organic ancestry and physical units retained. Receipt=Some(Ok(Dissolved { group_id: BattleGroupId(1) }))"
+      ]
+    },
+    "stable-v12-transfer": {
+      "exit_code": 0,
+      "events": [
+        "t12 Oob(FormationId(110), false)",
+        "t12 Snapshot(\"01-transfer-review\")",
+        "t12 Snapshot(\"02-transfer-accepted\")",
+        "t12 CloseAssignment",
+        "t12 Finish",
+        "Project Echelon stability route PASS"
+      ],
+      "observations": [
+        "V1.2 live march transferred via Some(\"portrait (or exposed HQ where unavailable)\") to 20050; all members, leases and organic parent retained. Receipt=Some(Handoff(Completed(1)))"
+      ]
+    }
+  },
+  "native4": {
+    "stable-v12-piacenza": {
+      "exit_code": 0,
+      "events": [
+        "t600 Oob(FormationId(140), false)",
+        "t600 Snapshot(\"01-whole-command-selected\")",
+        "V1.2 pointer selected=140 cursor=Some(Vec2(960.00024, 460.00015)) terrain=Some(MicroHexCoord { q: 1, r: 1 }) tool=None",
+        "t600 Snapshot(\"02-hostile-pointer-result\")",
+        "t600 Snapshot(\"04-admitted\")",
+        "t600 Speed",
+        "t703 Pause",
+        "t712 PauseContact",
+        "t712 Snapshot(\"05-physical-outcome\")",
+        "t712 OpenSave",
+        "t712 SubmitSave",
+        "t712 WaitSaved",
+        "t712 SelectLoad",
+        "t712 SubmitLoad",
+        "t712 WaitLoaded",
+        "t712 CheckRestored",
+        "t712 Snapshot(\"06-save-restored\")",
+        "t712 Finish",
+        "Project Echelon stability route PASS"
+      ],
+      "v12-admission": [
+        "start=SimTick(600) admitted_tick=SimTick(600) owner=140 target=MicroHexCoord { q: 1, r: 1 }",
+        "receipt=CommandOutcome { intelligence_result: None, result: Some(FrontLineObjective(Updated { source: FrontLineOrderId(1), revision: 1 })), authority_rejection: None, relocation_result: None, relocation_revision: 0, advance_receipt: Some((FormationId(140), \"Capture and hold accepted on line 1. Inspect the objective for progress.\")), advance_revision: 1, objective_result: Some(Ok(Updated { source: FrontLineOrderId(1), revision: 1 })), objective_revision: 1, battle_group_result: None, battle_group_revision: 0, personnel_result: None, personnel_revision: 0 }",
+        "digest=\"b74385af399aab1c8eb8165ada9efda773ba3e5fe8212571e8d6b6ac9b28a6f8\""
+      ],
+      "v12-physical": [
+        "tick=712 owner=140 target=MicroHexCoord { q: 1, r: 1 } captures={MicroHexCoord { q: 1, r: 0 }, MicroHexCoord { q: 1, r: 1 }}",
+        "combat_observed=false",
+        "hq=MicroHexCoord { q: -2, r: 2 }",
+        "digest=\"916261697f3240a917174040f0789bc09bfbf86a56954c53532d137f4fc3dbd1\""
+      ],
+      "observations": [
+        "V1.2 hostile outcome: draft=true Hostile tactical advance Capture and hold (1, 1) - 9/9 eligible Battalions - keep line 3 - Approve via A Army 1 through A Corps 2 for A 3rd Infantry Division; other duties retained - local exploitation only",
+        "V1.2 retained point owner=20051 execution=20050 participants={UnitId(1040), UnitId(1041), UnitId(1042), UnitId(1043), UnitId(1044), UnitId(1045), UnitId(1046), UnitId(1047), UnitId(1048)}"
+      ]
+    },
+    "stable-v12-review": {
+      "exit_code": 0,
+      "events": [
+        "t600 Oob(FormationId(140), false)",
+        "t600 Snapshot(\"01-whole-command-selected\")",
+        "V1.2 pointer selected=140 cursor=Some(Vec2(960.00024, 460.0002)) terrain=Some(MicroHexCoord { q: 1, r: -4 }) tool=None",
+        "t600 Snapshot(\"02-hostile-pointer-result\")",
+        "t600 Snapshot(\"03-parent-reviewed\")",
+        "V1.2 parent review cancelled through rendered control; exact authority retained",
+        "t600 Snapshot(\"04-parent-review-cancelled\")",
+        "t600 Finish",
+        "Project Echelon stability route PASS"
+      ],
+      "v12-refusal": [
+        "Advance refused to (1, -4)",
+        "9 Battalions",
+        "Responsible command: A Army 1 through A Corps 2. The target must be local to this command's assigned primary sector. Select the superior to review its operation, or use Leave Frontline when safe. Hostile advance refused. Read the movement panel for the responsible command and legal options."
+      ],
+      "observations": [
+        "V1.2 retained authority after explicit refusal Advance refused to (1, -4) 9 Battalions Responsible command: A Army 1 through A Corps 2. The target must be local to this command's assigned primary sector. Select the superior to review its operation, or use Leave Frontline when safe. Hostile advance refused. Read the movement panel for the responsible command and legal options.",
+        "V1.2 approved route available from superior 20051, explicit confirmation still needed: Hostile tactical advance Capture and hold (1, -4) - 18/34 eligible Battalions - keep line 2 - local exploitation only"
+      ]
+    },
+    "stable-v12-piacenza-compact": {
+      "exit_code": 0,
+      "events": [
+        "t600 Snapshot(\"01-whole-command-selected\")",
+        "V1.2 pointer selected=140 cursor=Some(Vec2(706.0002, 217.00005)) terrain=Some(MicroHexCoord { q: 1, r: 1 }) tool=None",
+        "t600 Snapshot(\"02-hostile-pointer-result\")",
+        "t600 Snapshot(\"04-admitted\")",
+        "t600 Speed",
+        "t689 Pause",
+        "t698 PauseContact",
+        "t698 Snapshot(\"05-physical-outcome\")",
+        "t698 Finish",
+        "Project Echelon stability route PASS"
+      ],
+      "v12-admission": [
+        "start=SimTick(600) admitted_tick=SimTick(600) owner=140 target=MicroHexCoord { q: 1, r: 1 }",
+        "receipt=CommandOutcome { intelligence_result: None, result: Some(FrontLineObjective(Updated { source: FrontLineOrderId(1), revision: 1 })), authority_rejection: None, relocation_result: None, relocation_revision: 0, advance_receipt: Some((FormationId(140), \"Capture and hold accepted on line 1. Inspect the objective for progress.\")), advance_revision: 1, objective_result: Some(Ok(Updated { source: FrontLineOrderId(1), revision: 1 })), objective_revision: 1, battle_group_result: None, battle_group_revision: 0, personnel_result: None, personnel_revision: 0 }",
+        "digest=\"b74385af399aab1c8eb8165ada9efda773ba3e5fe8212571e8d6b6ac9b28a6f8\""
+      ],
+      "v12-physical": [
+        "tick=698 owner=140 target=MicroHexCoord { q: 1, r: 1 } captures={MicroHexCoord { q: 1, r: 0 }, MicroHexCoord { q: 1, r: 1 }}",
+        "combat_observed=false",
+        "hq=MicroHexCoord { q: -2, r: 2 }",
+        "digest=\"eaad4bfe01a3754a47a8b8dbdd1b9a96d3c923e8ee84508d083974620ff1e2f3\""
+      ],
+      "observations": [
+        "V1.2 compact filtered OOB selection F140 at configured scale",
+        "V1.2 hostile outcome: draft=true Hostile tactical advance Capture and hold (1, 1) - 9/9 eligible Battalions - keep line 3 - Approve via A Army 1 through A Corps 2 for A 3rd Infantry Division; other duties retained - local exploitation only",
+        "V1.2 retained point owner=20051 execution=20050 participants={UnitId(1040), UnitId(1041), UnitId(1042), UnitId(1043), UnitId(1044), UnitId(1045), UnitId(1046), UnitId(1047), UnitId(1048)}"
+      ]
+    },
+    "stable-ux-active-transfer": {
+      "exit_code": 0,
+      "events": [
+        "t12 Snapshot(\"opening\")",
+        "t12 Button(\"Panels\")",
+        "t12 Snapshot(\"shelf\")",
+        "t12 Assign",
+        "t12 Snapshot(\"transfer-review\")",
+        "t12 Button(\"Confirm\")",
+        "t12 VerifyTransfer",
+        "t12 Snapshot(\"transfer\")",
+        "t12 Speed",
+        "t86 Pause",
+        "t136 Arrive",
+        "t193 Pause",
+        "t193 Snapshot(\"04-hold\")",
+        "t193 Finish",
+        "Project Echelon stability route PASS"
+      ]
+    },
+    "stable-border-a": {
+      "exit_code": 0,
+      "events": [
+        "t0 OpenTray",
+        "t0 Tray(FormationId(110), false)",
+        "t0 Tray(FormationId(130), true)",
+        "t0 Create(CreateCorps)",
+        "t0 Snapshot(\"02-review\")",
+        "t0 Button(\"Confirm\")",
+        "t0 CloseReports",
+        "t0 OpenTray",
+        "t0 TrayCorps(0, false)",
+        "t0 CloseReports",
+        "t0 Draw",
+        "t0 Connected",
+        "t0 Snapshot(\"03-connected\")",
+        "t0 Undo",
+        "t0 SameFrame",
+        "t0 Undo",
+        "t0 Fast",
+        "t0 Snapshot(\"04-partial\")",
+        "t0 Commit",
+        "t0 Speed",
+        "t88 Pause",
+        "t139 WaitDefensiveCorps",
+        "t200 Pause",
+        "t200 Snapshot(\"05-deployed\")",
+        "t200 Withdraw",
+        "t200 Snapshot(\"06-release\")",
+        "t200 Button(\"Confirm\")",
+        "t200 VerifyWithdrawal",
+        "t200 Finish",
+        "Project Echelon stability route PASS"
+      ]
+    },
+    "stable-border-b": {
+      "exit_code": 0,
+      "events": [
+        "t0 OpenTray",
+        "t0 Tray(FormationId(210), false)",
+        "t0 Tray(FormationId(230), true)",
+        "t0 Create(CreateCorps)",
+        "t0 Snapshot(\"02-review\")",
+        "t0 Button(\"Confirm\")",
+        "t0 CloseReports",
+        "t0 OpenTray",
+        "t0 TrayCorps(0, false)",
+        "t0 CloseReports",
+        "t0 Draw",
+        "t0 Connected",
+        "t0 Snapshot(\"03-connected\")",
+        "t0 Undo",
+        "t0 SameFrame",
+        "t0 Undo",
+        "t0 Fast",
+        "t0 Snapshot(\"04-partial\")",
+        "t0 Commit",
+        "t0 Speed",
+        "t110 Pause",
+        "t122 WaitDefensiveCorps",
+        "t168 Pause",
+        "t168 Snapshot(\"05-deployed\")",
+        "t168 Withdraw",
+        "t168 Snapshot(\"06-release\")",
+        "t168 Button(\"Confirm\")",
+        "t168 VerifyWithdrawal",
+        "t168 Finish",
+        "Project Echelon stability route PASS"
+      ]
+    },
+    "rapidA": {
+      "exit_code": 101,
+      "reason": "Probe attempted another assignment while the new destination chooser was open. See rerun in native5."
+    },
+    "rapidB": {
+      "exit_code": 101,
+      "reason": "Probe attempted another assignment while the new destination chooser was open. See rerun in native5."
+    },
+    "handoffA": {
+      "exit_code": 0,
+      "events": [
+        "Project Echelon handoff PASS SideA, Corps-first=false, transfer, Battalion return, compatible immediate unassign,"
+      ]
+    },
+    "stable-tactical-flow-a": {
+      "exit_code": 0,
+      "events": [
+        "t0 OpenTray",
+        "t0 Tray(FormationId(110), false)",
+        "t0 Tray(FormationId(130), true)",
+        "t0 Create(CreateCorps)",
+        "t0 Button(\"Confirm\")",
+        "t0 CloseReports",
+        "t0 OpenTray",
+        "t0 Tray(FormationId(112), false)",
+        "t0 Tray(FormationId(115), true)",
+        "t0 Tray(FormationId(140), true)",
+        "t0 Create(CreateCorps)",
+        "t0 Button(\"Confirm\")",
+        "t0 CloseReports",
+        "t0 OpenTray",
+        "t0 TrayCorps(0, false)",
+        "t0 Create(FormArmy)",
+        "t0 Snapshot(\"01-create-army-review\")",
+        "t0 Button(\"Confirm\")",
+        "t0 CheckFirstArmy",
+        "t0 CloseReports",
+        "t0 OpenTray",
+        "t0 TrayCorps(1, false)",
+        "t0 CloseReports",
+        "t0 AssignArmy",
+        "t0 Snapshot(\"02-reporting-accepted\")",
+        "t0 CheckArmyAssignment",
+        "t0 CloseAssignment",
+        "t0 Root(Army)",
+        "t0 CloseReports",
+        "t0 Move(MicroHexCoord { q: -5, r: 1 })",
+        "t0 CheckFullArmyMarch",
+        "t0 Speed",
+        "t76 Pause",
+        "t141 Arrive",
+        "t188 Pause",
+        "t188 Snapshot(\"03-assembled-army\")",
+        "t188 HostileObjective",
+        "t188 Snapshot(\"04-hostile-objective-review\")",
+        "t188 AcceptMarch",
+        "t188 CheckObjective",
+        "t188 ContactSpeed",
+        "t194 Pause",
+        "t264 WaitContact",
+        "t264 PauseContact",
+        "t264 Snapshot(\"05-physical-contact\")",
+        "t264 PrepareOverride",
+        "t264 OpenOverrideStack",
+        "t264 OverrideGroup",
+        "t264 SelectOverride",
+        "t264 CloseStack",
+        "t264 MoveTool",
+        "t264 OverrideMove",
+        "t264 CheckOverride",
+        "t264 Snapshot(\"06-individual-override\")",
+        "t264 OpenSave",
+        "t264 SubmitSave",
+        "t264 WaitSaved",
+        "t264 SelectLoad",
+        "t264 SubmitLoad",
+        "t264 WaitLoaded",
+        "t264 CheckRestored",
+        "t264 Snapshot(\"07-restored\")",
+        "t264 Pause",
+        "t288 ContinueRestored",
+        "t288 PauseContact",
+        "t288 Snapshot(\"08-resumed\")",
+        "t288 Finish",
+        "Project Echelon stability route PASS"
+      ]
+    },
+    "stable-tactical-flow-b": {
+      "exit_code": 0,
+      "events": [
+        "t0 OpenTray",
+        "t0 Tray(FormationId(210), false)",
+        "t0 Tray(FormationId(230), true)",
+        "t0 Create(CreateCorps)",
+        "t0 Button(\"Confirm\")",
+        "t0 CloseReports",
+        "t0 OpenTray",
+        "t0 Tray(FormationId(212), false)",
+        "t0 Tray(FormationId(215), true)",
+        "t0 Tray(FormationId(240), true)",
+        "t0 Create(CreateCorps)",
+        "t0 Button(\"Confirm\")",
+        "t0 CloseReports",
+        "t0 OpenTray",
+        "t0 TrayCorps(0, false)",
+        "t0 Create(FormArmy)",
+        "t0 Snapshot(\"01-create-army-review\")",
+        "t0 Button(\"Confirm\")",
+        "t0 CheckFirstArmy",
+        "t0 CloseReports",
+        "t0 OpenTray",
+        "t0 TrayCorps(1, false)",
+        "t0 CloseReports",
+        "t0 AssignArmy",
+        "t0 Snapshot(\"02-reporting-accepted\")",
+        "t0 CheckArmyAssignment",
+        "t0 CloseAssignment",
+        "t0 Root(Army)",
+        "t0 CloseReports",
+        "t0 Move(MicroHexCoord { q: 9, r: -3 })",
+        "t0 CheckFullArmyMarch",
+        "t0 Speed",
+        "t95 Pause",
+        "t102 Arrive",
+        "t158 Pause",
+        "t158 Snapshot(\"03-assembled-army\")",
+        "t158 HostileObjective",
+        "t158 Snapshot(\"04-hostile-objective-review\")",
+        "t158 AcceptMarch",
+        "t158 CheckObjective",
+        "t158 ContactSpeed",
+        "t165 Pause",
+        "t254 WaitContact",
+        "t254 PauseContact",
+        "t254 Snapshot(\"05-physical-contact\")",
+        "t254 PrepareOverride",
+        "t254 OpenOverrideStack",
+        "t254 OverrideGroup",
+        "t254 SelectOverride",
+        "t254 CloseStack",
+        "t254 MoveTool",
+        "t254 OverrideMove",
+        "t254 CheckOverride",
+        "t254 Snapshot(\"06-individual-override\")",
+        "t254 OpenSave",
+        "t254 SubmitSave",
+        "t254 WaitSaved",
+        "t254 SelectLoad",
+        "t254 SubmitLoad",
+        "t254 WaitLoaded",
+        "t254 CheckRestored",
+        "t254 Snapshot(\"07-restored\")",
+        "t254 Pause",
+        "t278 ContinueRestored",
+        "t278 PauseContact",
+        "t278 Snapshot(\"08-resumed\")",
+        "t278 Finish",
+        "Project Echelon stability route PASS"
+      ]
+    },
+    "stable-army-full-hq": {
+      "exit_code": 0,
+      "events": [
+        "t0 OpenTray",
+        "t0 Tray(FormationId(110), false)",
+        "t0 Tray(FormationId(130), true)",
+        "t0 Create(CreateCorps)",
+        "t0 Button(\"Confirm\")",
+        "t0 CloseReports",
+        "t0 OpenTray",
+        "t0 Tray(FormationId(112), false)",
+        "t0 Tray(FormationId(115), true)",
+        "t0 Tray(FormationId(140), true)",
+        "t0 Create(CreateCorps)",
+        "t0 Button(\"Confirm\")",
+        "t0 CloseReports",
+        "t0 OpenTray",
+        "t0 TrayCorps(0, false)",
+        "t0 CloseReports",
+        "t0 Draw",
+        "t0 Stroke",
+        "t0 Commit",
+        "t0 Speed",
+        "t74 Pause",
+        "t139 WaitDefensiveCorps",
+        "t190 Pause",
+        "t190 Snapshot(\"01-defended-corps\")",
+        "t190 OpenTray",
+        "t190 TrayCorps(1, false)",
+        "t190 CloseReports",
+        "t190 Move(MicroHexCoord { q: -7, r: 6 })",
+        "t190 CheckMarch(1)",
+        "t248 Pause",
+        "t302 Arrive",
+        "t343 Pause",
+        "t343 Snapshot(\"02-second-corps-hold\")",
+        "t343 OpenTray",
+        "t343 TrayCorps(0, false)",
+        "t343 TrayCorps(1, true)",
+        "t343 Snapshot(\"02-corps-selected\")",
+        "t343 Create(FormArmy)",
+        "t343 Snapshot(\"03-army-review\")",
+        "t343 ConfirmArmy",
+        "t343 CloseReports",
+        "t343 Snapshot(\"04-army-created\")",
+        "t343 FirstCorps",
+        "t343 CloseReports",
+        "t343 OpenStack",
+        "t343 Group",
+        "t343 Snapshot(\"04-hq-stack\")",
+        "t343 HqArmy",
+        "t343 CloseStack",
+        "t343 Move(MicroHexCoord { q: -5, r: 1 })",
+        "t343 Snapshot(\"05-army-march-review\")",
+        "t343 AcceptMarch",
+        "t343 CheckFullArmyMarch",
+        "t414 Pause",
+        "t437 Arrive",
+        "t477 Pause",
+        "t477 Snapshot(\"06-army-physical-arrival\")",
+        "t477 Finish",
+        "Project Echelon stability route PASS"
+      ]
+    },
+    "participation-B": {
+      "exit_code": 0,
+      "events": [
+        "Project Echelon native inspector participation PASS SideB division 230"
+      ]
+    }
+  },
+  "native5": {
+    "rapidA": {
+      "exit_code": 0,
+      "events": [
+        "Project Echelon rapid assignment PASS SideA"
+      ]
+    },
+    "rapidB": {
+      "exit_code": 0,
+      "events": [
+        "Project Echelon rapid assignment PASS SideB"
+      ]
+    }
+  }
+}

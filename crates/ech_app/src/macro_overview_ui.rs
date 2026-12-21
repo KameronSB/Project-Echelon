@@ -554,16 +554,17 @@ fn project_counters(
             diagnostics.completely_covered.push(*key);
         }
     }
-    let pointer_blocked = window.physical_cursor_position().is_some_and(|point| {
-        surfaces
-            .iter()
-            .any(|(node, transform, inherited, visible, layout)| {
-                *visible != Visibility::Hidden
-                    && inherited.get()
-                    && layout.display != Display::None
-                    && node.contains_point(*transform, point)
-            })
-    });
+    let pointer_blocked = capture.blocks_counter_click()
+        || window.physical_cursor_position().is_some_and(|point| {
+            surfaces
+                .iter()
+                .any(|(node, transform, inherited, visible, layout)| {
+                    *visible != Visibility::Hidden
+                        && inherited.get()
+                        && layout.display != Display::None
+                        && node.contains_point(*transform, point)
+                })
+        });
     // One priority determines both draw order and clicks where fixed slots
     // overlap. Neither summary is relocated or discarded.
     let hovered = (!pointer_blocked)

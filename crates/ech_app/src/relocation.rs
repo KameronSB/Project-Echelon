@@ -5,7 +5,7 @@ use ech_core::MicroHexCoord;
 use ech_sim::{
     FormationAdvanceReview, FormationId, FormationMarchReview, GameCommand, HexDirection,
     PlayerMarchBatch, PlayerMarchReview, RelocationCommandResult, RelocationPlanId,
-    RelocationPreview, RelocationRequest,
+    RelocationPreview, RelocationRequest, TacticalAdvanceMode,
 };
 
 use crate::{
@@ -88,6 +88,8 @@ pub(crate) enum RelocationAction {
     Begin,
     AutoFace,
     Face(HexDirection),
+    AdvanceMode(TacticalAdvanceMode),
+    ReviewSuperior,
     Confirm,
     CancelPreview,
     CancelPlan,
@@ -105,6 +107,8 @@ pub(crate) struct RelocationUi {
     player_batch: Option<PlayerMarchBatch>,
     batch_targets: Vec<FormationId>,
     advance: Option<FormationAdvanceReview>,
+    advance_target: bool,
+    advance_mode: TacticalAdvanceMode,
     pub(crate) tracked_plan: Option<RelocationPlanId>,
     pub(crate) feedback: String,
     pub(crate) drafting: bool,
@@ -127,6 +131,78 @@ impl RelocationUi {
         self.drafting
     }
 
+    #[cfg(debug_assertions)]
+    pub(crate) fn probe_advance_review(&self) -> Option<&FormationAdvanceReview> {
+        self.advance.as_ref()
+    }
+
+    /// The explicit request can be reviewed by the immediate effective superior
+    /// only when that command also belongs to the controlled country.
+    fn review_superior(&self, simulation: &SimulationResource) -> Option<FormationId> {
+        if !self.drafting
+            || !self.advance_target
+            || self.advance.is_some()
+            || self.batch_targets.len() != 1
+        {
+            return None;
+        }
+        let state = simulation.state();
+        if !state
+            .map()
+            .get(self.destination?)
+            .is_some_and(|tile| tile.is_traversable())
+        {
+            return None;
+        }
+        let country = simulation.strategic_country()?;
+        let parent = state
+            .oob()
+            .effective_parent(self.formation?, state.clock().elapsed())?;
+        (state.command_formation_country(parent.id()) == Some(country)
+            && simulation.can_command_faction(parent.faction())
+            && begin_unavailable(Some(parent), state).is_none())
+        .then_some(parent.id())
+    }
+
+    fn advance_refusal(
+        state: &ech_sim::GameState,
+        record: &ech_sim::FormationRecord,
+        destination: MicroHexCoord,
+        reason: &str,
+    ) -> String {
+        let battalions = state
+            .effective_operational_manoeuvre_battalion_ids(record.id())
+            .len();
+        let target = format!("({}, {})", destination.q(), destination.r());
+        let scope = format!(
+            "{} - {battalions} Battalions - target {target} - responsible command: ",
+            record.technical_label()
+        );
+        // Delegated refusals already give the selected scope and actual
+        // responsible command. Remove the exact repeated display prefix only;
+        // the simulation's reason and admission decision remain unchanged.
+        if let Some(detail) = reason.strip_prefix(&scope) {
+            return format!(
+                "Advance refused to {target}\n{battalions} Battalions\nResponsible command: {detail}"
+            );
+        }
+        let superior = state
+            .oob()
+            .effective_parent(record.id(), state.clock().elapsed())
+            .map_or("Independent", |parent| parent.technical_label());
+        format!(
+            "Advance refused to {target}\n{battalions} Battalions\nCurrent superior: {superior}\n{reason}"
+        )
+    }
+
+    fn review_notice(&self) -> &'static str {
+        if self.advance_target && self.advance.is_none() {
+            "Hostile advance refused. Read the movement panel for the responsible command and legal options."
+        } else {
+            "Review the movement and any changed duties before confirming."
+        }
+    }
+
     fn rebuild(&mut self, simulation: &SimulationResource) {
         self.pending_advance = None;
         self.preview = None;
@@ -134,6 +210,7 @@ impl RelocationUi {
         self.player = None;
         self.player_batch = None;
         self.advance = None;
+        self.advance_target = false;
         self.march_members.clear();
         self.member_page = 0;
         self.geometry_revision = self.geometry_revision.saturating_add(1);
@@ -151,28 +228,43 @@ impl RelocationUi {
             return;
         }
         let state = simulation.state();
+        self.advance_target = state.control_at(hq_destination)
+            != Some(ech_sim::TerritorialControl::Controlled(record.faction()));
         if !state
             .map()
             .get(hq_destination)
             .is_some_and(|cell| cell.is_traversable())
         {
-            self.feedback = "Choose a loaded, traversable destination.".into();
+            self.feedback = if self.advance_target && state.map().get(hq_destination).is_some() {
+                Self::advance_refusal(
+                    state,
+                    record,
+                    hq_destination,
+                    "Choose a traversable hostile destination.",
+                )
+            } else {
+                self.advance_target = false;
+                "Choose a loaded, traversable destination.".into()
+            };
             return;
         }
         let started = std::time::Instant::now();
         self.preview_runs = self.preview_runs.saturating_add(1);
-        if state.control_at(hq_destination)
-            != Some(ech_sim::TerritorialControl::Controlled(record.faction()))
-        {
+        if self.advance_target {
             if self.batch_targets.len() > 1 {
-                self.feedback = "Select a common command for a hostile tactical advance by multiple formations.".into();
+                self.feedback = format!(
+                    "Hostile target ({}, {}). Select a common command to advance multiple formations.",
+                    hq_destination.q(),
+                    hq_destination.r()
+                );
                 return;
             }
-            let result = state.preview_formation_advance(
+            let result = state.preview_formation_advance_with_mode(
                 formation,
                 record.faction(),
                 hq_destination,
                 self.append,
+                self.advance_mode,
             );
             self.preview_micros = started.elapsed().as_micros();
             match result {
@@ -180,9 +272,16 @@ impl RelocationUi {
                     self.feedback = format!("Hostile tactical advance\n{}", review.summary());
                     self.advance = Some(review);
                 }
-                Ok(_) => self.feedback = "This formation is outside your command authority.".into(),
+                Ok(_) => {
+                    self.feedback = Self::advance_refusal(
+                        state,
+                        record,
+                        hq_destination,
+                        "This formation or its responsible superior is outside your command authority.",
+                    );
+                }
                 Err(reason) => {
-                    self.feedback = format!("Cannot start the hostile tactical advance. {reason}")
+                    self.feedback = Self::advance_refusal(state, record, hq_destination, &reason);
                 }
             }
             return;
@@ -304,6 +403,9 @@ impl RelocationUi {
         destination: Option<MicroHexCoord>,
         sim: &SimulationResource,
     ) {
+        if self.formation != Some(formation) {
+            self.advance_mode = TacticalAdvanceMode::Auto;
+        }
         self.formation = Some(formation);
         self.batch_targets = vec![formation];
         self.append = false;
@@ -322,9 +424,12 @@ impl RelocationUi {
         queue: &mut CommandQueue,
         outcome: &CommandOutcome,
     ) {
-        if self.drafting || self.queued {
+        if self.drafting || self.queued || self.pending_advance.is_some() {
             self.feedback = "Finish the current movement request first.".into();
             return;
+        }
+        if self.formation != click.formations.first().copied() {
+            self.advance_mode = TacticalAdvanceMode::Auto;
         }
         self.formation = click.formations.first().copied();
         self.batch_targets = click.formations;
@@ -344,6 +449,12 @@ impl RelocationUi {
                 self.feedback =
                     "Hostile tactical advance queued for authoritative validation.".into();
             }
+            return;
+        }
+        if self.advance_target {
+            // A full refusal remains visible in the ordinary movement review.
+            // The player can cancel, change mode or choose another objective.
+            self.drafting = true;
             return;
         }
         if let Some(batch) = &self.player_batch {
@@ -386,6 +497,7 @@ impl RelocationUi {
         self.player = None;
         self.player_batch = None;
         self.advance = None;
+        self.advance_target = false;
         self.march_members.clear();
         self.member_page = 0;
         let plan = self.formation.and_then(|id| {
@@ -538,6 +650,19 @@ pub(crate) fn begin_unavailable(
     }
 }
 
+/// Explicit coordination is available for lower operational commands and
+/// subordinate formations with frontage. The simulation decides exact admission.
+fn supports_advance_mode(record: &ech_sim::FormationRecord, state: &ech_sim::GameState) -> bool {
+    matches!(
+        record.kind(),
+        ech_sim::FormationKind::Regiment
+            | ech_sim::FormationKind::Brigade
+            | ech_sim::FormationKind::Division
+    ) && ((record.capabilities().can_execute_operations()
+        && state.oob().command_node_formation(record.id()).is_some())
+        || state.operation_source_for(record.id()).is_some())
+}
+
 /// Role and denominator come from the admitted snapshot, even after removal.
 fn progress_text(plan: &ech_sim::RelocationPlan) -> String {
     let mut battalions = (0, 0);
@@ -624,6 +749,8 @@ struct RelocationText;
 #[derive(Component)]
 struct BeginLabel;
 #[derive(Component)]
+struct ConfirmLabel;
+#[derive(Component)]
 struct RelocationLayer;
 #[derive(Resource)]
 struct RelocationMaterial(Handle<StandardMaterial>);
@@ -680,6 +807,18 @@ fn setup(
                     let mut actions = vec![
                         (RelocationAction::Begin, "Plan formation march".to_owned()),
                         (RelocationAction::AutoFace, "Auto facing".to_owned()),
+                        (
+                            RelocationAction::AdvanceMode(TacticalAdvanceMode::Auto),
+                            "Auto advance".to_owned(),
+                        ),
+                        (
+                            RelocationAction::AdvanceMode(TacticalAdvanceMode::Broad),
+                            "Broad front".to_owned(),
+                        ),
+                        (
+                            RelocationAction::AdvanceMode(TacticalAdvanceMode::Concentrated),
+                            "Concentrated".to_owned(),
+                        ),
                     ];
                     actions.extend(
                         HexDirection::ALL
@@ -687,6 +826,10 @@ fn setup(
                             .map(|f| (RelocationAction::Face(f), f.technical_label().to_owned())),
                     );
                     actions.extend([
+                        (
+                            RelocationAction::ReviewSuperior,
+                            "Review through superior".into(),
+                        ),
                         (RelocationAction::Confirm, "Confirm move".into()),
                         (RelocationAction::CancelPreview, "Cancel preview".into()),
                         (RelocationAction::CancelPlan, "Cancel move".into()),
@@ -716,6 +859,8 @@ fn setup(
                             ));
                             if action == RelocationAction::Begin {
                                 label.insert(BeginLabel);
+                            } else if action == RelocationAction::Confirm {
+                                label.insert(ConfirmLabel);
                             }
                         });
                     }
@@ -811,7 +956,7 @@ fn buttons(
         ),
         Changed<Interaction>,
     >,
-    formations: Res<FormationSelection>,
+    mut formations: ResMut<FormationSelection>,
     simulation: Res<SimulationResource>,
     mut ui: ResMut<RelocationUi>,
     mut queue: ResMut<CommandQueue>,
@@ -820,6 +965,7 @@ fn buttons(
     mut frontline: ResMut<crate::frontline::FrontLineToolState>,
     mut offensive: ResMut<crate::offensive::OffensiveTool>,
     hud: Option<Res<crate::hud::HudLayout>>,
+    mut contextual: Option<ResMut<crate::selection::ContextualOrderFeedback>>,
 ) {
     if hud
         .as_deref()
@@ -859,6 +1005,36 @@ fn buttons(
                 ui.facing = Some(facing);
                 ui.rebuild(&simulation);
             }
+            RelocationAction::AdvanceMode(mode) => {
+                if ui
+                    .formation
+                    .and_then(|id| simulation.state().oob().formation(id))
+                    .is_some_and(|record| supports_advance_mode(record, simulation.state()))
+                {
+                    ui.advance_mode = mode;
+                    if ui.drafting && ui.advance_target {
+                        ui.rebuild(&simulation);
+                        if let Some(feedback) = contextual.as_deref_mut() {
+                            feedback.set(ui.review_notice());
+                        }
+                    }
+                }
+            }
+            RelocationAction::ReviewSuperior => {
+                if let Some(superior) = ui.review_superior(&simulation) {
+                    formations.select(superior);
+                    ui.formation = Some(superior);
+                    ui.batch_targets = vec![superior];
+                    ui.advance_mode = TacticalAdvanceMode::Auto;
+                    ui.rebuild(&simulation);
+                    // A superior proposal always needs a new explicit confirmation
+                    // even when the root command could ordinarily submit directly.
+                    ui.drafting = true;
+                    if let Some(feedback) = contextual.as_deref_mut() {
+                        feedback.set(ui.review_notice());
+                    }
+                }
+            }
             RelocationAction::Confirm => {
                 if !ui.drafting {
                     continue;
@@ -877,6 +1053,9 @@ fn buttons(
                     ui.drafting = false;
                     ui.feedback =
                         "Hostile tactical advance queued for authoritative validation.".into();
+                    if let Some(feedback) = contextual.as_deref_mut() {
+                        feedback.set(ui.feedback.clone());
+                    }
                     ui.geometry_revision = ui.geometry_revision.saturating_add(1);
                 } else if let Some(command) = ui
                     .player
@@ -899,6 +1078,9 @@ fn buttons(
             }
             RelocationAction::CancelPreview => {
                 ui.cancel_review(simulation.state());
+                if let Some(feedback) = contextual.as_deref_mut() {
+                    feedback.set(ui.feedback.clone());
+                }
             }
             RelocationAction::PreviousMembers => {
                 ui.member_page = ui.member_page.saturating_sub(1);
@@ -936,7 +1118,7 @@ fn direct_destination_input(
     if let Some(click) = click.0.take() {
         ui.direct_move(click, &simulation, &mut queue, &outcome);
         feedback.set(if ui.drafting {
-            "Review the movement and any changed duties before confirming.".into()
+            ui.review_notice().into()
         } else {
             ui.feedback.clone()
         });
@@ -1080,8 +1262,30 @@ fn update_panel(
     simulation: Res<SimulationResource>,
     mut ui: ResMut<RelocationUi>,
     mut panels: Query<&mut Node, With<RelocationPanel>>,
-    mut texts: Query<&mut Text, (With<RelocationText>, Without<BeginLabel>)>,
-    mut begin_labels: Query<&mut Text, (With<BeginLabel>, Without<RelocationText>)>,
+    mut texts: Query<
+        &mut Text,
+        (
+            With<RelocationText>,
+            Without<BeginLabel>,
+            Without<ConfirmLabel>,
+        ),
+    >,
+    mut begin_labels: Query<
+        &mut Text,
+        (
+            With<BeginLabel>,
+            Without<RelocationText>,
+            Without<ConfirmLabel>,
+        ),
+    >,
+    mut confirm_labels: Query<
+        &mut Text,
+        (
+            With<ConfirmLabel>,
+            Without<RelocationText>,
+            Without<BeginLabel>,
+        ),
+    >,
     mut buttons: Query<
         (
             &RelocationAction,
@@ -1099,6 +1303,7 @@ fn update_panel(
             && inspector.focus() == crate::operational_ui::InspectorFocus::Formation
     });
     if !ui.drafting && !ui.queued && ui.formation != selected {
+        ui.advance_mode = TacticalAdvanceMode::Auto;
         ui.formation = selected;
         ui.batch_targets = selected.into_iter().collect();
         ui.feedback.clear();
@@ -1144,7 +1349,12 @@ fn update_panel(
         content.push_str(reason);
         content.push('\n');
     }
-    if ui.drafting && ui.advance.is_none() {
+    let mode_supported =
+        record.is_some_and(|record| supports_advance_mode(record, simulation.state()));
+    if !ui.drafting && mode_supported {
+        content.push_str("Advance mode applies to the next hostile right-click.\n");
+    }
+    if ui.drafting && !ui.advance_target {
         content.push_str(&format!(
             "Assembly anchor {} · facing {}\n",
             ui.destination.map_or_else(
@@ -1161,6 +1371,13 @@ fn update_panel(
         ));
     }
     content.push_str(&ui.feedback);
+    let review_superior = ui.review_superior(&simulation);
+    if let Some(parent) = review_superior.and_then(|id| simulation.state().oob().formation(id)) {
+        content.push_str(&format!(
+            "\nReview this target through {} if appropriate.",
+            parent.technical_label()
+        ));
+    }
     let mut result_rows = Vec::new();
     if ui.drafting
         && let Some(preview) = &ui.preview
@@ -1223,6 +1440,16 @@ fn update_panel(
             label.0 = title.into();
         }
     }
+    for mut label in &mut confirm_labels {
+        let title = match ui.advance.as_ref() {
+            Some(review) if review.requires_review() => "Approve advance",
+            Some(_) => "Confirm advance",
+            None => "Confirm move",
+        };
+        if label.0 != title {
+            label.0 = title.into();
+        }
+    }
     for mut text in &mut texts {
         if text.0 != content {
             text.0.clone_from(&content);
@@ -1234,14 +1461,23 @@ fn update_panel(
             RelocationAction::CancelPlan => !ui.drafting && cancellable,
             RelocationAction::PreviousMembers | RelocationAction::NextMembers => pages > 1,
             RelocationAction::AutoFace | RelocationAction::Face(_) => {
-                ui.drafting && ui.advance.is_none()
+                ui.drafting && !ui.advance_target
+            }
+            RelocationAction::AdvanceMode(_) => {
+                mode_supported && (!ui.drafting || ui.advance_target)
+            }
+            RelocationAction::ReviewSuperior => review_superior.is_some(),
+            RelocationAction::Confirm => {
+                ui.drafting && (!ui.advance_target || ui.advance.is_some())
             }
             _ => ui.drafting,
         };
         let usable = visible
             && !ui.queued
             && match action {
-                RelocationAction::Begin => unavailable.is_none() && selected.is_some(),
+                RelocationAction::Begin | RelocationAction::AdvanceMode(_) => {
+                    unavailable.is_none() && selected.is_some()
+                }
                 RelocationAction::Confirm => ui.preview.is_some() || ui.advance.is_some(),
                 RelocationAction::PreviousMembers => page > 0,
                 RelocationAction::NextMembers => page + 1 < pages,
@@ -1262,6 +1498,7 @@ fn update_panel(
             theme.button_disabled
         } else if matches!(action, RelocationAction::Face(f) if Some(*f) == ui.facing)
             || (*action == RelocationAction::AutoFace && ui.facing.is_none())
+            || matches!(action, RelocationAction::AdvanceMode(mode) if *mode == ui.advance_mode)
         {
             theme.selection_highlight
         } else {
@@ -1519,6 +1756,31 @@ mod tests {
         let source = state.oob().formation(preview.request.formation).unwrap();
         assert_eq!(begin_unavailable(Some(source), state), None);
         assert!(begin_unavailable(None, state).is_some());
+    }
+
+    #[test]
+    fn hostile_refusal_keeps_scope_visible_once_for_detailed_and_generic_reasons() {
+        let (simulation, preview) = fixture();
+        let state = simulation.state();
+        let record = state.oob().formation(preview.request.formation).unwrap();
+        let battalions = state
+            .effective_operational_manoeuvre_battalion_ids(record.id())
+            .len();
+        let target = MicroHexCoord::new(1, -4);
+        let detailed = format!(
+            "{} - {battalions} Battalions - target (1, -4) - responsible command: Corps 2. Choose an assigned sector.",
+            record.technical_label()
+        );
+        let feedback = RelocationUi::advance_refusal(state, record, target, &detailed);
+        assert_eq!(feedback.matches("(1, -4)").count(), 1);
+        assert_eq!(feedback.matches("Battalions").count(), 1);
+        assert!(feedback.contains("Responsible command: Corps 2. Choose an assigned sector."));
+        let generic =
+            RelocationUi::advance_refusal(state, record, target, "Finish protected orders first.");
+        assert!(generic.contains("(1, -4)"));
+        assert!(generic.contains(&format!("{battalions} Battalions")));
+        assert!(generic.contains("Current superior"));
+        assert!(generic.contains("Finish protected orders first."));
     }
 
     #[test]

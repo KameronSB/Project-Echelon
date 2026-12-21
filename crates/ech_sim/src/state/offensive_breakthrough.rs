@@ -1147,6 +1147,29 @@ impl GameState {
         if execution.failed_contacts.contains(&target) {
             return Err(Halt::FailedContact);
         }
+        // A reviewed multi-lane point order has explicit terminal
+        // responsibilities. A branch's retained breach ribbon can include
+        // several such lanes, but must not grant its reserve or widening
+        // element permission to skip a shoulder or enter another hostile axis.
+        let cohesive = self.cohesive_tactical_advance(plan);
+        let held_targets = if cohesive {
+            self.tactical_held_targets(plan)
+        } else {
+            BTreeSet::new()
+        };
+        if cohesive {
+            let Some(participant) = execution
+                .participants
+                .iter()
+                .find(|p| p.unit_id == primary)
+                .filter(|p| members.contains(&p.unit_id) && p.lane.contains(&target))
+            else {
+                return Err(Halt::NoLegalApproach);
+            };
+            if !self.tactical_step_supported(plan, participant, target, &held_targets) {
+                return Err(Halt::UnsafeShoulders);
+            }
+        }
         let Some(position) = self.unit(primary).map(Unit::position) else {
             return Err(Halt::MembershipRemoved);
         };
@@ -1167,6 +1190,9 @@ impl GameState {
                 .iter()
                 .filter(|p| {
                     p.responsibility == responsibility
+                        && (!cohesive
+                            || (p.lane.contains(&target)
+                                && self.tactical_step_supported(plan, p, target, &held_targets)))
                         && !execution.safety.holds.contains_key(&p.unit_id)
                         && members.contains(&p.unit_id)
                         && p.status != Status::Removed
@@ -1197,7 +1223,14 @@ impl GameState {
                 .collect::<Vec<_>>();
             group.sort_by_key(|unit| (*unit != primary, *unit));
             group.truncate(budget.min(rules.maximum_local_attackers));
-            if !group.contains(&primary) {
+            if !group.contains(&primary)
+                || (cohesive
+                    && !self.coverage_removal_safe(
+                        plan.source,
+                        self.defensive.records.get(&plan.source),
+                        &group.iter().copied().collect(),
+                    ))
+            {
                 return Err(Halt::NoLegalApproach);
             }
             let friendly = self.estimate_friendly_attack(&group, target);
@@ -1260,6 +1293,15 @@ impl GameState {
                 return Err(Halt::NoLegalApproach);
             }
         } else {
+            if cohesive
+                && !self.coverage_removal_safe(
+                    plan.source,
+                    self.defensive.records.get(&plan.source),
+                    &BTreeSet::from([primary]),
+                )
+            {
+                return Err(Halt::NoLegalApproach);
+            }
             self.record_work(
                 if exploitation {
                     crate::WorkMetric::OffensiveExploitationPathRequests
@@ -1348,5 +1390,111 @@ impl GameState {
             .filter(|(i, _)| i.position.is_some_and(|cell| cell.distance_to(origin) <= 2))
             .map(|(i, status)| (i.clone(), status))
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tactical_lane_tests {
+    use super::*;
+    use crate::{TacticalAdvanceMode, build_northern_italy_free_play};
+    use ech_core::imported_map::ImportedMap;
+
+    #[test]
+    #[ignore = "requires installed Northern Italy V3 assets"]
+    fn cohesive_breakthrough_cannot_widen_outside_reviewed_lane() {
+        let assets =
+            std::env::var_os("ECH_V3_ASSET_DIR").expect("set installed V3 asset directory");
+        let data = ImportedMap::load(std::path::Path::new(&assets)).unwrap();
+        let rivers = crate::RiverCrossings::from_imported(
+            &data.rivers,
+            &data.map,
+            crate::RiverCrossingRules::v1(),
+        )
+        .unwrap();
+        let mut state = build_northern_italy_free_play(data.map, rivers).unwrap();
+        let faction = FactionId::SideA;
+        let owner = FormationId::new(110);
+        let review = state
+            .preview_formation_advance_with_mode(
+                owner,
+                faction,
+                MicroHexCoord::new(2, 5),
+                false,
+                TacticalAdvanceMode::Broad,
+            )
+            .unwrap();
+        let actor = state.unique_country_for_faction(faction).unwrap();
+        let CommandResult::FrontLineObjective(crate::FrontLineObjectiveCommandResult::Updated {
+            source,
+            ..
+        }) = state
+            .apply_country_command(actor, &review.command())
+            .unwrap()
+        else {
+            panic!("explicit broad order refused");
+        };
+        let plan = state
+            .offensive_plan(
+                state
+                    .objective_for_source(source)
+                    .unwrap()
+                    .offensive_plan
+                    .unwrap(),
+            )
+            .unwrap()
+            .clone();
+        assert!(state.cohesive_tactical_advance(&plan));
+        let mut execution = plan.execution.clone();
+        execution.safety = Default::default();
+        let members = execution
+            .participants
+            .iter()
+            .map(|p| p.unit_id)
+            .collect::<BTreeSet<_>>();
+        for &id in &members {
+            state.clear_order_for_engagement(id);
+        }
+        assert!(state.offensive_operational_budget(&plan, &execution) > 0);
+        let (primary, responsibility, target) = execution
+            .participants
+            .iter()
+            .find_map(|p| {
+                let origin = state.unit(p.unit_id)?.position();
+                origin
+                    .checked_neighbours()?
+                    .into_iter()
+                    .find(|&cell| {
+                        !p.lane.contains(&cell)
+                            && state.coverage_friendly_cell(faction, cell)
+                            && state
+                                .map()
+                                .get(cell)
+                                .is_some_and(|tile| tile.is_traversable())
+                            && state
+                                .remaining_capacity(cell, faction)
+                                .is_some_and(|capacity| {
+                                    capacity.value()
+                                        >= state.unit(p.unit_id).unwrap().stack_cost().value()
+                                })
+                    })
+                    .map(|cell| (p.unit_id, p.responsibility, cell))
+            })
+            .expect("an adjacent traversable friendly cell outside the reviewed lane");
+        let before = state.clone();
+        let before_execution = execution.clone();
+        let result = state.issue_breakthrough_step(
+            &plan,
+            &mut execution,
+            BreakthroughStep {
+                primary,
+                target,
+                responsibility,
+                exploitation: false,
+            },
+            &members,
+        );
+        assert_eq!(result, Err(Halt::NoLegalApproach));
+        assert_eq!(state, before);
+        assert_eq!(execution, before_execution);
     }
 }

@@ -1317,6 +1317,14 @@ fn focus_march_review(
                 | Opening::IdleArmy
                 | Opening::ActiveCorps
                 | Opening::SecondDivision
+                | Opening::V12Vacant
+                | Opening::V12Defended
+                | Opening::V12Piacenza
+                | Opening::V12Broad
+                | Opening::V12Penetrate
+                | Opening::V12Review
+                | Opening::V12Loan
+                | Opening::V12Transfer
                 | Opening::TacticalRegiment
                 | Opening::TacticalBrigade
                 | Opening::TacticalContact
@@ -1335,6 +1343,14 @@ fn focus_march_review(
     if matches!(
         review,
         Opening::MultiRoot
+            | Opening::V12Vacant
+            | Opening::V12Defended
+            | Opening::V12Piacenza
+            | Opening::V12Broad
+            | Opening::V12Penetrate
+            | Opening::V12Review
+            | Opening::V12Loan
+            | Opening::V12Transfer
             | Opening::TacticalRegiment
             | Opening::TacticalBrigade
             | Opening::TacticalContact
@@ -1373,6 +1389,18 @@ fn focus_march_review(
             Opening::TacticalBorder | Opening::TacticalPiacenza => {
                 Some(ech_core::MicroHexCoord::new(0, -2))
             }
+            Opening::V12Vacant => Some(ech_core::MicroHexCoord::new(1, 0)),
+            Opening::V12Defended => Some(ech_core::MicroHexCoord::new(1, 2)),
+            Opening::V12Piacenza => Some(ech_core::MicroHexCoord::new(1, 1)),
+            Opening::V12Broad => Some(ech_core::MicroHexCoord::new(2, 5)),
+            Opening::V12Penetrate => Some(ech_core::MicroHexCoord::new(2, 5)),
+            Opening::V12Review => Some(ech_core::MicroHexCoord::new(1, -4)),
+            Opening::V12Loan => state
+                .oob()
+                .formation(ech_sim::FormationId::new(110))
+                .and_then(|host| host.hq_unit())
+                .and_then(|id| state.unit(id))
+                .map(|u| u.position()),
             Opening::TacticalAdvance => Some(ech_core::MicroHexCoord::new(3, 5)),
             Opening::TacticalRegiment | Opening::TacticalBrigade | Opening::TacticalContact => {
                 Some(ech_core::MicroHexCoord::new(1, 2))
@@ -1422,6 +1450,14 @@ fn focus_march_review(
             | Opening::TacticalLive
             | Opening::TacticalBorder
             | Opening::TacticalGroup
+            | Opening::V12Vacant
+            | Opening::V12Defended
+            | Opening::V12Piacenza
+            | Opening::V12Broad
+            | Opening::V12Penetrate
+            | Opening::V12Review
+            | Opening::V12Loan
+            | Opening::V12Transfer
             | Opening::TacticalPiacenza => 0.76,
             _ => 0.54,
         };

@@ -37,6 +37,8 @@ pub const OPPONENT_SAVE_FORMAT_VERSION: u32 = 11;
 pub const FRONTAGE_MISSION_SAVE_FORMAT_VERSION: u32 = 12;
 /// Optional relative-power doctrine. Unconfigured sessions retain the previous wire layout.
 pub const FORCE_POLICY_SAVE_FORMAT_VERSION: u32 = 13;
+/// Reviewed tactical command scope. Older payloads retain their original layout.
+pub const TACTICAL_ADVANCE_SAVE_FORMAT_VERSION: u32 = 14;
 const MAGIC: &[u8; 8] = b"ECHSAVE1";
 const HEADER_BYTES: usize = 8 + 4 + 8 + 32;
 
@@ -129,9 +131,12 @@ struct CountrySaveBinding {
     personnel: Option<PersonnelSaveBinding<crate::PersonnelState>>,
 }
 
+// Box the decoded snapshot so nested envelopes do not multiply full
+// simulation temporaries on the caller's stack. Serde serializes a Box exactly
+// as its pointee, preserving every historical byte layout and canonical check.
 type HandoffSavePayload = (
     SaveMetadata,
-    FrozenSimulation,
+    Box<FrozenSimulation>,
     Option<RiverSaveBinding>,
     Option<crate::SupplyState>,
     Option<crate::LogisticsCommanderState>,
@@ -143,7 +148,7 @@ type HandoffSavePayload = (
 
 type CountrySavePayload = (
     SaveMetadata,
-    FrozenSimulation,
+    Box<FrozenSimulation>,
     Option<RiverSaveBinding>,
     Option<crate::SupplyState>,
     Option<crate::LogisticsCommanderState>,
@@ -166,7 +171,7 @@ type FrontageMissionSavePayload = (
 
 type PersonnelSavePayload = (
     SaveMetadata,
-    FrozenSimulation,
+    Box<FrozenSimulation>,
     Option<RiverSaveBinding>,
     Option<crate::SupplyState>,
     Option<crate::LogisticsCommanderState>,
@@ -205,6 +210,7 @@ impl FrozenSimulation {
                 &state.frontage_missions,
                 &state.offensive_recovery,
                 &state.force_policy,
+                &state.tactical_advance_scopes,
             ))
             .map_err(codec_error)?
             > MAX_SAVE_BYTES.saturating_sub(2048) as u64
@@ -514,6 +520,9 @@ impl FrozenSimulation {
         self.state
             .validate_mission_formations(&oob)
             .map_err(SaveError::InvalidState)?;
+        self.state
+            .validate_tactical_advance_scopes(&oob)
+            .map_err(SaveError::InvalidState)?;
         Ok(())
     }
 
@@ -545,7 +554,18 @@ impl FrozenSimulation {
     /// Deterministic authority-only encoding suitable for continuation evidence.
     pub fn canonical_bytes(&self) -> Result<Vec<u8>, SaveError> {
         let legacy = self.legacy_canonical_bytes()?;
-        if self.state.force_policy.present() {
+        if !self.state.tactical_advance_scopes.is_empty() {
+            codec()
+                .serialize(&(
+                    TACTICAL_ADVANCE_SAVE_FORMAT_VERSION,
+                    legacy,
+                    &self.state.frontage_missions,
+                    &self.state.offensive_recovery,
+                    &self.state.force_policy,
+                    &self.state.tactical_advance_scopes,
+                ))
+                .map_err(codec_error)
+        } else if self.state.force_policy.present() {
             codec()
                 .serialize(&(
                     FORCE_POLICY_SAVE_FORMAT_VERSION,
@@ -707,7 +727,8 @@ pub fn encode_save(
     if metadata.map_fingerprint != snapshot.map_fingerprint {
         return Err(SaveError::MapMismatch);
     }
-    let (version, payload) = if snapshot.state.force_policy.present()
+    let (version, payload) = if !snapshot.state.tactical_advance_scopes.is_empty()
+        || snapshot.state.force_policy.present()
         || snapshot.state.frontage_missions.present()
         || snapshot.state.offensive_recovery.present()
     {
@@ -732,7 +753,18 @@ pub fn encode_save(
             &snapshot.state.frontage_missions,
             &snapshot.state.offensive_recovery,
         );
-        if snapshot.state.force_policy.present() {
+        if !snapshot.state.tactical_advance_scopes.is_empty() {
+            (
+                TACTICAL_ADVANCE_SAVE_FORMAT_VERSION,
+                codec()
+                    .serialize(&(
+                        operational,
+                        &snapshot.state.force_policy,
+                        &snapshot.state.tactical_advance_scopes,
+                    ))
+                    .map_err(codec_error)?,
+            )
+        } else if snapshot.state.force_policy.present() {
             (
                 FORCE_POLICY_SAVE_FORMAT_VERSION,
                 codec()
@@ -932,6 +964,7 @@ pub fn decode_save(bytes: &[u8]) -> Result<(SaveMetadata, FrozenSimulation), Sav
         OPPONENT_SAVE_FORMAT_VERSION,
         FRONTAGE_MISSION_SAVE_FORMAT_VERSION,
         FORCE_POLICY_SAVE_FORMAT_VERSION,
+        TACTICAL_ADVANCE_SAVE_FORMAT_VERSION,
     ]
     .contains(&version)
     {
@@ -951,9 +984,26 @@ pub fn decode_save(bytes: &[u8]) -> Result<(SaveMetadata, FrozenSimulation), Sav
     }
     let (metadata, snapshot, canonical) = if matches!(
         version,
-        FRONTAGE_MISSION_SAVE_FORMAT_VERSION | FORCE_POLICY_SAVE_FORMAT_VERSION
+        FRONTAGE_MISSION_SAVE_FORMAT_VERSION
+            | FORCE_POLICY_SAVE_FORMAT_VERSION
+            | TACTICAL_ADVANCE_SAVE_FORMAT_VERSION
     ) {
-        let (decoded, force_policy, canonical) = if version == FORCE_POLICY_SAVE_FORMAT_VERSION {
+        let (decoded, force_policy, scopes, canonical) = if version
+            == TACTICAL_ADVANCE_SAVE_FORMAT_VERSION
+        {
+            let triple: (
+                FrontageMissionSavePayload,
+                crate::state::intelligence::ForcePolicyState,
+                std::collections::BTreeMap<FrontLineOrderId, crate::state::TacticalAdvanceScope>,
+            ) = codec().deserialize(payload).map_err(codec_error)?;
+            if triple.2.is_empty() {
+                return Err(SaveError::InvalidState(
+                    "empty tactical advance envelope".into(),
+                ));
+            }
+            let canonical = codec().serialize(&triple).map_err(codec_error)?;
+            (triple.0, triple.1, triple.2, canonical)
+        } else if version == FORCE_POLICY_SAVE_FORMAT_VERSION {
             let pair: (
                 FrontageMissionSavePayload,
                 crate::state::intelligence::ForcePolicyState,
@@ -964,12 +1014,12 @@ pub fn decode_save(bytes: &[u8]) -> Result<(SaveMetadata, FrozenSimulation), Sav
                 ));
             }
             let canonical = codec().serialize(&pair).map_err(codec_error)?;
-            (pair.0, pair.1, canonical)
+            (pair.0, pair.1, Default::default(), canonical)
         } else {
             let decoded: FrontageMissionSavePayload =
                 codec().deserialize(payload).map_err(codec_error)?;
             let canonical = codec().serialize(&decoded).map_err(codec_error)?;
-            (decoded, Default::default(), canonical)
+            (decoded, Default::default(), Default::default(), canonical)
         };
         let (
             (
@@ -991,7 +1041,10 @@ pub fn decode_save(bytes: &[u8]) -> Result<(SaveMetadata, FrozenSimulation), Sav
             missions,
             recovery,
         ) = decoded;
-        if (!force_policy.present() && !missions.present() && !recovery.present())
+        if (scopes.is_empty()
+            && !force_policy.present()
+            && !missions.present()
+            && !recovery.present())
             || (personnel.is_some() && countries.is_some())
             || ((!production.is_empty() || opponent.is_some())
                 && (countries.is_none() || supply.is_none()))
@@ -1013,6 +1066,7 @@ pub fn decode_save(bytes: &[u8]) -> Result<(SaveMetadata, FrozenSimulation), Sav
         snapshot.state.frontage_missions = missions;
         snapshot.state.offensive_recovery = recovery;
         snapshot.state.force_policy = force_policy;
+        snapshot.state.tactical_advance_scopes = scopes;
         (metadata, snapshot, canonical)
     } else if matches!(
         version,
@@ -1123,7 +1177,7 @@ pub fn decode_save(bytes: &[u8]) -> Result<(SaveMetadata, FrozenSimulation), Sav
     } else if version == BATTLE_GROUP_SAVE_FORMAT_VERSION {
         let (metadata, mut snapshot, rivers, supply, logistics, groups): (
             SaveMetadata,
-            FrozenSimulation,
+            Box<FrozenSimulation>,
             Option<RiverSaveBinding>,
             Option<crate::SupplyState>,
             Option<crate::LogisticsCommanderState>,
@@ -1140,7 +1194,7 @@ pub fn decode_save(bytes: &[u8]) -> Result<(SaveMetadata, FrozenSimulation), Sav
     } else if version == LOGISTICS_SAVE_FORMAT_VERSION {
         let (metadata, mut snapshot, rivers, supply, logistics): (
             SaveMetadata,
-            FrozenSimulation,
+            Box<FrozenSimulation>,
             Option<RiverSaveBinding>,
             Option<crate::SupplyState>,
             crate::LogisticsCommanderState,
@@ -1155,7 +1209,7 @@ pub fn decode_save(bytes: &[u8]) -> Result<(SaveMetadata, FrozenSimulation), Sav
     } else if version == SUPPLY_SAVE_FORMAT_VERSION {
         let (metadata, mut snapshot, rivers, supply): (
             SaveMetadata,
-            FrozenSimulation,
+            Box<FrozenSimulation>,
             Option<RiverSaveBinding>,
             crate::SupplyState,
         ) = codec().deserialize(payload).map_err(codec_error)?;
@@ -1166,15 +1220,18 @@ pub fn decode_save(bytes: &[u8]) -> Result<(SaveMetadata, FrozenSimulation), Sav
         snapshot.supply_binding = Some(supply);
         (metadata, snapshot, canonical)
     } else if version == RIVER_SAVE_FORMAT_VERSION {
-        let (metadata, mut snapshot, binding): (SaveMetadata, FrozenSimulation, RiverSaveBinding) =
-            codec().deserialize(payload).map_err(codec_error)?;
+        let (metadata, mut snapshot, binding): (
+            SaveMetadata,
+            Box<FrozenSimulation>,
+            RiverSaveBinding,
+        ) = codec().deserialize(payload).map_err(codec_error)?;
         let canonical = codec()
             .serialize(&(&metadata, &snapshot, &binding))
             .map_err(codec_error)?;
         snapshot.river_binding = Some(binding);
         (metadata, snapshot, canonical)
     } else {
-        let (metadata, snapshot): (SaveMetadata, FrozenSimulation) =
+        let (metadata, snapshot): (SaveMetadata, Box<FrozenSimulation>) =
             codec().deserialize(payload).map_err(codec_error)?;
         let canonical = codec()
             .serialize(&(&metadata, &snapshot))
@@ -1195,7 +1252,7 @@ pub fn decode_save(bytes: &[u8]) -> Result<(SaveMetadata, FrozenSimulation), Sav
             "noncanonical or duplicate saved keys".into(),
         ));
     }
-    Ok((metadata, snapshot))
+    Ok((metadata, *snapshot))
 }
 
 /// Hashes only ordered gameplay map content, with a domain/version prefix.

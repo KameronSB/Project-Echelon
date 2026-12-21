@@ -1,6 +1,15 @@
 # Command input compatibility and compact counter access
 
-For current controls see the [player guide](command-ux-performance-v1.md).
+For current controls see the [advance and transfer walkthrough](tactical-formation-ai-v12.md)
+and the [command guide](command-ux-performance-v1.md).
+Whole-command hostile clicks show an order, a review or a reason for refusal.
+An out-of-sector target can be reviewed through the superior. Confirm the
+new scope separately. For selected physical Battalions, Ctrl-right on a
+friendly command portrait or exposed HQ opens a temporary attachment
+review. Choose the named HQ when counters overlap. Returning a loan
+restores its organic reporting relationship. Normal selection, roster
+drag/drop and inspector actions remain available.
+
 Right-click orders a march or advance. Ctrl-right changes reporting or
 reviews joining a friendly line. V reviews withdrawal and U requests
 independence. The Ctrl-right history and capture results below describe V1.

@@ -1,5 +1,21 @@
 # Project Echelon Save/Load v1
 
+## Tactical Formation AI V1.2
+
+Envelope 14 adds the scoped advance records when present. The extension
+keeps the selected formation and sector, execution line, committed positions
+and invalidation stamps alongside the existing authoritative snapshot.
+Restore checks source and command identity, country, effective branch and
+committed scope. Policies 4 and 5 retain the resolved concentrated and
+broad decisions. Participant lanes and terminals travel with execution.
+Loading a save never reruns Auto to pick another mode.
+
+States without the extension retain the applicable earlier envelope.
+Legacy point policies 1 through 3 keep their previous execution rules.
+Use the current executable for V14. An older executable may reject a new
+save. The native load worker has extra stack space for nested campaign
+values. See the [checkpoint and replay results](tactical-formation-ai-v12-acceptance.md).
+
 ## Formation Movement V1.1
 
 [Direct marches and quick assignments](formation-movement-v1-1.md) use

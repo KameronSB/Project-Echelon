@@ -7,13 +7,16 @@ use ech_core::MicroHexCoord as Cell;
 use ech_sim::{FormationKind, FrontLineEdge, HexDirection, MovementPlanSource};
 use std::collections::BTreeSet;
 
+#[path = "v12.rs"]
+mod v12;
+
 const FIRST: FormationId = FormationId::new(110);
 const SECOND: FormationId = FormationId::new(130);
 const THIRD: FormationId = FormationId::new(140);
 const ASSEMBLY: Cell = Cell::new(-7, 6);
 const SECOND_ASSEMBLY: Cell = Cell::new(-5, 1);
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 enum Step {
     Hq(FormationId, bool),
     HqArmy,
@@ -40,6 +43,8 @@ enum Step {
     CheckArmyAssignment,
     HostileObjective,
     DepthTarget(Cell),
+    PiacenzaStroke,
+    V12(v12::Step),
     VerifyCapture(FormationId),
     InspectDivision,
     ScrollTactics,
@@ -109,6 +114,7 @@ struct Run {
     objective: Option<(Cell, ech_sim::SimTick)>,
     intervention: Option<(UnitId, Cell)>,
     saved: Option<GameState>,
+    advance_revision: u64,
 }
 
 pub(super) fn install(app: &mut App, directory: PathBuf, route: &str) {
@@ -254,6 +260,7 @@ pub(super) fn install(app: &mut App, directory: PathBuf, route: &str) {
             ScrollTactics,
             Snapshot("division-contact"),
         ]),
+        route if v12::supports(route) => steps.extend(v12::steps(route)),
         "tactical-flow-a" | "tactical-flow-b" => {
             use crate::hierarchy_input::HierarchyAction::{CreateCorps, FormArmy};
             let side_b = route == "tactical-flow-b";
@@ -555,7 +562,9 @@ pub(super) fn install(app: &mut App, directory: PathBuf, route: &str) {
         objective: None,
         intervention: None,
         saved: None,
+        advance_revision: 0,
     })
+    .insert_resource(v12::Evidence::default())
     .insert_resource(bevy::winit::WinitSettings::continuous())
     .add_session_systems(First, prepare_view)
     // Persistence dialogs freeze gameplay, including ordinary session
@@ -610,10 +619,19 @@ fn prepare_view(world: &mut World) {
         } else {
             (1920., 1080.)
         };
-        resize(world, width, height, 1.);
+        let ui_scale = std::env::var("ECH_V12_UI_SCALE")
+            .ok()
+            .map_or(1., |value| value.parse().expect("V1.2 UI scale"));
+        resize(world, width, height, ui_scale);
+        let view = match std::env::var("ECH_V12_VIEW").as_deref() {
+            Ok("macro") => crate::overview::ViewOverride::Macro,
+            Ok("formations") => crate::overview::ViewOverride::Formations,
+            Ok("auto") => crate::overview::ViewOverride::Auto,
+            _ => crate::overview::ViewOverride::Micro,
+        };
         world
             .resource_mut::<crate::overview::Overview>()
-            .force_micro();
+            .view_override = view;
         world.resource_mut::<MicroCounterDiagnostics>().enabled = true;
         for mut projection in world
             .query_filtered::<&mut Projection, With<Camera3d>>()
@@ -629,6 +647,10 @@ fn prepare_view(world: &mut World) {
         return;
     }
     let step = run.steps[run.index];
+    if let Step::V12(step) = step {
+        v12::prepare(world, step);
+        return;
+    }
     if matches!(step, Step::OobArmy | Step::Oob(..)) {
         let id = if let Step::Oob(id, _) = step {
             id
@@ -695,7 +717,23 @@ fn prepare_view(world: &mut World) {
             .unwrap()
             .position(),
         Step::OverrideMove => world.resource::<Run>().intervention.unwrap().1,
-        Step::Draw => Cell::new(0, 0),
+        Step::Draw => {
+            if world
+                .resource::<Run>()
+                .steps
+                .contains(&Step::PiacenzaStroke)
+            {
+                for mut projection in world
+                    .query_filtered::<&mut Projection, With<Camera3d>>()
+                    .iter_mut(world)
+                {
+                    if let Projection::Orthographic(ref mut ortho) = *projection {
+                        ortho.scale = 0.90;
+                    }
+                }
+            }
+            Cell::new(0, 0)
+        }
         _ => return,
     };
     focus(world, point);
@@ -870,7 +908,7 @@ fn inject(world: &mut World) {
     }
     let release = if matches!(step, Step::SameFrame) {
         press
-    } else if matches!(step, Step::Stroke) {
+    } else if matches!(step, Step::Stroke | Step::PiacenzaStroke) {
         phase == 16
     } else {
         phase == press_phase + 1 || double && phase == 11
@@ -948,13 +986,25 @@ fn inject(world: &mut World) {
         } else {
             boundary(world, 3, 0) + Vec2::new(4., -2.)
         }),
-        Step::Stroke if (8..=16).contains(&phase) => {
+        Step::Stroke | Step::PiacenzaStroke if (8..=16).contains(&phase) => {
             if press {
-                let ends = (boundary(world, -4, -1), boundary(world, 3, 0));
+                let (first, last) = if step == Step::PiacenzaStroke {
+                    (-6, 5)
+                } else {
+                    (-4, 3)
+                };
+                let ends = (boundary(world, first, -1), boundary(world, last, 0));
                 world.resource_mut::<Run>().stroke = Some(ends);
             }
             let (start, end) = world.resource::<Run>().stroke.unwrap();
             Some(start.lerp(end, (phase - 8) as f32 / 8.))
+        }
+        Step::V12(step) if press || release => {
+            if press {
+                let point = v12::point(world, step);
+                world.resource_mut::<Run>().point = point;
+            }
+            world.resource::<Run>().point
         }
         Step::Hq(..)
         | Step::HqArmy
@@ -1012,7 +1062,7 @@ fn inject(world: &mut World) {
                 world.resource::<Time>().elapsed_secs_f64()
             );
         }
-        if matches!(
+        if (matches!(
             step,
             Step::Hq(_, true)
                 | Step::Tray(_, true)
@@ -1022,7 +1072,8 @@ fn inject(world: &mut World) {
                 | Step::AssignArmy
                 | Step::AssignGroup
                 | Step::Connected
-        ) && !world.resource::<Run>().paging
+        ) || matches!(step, Step::V12(step) if v12::ctrl(step)))
+            && !world.resource::<Run>().paging
         {
             world
                 .resource_mut::<ButtonInput<KeyCode>>()
@@ -1037,7 +1088,8 @@ fn inject(world: &mut World) {
                 | Step::HostileObjective
                 | Step::DepthTarget(_)
                 | Step::OverrideMove
-        ) {
+        ) || matches!(step, Step::V12(step) if v12::right(step))
+        {
             MouseButton::Right
         } else {
             MouseButton::Left
@@ -1130,6 +1182,22 @@ fn verify(world: &mut World) {
         return;
     }
     let (step, phase) = (run.steps[run.index], run.phase);
+    if let Step::V12(step) = step {
+        let done = v12::verify(world, step, phase);
+        let mut run = world.resource_mut::<Run>();
+        if done {
+            run.phase = 0;
+            run.index += 1;
+        } else if phase >= 16 && run.paging {
+            // Compact browser exposure uses real dock/page controls. Retry
+            // the exact row only after their layout has settled.
+            run.paging = false;
+            run.phase = 0;
+        } else {
+            run.phase = run.phase.saturating_add(1);
+        }
+        return;
+    }
     let game = state(world);
     let tick = game.clock().elapsed().value();
     if matches!(step, Step::Arrive) {
@@ -1299,7 +1367,13 @@ fn verify(world: &mut World) {
                 .iter()
                 .all(|&id| game.relocation_owner(id).is_none())
         );
-    } else if phase < if matches!(step, Step::Stroke) { 23 } else { 16 } {
+    } else if phase
+        < if matches!(step, Step::Stroke | Step::PiacenzaStroke) {
+            23
+        } else {
+            16
+        }
+    {
         world.resource_mut::<Run>().phase += 1;
         return;
     }
@@ -1351,6 +1425,11 @@ fn verify(world: &mut World) {
             assert_eq!(selected, [a, b]);
             assert!(world.resource::<MapSelection>().units().is_empty());
             assert!(world.resource::<CommandQueue>().is_empty());
+        }
+        Step::PiacenzaStroke => {
+            let tool = world.resource::<crate::frontline::FrontLineToolState>();
+            assert_eq!(tool.probe_edges().len(), 24);
+            assert!(tool.proposal_ready());
         }
         Step::Connected | Step::Fast | Step::SameFrame | Step::Undo => {
             let tool = world.resource::<crate::frontline::FrontLineToolState>();

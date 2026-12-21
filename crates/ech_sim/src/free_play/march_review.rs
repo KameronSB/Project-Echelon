@@ -65,11 +65,31 @@ pub enum MarchReview {
     TacticalPiacenza,
     /// An independent Regiment ready for a deeper player-directed advance.
     TacticalAdvance,
+    /// Take a vacant border cell.
+    V12Vacant,
+    /// Win a defended point.
+    V12Defended,
+    /// Request an attack through Corps 2.
+    V12Piacenza,
+    /// Advance across several lanes.
+    V12Broad,
+    /// Concentrate and guard the flanks.
+    V12Penetrate,
+    /// Review a target outside the sector.
+    V12Review,
+    /// Lend Battalions and return them.
+    V12Loan,
+    /// Transfer a marching Division.
+    V12Transfer,
 }
 
 impl MarchReview {
     pub const fn tick(self) -> u64 {
         match self {
+            Self::V12Vacant | Self::V12Defended | Self::V12Broad | Self::V12Penetrate => 0,
+            Self::V12Loan => 48,
+            Self::V12Piacenza | Self::V12Review => 600,
+            Self::V12Transfer => 12,
             Self::TacticalRegiment => 0,
             Self::TacticalBrigade => 40,
             Self::TacticalContact => 82,
@@ -142,6 +162,87 @@ fn stage(
     use MarchReview::*;
     match review {
         TacticalRegiment | TacticalAdvance => return Ok(FormationId::new(112)),
+        V12Vacant => return Ok(FormationId::new(112)),
+        V12Defended | V12Broad | V12Penetrate => return Ok(FIRST),
+        V12Loan => {
+            let hq = |id| {
+                game.oob()
+                    .formation(id)
+                    .and_then(|f| f.hq_unit())
+                    .ok_or("Missing loan review HQ")
+            };
+            let host = hq(FIRST)?;
+            let other = hq(FormationId::new(115))?;
+            let destination = game.unit(host).ok_or("Missing Division HQ")?.position();
+            individual(game, actor, other.value(), destination)?;
+            game.advance_ticks(review.tick());
+            if ![host, other]
+                .iter()
+                .all(|id| game.occupants_at(destination).contains(id))
+            {
+                return Err("The two loan review headquarters did not assemble.".into());
+            }
+            return Ok(SECOND);
+        }
+        V12Transfer => {
+            create_corps(
+                game,
+                actor,
+                [FIRST, FormationId::new(112), FormationId::new(115)],
+            )?;
+            create_corps(game, actor, [SECOND, FormationId::new(140)])?;
+            player_march(game, actor, FIRST)?;
+            game.advance_ticks(review.tick());
+            if game
+                .formation_relocation(FIRST)
+                .is_none_or(|plan| plan.status != crate::RelocationStatus::Moving)
+            {
+                return Err("The selected Division must still be marching.".into());
+            }
+            return Ok(FIRST);
+        }
+        V12Piacenza | V12Review => {
+            let first = create_corps(game, actor, [FIRST, SECOND])?;
+            let selected = FormationId::new(140);
+            let second = create_corps(
+                game,
+                actor,
+                [FormationId::new(112), FormationId::new(115), selected],
+            )?;
+            let result = issue(
+                game,
+                actor,
+                GameCommand::FormArmy {
+                    issuing_faction: SIDE,
+                    subordinate_formations: vec![first, second],
+                },
+            )?;
+            let CommandResult::ArmyFormation(ArmyFormationResult::Created { army, .. }) = result
+            else {
+                return Err(format!("Piacenza Army setup failed {result:?}"));
+            };
+            defend(game, actor, army, -6..=5)?;
+            game.advance_ticks(review.tick());
+            let line = game
+                .front_line_order_for_formation(second)
+                .ok_or("Missing Corps 2 delegation")?;
+            let effective = game
+                .committed_effective_front_line_result(line.id())
+                .ok_or("Unresolved Corps 2 front")?;
+            let sectors = game
+                .front_line_subordinate_sector_partition_for_effective(line.id(), effective)
+                .ok_or("Missing Corps 2 sectors")?
+                .map_err(|reason| format!("Corps allocation failed {reason:?}"))?;
+            if !sectors.sectors().iter().any(|sector| {
+                sector.direct_subordinate() == selected
+                    && sectors
+                        .positions_for_sector(*sector)
+                        .is_some_and(|cells| cells.contains(&MicroHexCoord::new(0, 1)))
+            }) {
+                return Err("The 3rd Division should hold the Piacenza sector.".into());
+            }
+            return Ok(selected);
+        }
         TacticalLive => {
             let batch = game.preview_player_marches(&[FIRST, SECOND], SIDE, ANCHOR, false, None)?;
             let result = issue(game, actor, batch.command())?;

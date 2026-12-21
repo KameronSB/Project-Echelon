@@ -212,6 +212,11 @@ fn empty_fullscreen_root_leaves_map_open_and_panel_drag_captures_through_release
             .resource::<UiInputCapture>()
             .blocks_map_pointer()
     );
+    assert!(
+        app.world()
+            .resource::<UiInputCapture>()
+            .blocks_counter_click()
+    );
     cursor(&mut app, Vec2::new(1000.0, 700.0));
     app.world_mut().entity_mut(panel).insert(Visibility::Hidden);
     app.world_mut()
@@ -223,6 +228,11 @@ fn empty_fullscreen_root_leaves_map_open_and_panel_drag_captures_through_release
             .resource::<UiInputCapture>()
             .blocks_map_pointer()
     );
+    assert!(
+        app.world()
+            .resource::<UiInputCapture>()
+            .blocks_counter_click()
+    );
     app.world_mut()
         .resource_mut::<ButtonInput<MouseButton>>()
         .release(MouseButton::Left);
@@ -232,10 +242,21 @@ fn empty_fullscreen_root_leaves_map_open_and_panel_drag_captures_through_release
             .resource::<UiInputCapture>()
             .blocks_map_pointer()
     );
+    assert!(
+        app.world()
+            .resource::<UiInputCapture>()
+            .blocks_counter_click(),
+        "closed panel release cannot select a projected counter"
+    );
     app.world_mut()
         .resource_mut::<ButtonInput<MouseButton>>()
         .clear();
     app.update();
+    assert!(
+        !app.world()
+            .resource::<UiInputCapture>()
+            .blocks_counter_click()
+    );
     assert!(
         !app.world()
             .resource::<UiInputCapture>()

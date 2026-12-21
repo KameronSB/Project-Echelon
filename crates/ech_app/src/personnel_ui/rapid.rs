@@ -1,16 +1,17 @@
 //! Fast reporting changes use the same country command and paged handoff review as Organise.
 use super::*;
 use crate::{
-    hierarchy_input::gesture,
+    hierarchy_input::{HierarchySources, gesture},
     selection::{CameraGestureMotion, CounterOverlapState, selection_cancel_key},
     toolbar::ActiveMapTool,
     units::micro_stacks::MicroCounterHover,
 };
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum Destination {
     Portrait(gesture::Target),
     Headquarters(UnitId, FormationId),
+    Overlap(Vec<(UnitId, FormationId)>),
     Front(ech_sim::FrontLineOrderId, u64, u64),
 }
 
@@ -18,10 +19,293 @@ struct Press {
     stamp: gesture::Stamp,
     point: Vec2,
     target: Destination,
+    sources: HierarchySources,
 }
 
 #[derive(Default, Resource)]
 pub(super) struct Pending(Option<Press>);
+
+const OVERLAP_PAGE_SIZE: usize = 6;
+
+#[derive(Clone)]
+struct OverlapSelection {
+    country: CountryId,
+    membership: u64,
+    structure: u64,
+    sources: HierarchySources,
+    choices: Vec<(UnitId, FormationId)>,
+    page: usize,
+}
+
+#[derive(Default, Resource)]
+pub(super) struct OverlapChooser {
+    selection: Option<OverlapSelection>,
+    dirty: bool,
+}
+
+#[derive(Clone, Copy, Component, Debug, Eq, PartialEq)]
+pub(crate) enum TransferChoice {
+    Target(FormationId),
+    Previous,
+    Next,
+    Cancel,
+}
+
+#[derive(Component)]
+pub(super) struct TransferChoicePanel;
+
+#[derive(Component)]
+pub(super) struct TransferChoiceViewport;
+
+pub(super) fn scroll_overlap(
+    chooser: Res<OverlapChooser>,
+    wheel: Option<Res<bevy::input::mouse::AccumulatedMouseScroll>>,
+    mut panels: Query<(&ComputedNode, &mut ScrollPosition), With<TransferChoiceViewport>>,
+) {
+    if chooser.selection.is_none() {
+        return;
+    }
+    let Some(wheel) = wheel else {
+        return;
+    };
+    if wheel.delta.y == 0. {
+        return;
+    }
+    for (node, mut scroll) in &mut panels {
+        let limit = ((node.content_size().y - node.size().y) * node.inverse_scale_factor()).max(0.);
+        scroll.y = (scroll.y - wheel.delta.y * 24.).clamp(0., limit);
+    }
+}
+
+pub(crate) fn overlap_open(world: &World) -> bool {
+    world
+        .get_resource::<OverlapChooser>()
+        .is_some_and(|chooser| chooser.selection.is_some())
+}
+
+#[cfg(any(debug_assertions, test))]
+pub(crate) fn overlap_targets(world: &World) -> Vec<FormationId> {
+    world
+        .resource::<OverlapChooser>()
+        .selection
+        .as_ref()
+        .map_or_else(Vec::new, |selection| {
+            selection.choices.iter().map(|(_, id)| *id).collect()
+        })
+}
+
+fn open_overlap(
+    world: &mut World,
+    sources: HierarchySources,
+    mut choices: Vec<(UnitId, FormationId)>,
+) {
+    let sim = world.resource::<SimulationResource>();
+    let Some(country) = sim.strategic_country() else {
+        return;
+    };
+    choices.sort_unstable_by_key(|(unit, formation)| (*formation, *unit));
+    choices.dedup_by_key(|(_, formation)| *formation);
+    let selection = OverlapSelection {
+        country,
+        membership: sim.state().operational_membership_revision(),
+        structure: sim.state().oob_structure_revision(),
+        sources,
+        choices,
+        page: 0,
+    };
+    let mut chooser = world.resource_mut::<OverlapChooser>();
+    chooser.selection = Some(selection);
+    chooser.dirty = true;
+}
+
+pub(super) fn cancel_overlap(world: &mut World) {
+    let mut chooser = world.resource_mut::<OverlapChooser>();
+    chooser.selection = None;
+    chooser.dirty = true;
+}
+
+fn choose_overlap(world: &mut World, action: TransferChoice) {
+    let Some(selection) = world.resource::<OverlapChooser>().selection.clone() else {
+        return;
+    };
+    let sim = world.resource::<SimulationResource>();
+    if sim.strategic_country() != Some(selection.country)
+        || sim.state().operational_membership_revision() != selection.membership
+        || sim.state().oob_structure_revision() != selection.structure
+        || HierarchySources::capture(world.resource(), world.resource()) != selection.sources
+    {
+        cancel_overlap(world);
+        manager::notify(
+            world,
+            "Selection or hierarchy changed. Choose the destination again.",
+        );
+        return;
+    }
+    match action {
+        TransferChoice::Cancel => cancel_overlap(world),
+        TransferChoice::Previous | TransferChoice::Next => {
+            let mut chooser = world.resource_mut::<OverlapChooser>();
+            if let Some(selection) = &mut chooser.selection {
+                selection.page = if action == TransferChoice::Next {
+                    (selection.page + 1)
+                        .min(selection.choices.len().saturating_sub(1) / OVERLAP_PAGE_SIZE)
+                } else {
+                    selection.page.saturating_sub(1)
+                };
+            }
+            chooser.dirty = true;
+        }
+        TransferChoice::Target(id) => {
+            // Only the shown page is actionable, even if retained UI geometry
+            // from an earlier frame still reports an interaction.
+            let valid = selection
+                .choices
+                .iter()
+                .skip(selection.page * OVERLAP_PAGE_SIZE)
+                .take(OVERLAP_PAGE_SIZE)
+                .any(|&(unit, formation)| {
+                    formation == id
+                        && crate::selection::formation_for_hq(sim, unit) == Some(id)
+                        && sim.unit(unit).is_some_and(|unit| {
+                            unit.is_on_map()
+                                && sim
+                                    .state()
+                                    .occupants_at(unit.position())
+                                    .contains(&unit.id())
+                                && world
+                                    .get_resource::<crate::combat::CombatVisibilityPolicy>()
+                                    .is_none_or(|policy| policy.permits(unit.faction()))
+                        })
+                });
+            cancel_overlap(world);
+            if valid {
+                request(world, Some(id));
+            } else {
+                manager::notify(world, "HQ unavailable. Choose the destination again.");
+            }
+        }
+    }
+}
+
+pub(super) fn overlap_input(
+    mut commands: Commands,
+    chooser: Res<OverlapChooser>,
+    buttons: Query<(&TransferChoice, &Interaction), Changed<Interaction>>,
+) {
+    if chooser.selection.is_some()
+        && let Some(action) = buttons.iter().find_map(|(action, interaction)| {
+            (*interaction == Interaction::Pressed).then_some(*action)
+        })
+    {
+        commands.queue(move |world: &mut World| choose_overlap(world, action));
+    }
+}
+
+fn choice_button(
+    parent: &mut ChildSpawnerCommands,
+    action: TransferChoice,
+    text: String,
+    theme: &OperationalUiTheme,
+) {
+    parent
+        .spawn((
+            Button,
+            action,
+            UiButtonEnabled(true),
+            Node {
+                min_height: px(30.),
+                padding: UiRect::axes(px(8.), px(5.)),
+                ..default()
+            },
+            BackgroundColor(theme.button_normal),
+        ))
+        .with_child((
+            Text::new(text),
+            TextFont {
+                font_size: FontSize::Px(14.),
+                ..default()
+            },
+            TextColor(theme.text),
+        ));
+}
+
+pub(super) fn render_overlap(
+    mut commands: Commands,
+    mut chooser: ResMut<OverlapChooser>,
+    simulation: Res<SimulationResource>,
+    theme: Res<OperationalUiTheme>,
+    panels: Query<Entity, With<TransferChoicePanel>>,
+) {
+    if !chooser.dirty {
+        return;
+    }
+    chooser.dirty = false;
+    for entity in &panels {
+        commands.entity(entity).despawn();
+    }
+    let Some(selection) = &chooser.selection else {
+        return;
+    };
+    let count = if selection.sources.physical_units.is_empty() {
+        format!("{} whole formations", selection.sources.formations.len())
+    } else {
+        format!(
+            "{} physical Battalions",
+            selection.sources.physical_units.len()
+        )
+    };
+    let pages = selection.choices.len().div_ceil(OVERLAP_PAGE_SIZE);
+    commands.spawn((
+        Name::new("Overlapping command destination chooser"),
+        TransferChoicePanel,
+        UiPointerSurface,
+        crate::ui_theme::UiKeyboardSurface,
+        GlobalZIndex(100),
+        Node {
+            position_type: PositionType::Absolute,
+            width: percent(100.),
+            height: percent(100.),
+            align_items: AlignItems::Center,
+            justify_content: JustifyContent::Center,
+            ..default()
+        },
+        BackgroundColor(Color::srgba(0.02, 0.03, 0.05, 0.82)),
+    )).with_children(|root| {
+        root.spawn((
+            TransferChoiceViewport,
+            ScrollPosition::default(),
+            Node {
+                width: px(530.),
+                max_width: percent(94.),
+                max_height: percent(94.),
+                flex_direction: FlexDirection::Column,
+                row_gap: px(5.),
+                padding: UiRect::all(px(12.)),
+                overflow: Overflow::scroll_y(),
+                ..default()
+            },
+            BackgroundColor(theme.panel_background),
+        )).with_children(|panel| {
+            panel.spawn((
+                Text::new(format!("CHOOSE EXACT DESTINATION\n{count} selected - page {} / {pages}\nA choice opens normal admission for this specific command.", selection.page + 1)),
+                TextFont {font_size: FontSize::Px(15.), ..default()},
+                TextColor(theme.text),
+            ));
+            for &(unit, id) in selection.choices.iter().skip(selection.page * OVERLAP_PAGE_SIZE).take(OVERLAP_PAGE_SIZE) {
+                let name = simulation.state().oob().formation(id).map_or("Unavailable", |f| f.technical_label());
+                let hq = format!("HQ #{}", unit.value());
+                choice_button(panel, TransferChoice::Target(id), format!("{name} - #F{}\n{hq}", id.value()), &theme);
+            }
+            if selection.page > 0 {
+                choice_button(panel, TransferChoice::Previous, "Previous destinations".into(), &theme);
+            }
+            if selection.page + 1 < pages {
+                choice_button(panel, TransferChoice::Next, "Next destinations".into(), &theme);
+            }
+            choice_button(panel, TransferChoice::Cancel, "Cancel".into(), &theme);
+        });
+    });
+}
 
 /// Inspector actions describe the relationship the player actually saw.
 /// Recheck it after deferred UI commands and before requesting a new review.
@@ -122,54 +406,75 @@ fn destination(world: &mut World, point: Vec2, scale: f32) -> Result<Destination
             Err("Independent opens the roster. Use U or Make independent to change command.")
         };
     }
-    // Projection already applies visibility, the current zoom level and panel clipping.
-    // Never infer an HQ from the terrain under a stack or a macro summary.
+    // The exposed micro counter is the pointer surface. Use its exact projected
+    // siblings and any explicit HQ stack face to discover covered destinations.
+    // Never infer a target from terrain or a macro summary.
     let hover = world.get_resource::<MicroCounterHover>();
-    let unit = hover.and_then(|hover| hover.unit).filter(|_| {
-        hover.is_some_and(|h| !h.group_summary && h.rect.is_some_and(|r| r.contains(point / scale)))
-    });
+    let exposed = hover.is_some_and(|h| h.rect.is_some_and(|r| r.contains(point / scale)));
     let sim = world.resource::<SimulationResource>();
-    let Some((unit, id)) =
-        unit.and_then(|u| crate::selection::formation_for_hq(sim, u).map(|id| (u, id)))
-    else {
-        if !hover.is_some_and(|h| h.rect.is_some_and(|r| r.contains(point / scale)))
-            && !world
-                .get_resource::<CounterOverlapState>()
-                .is_some_and(|overlaps| {
-                    overlaps
-                        .published()
-                        .any(|(_, rect)| rect.contains(point / scale))
-                })
-        {
-            let corps = world.resource::<FormationSelection>().iter().all(|id| {
-                sim.state()
-                    .oob()
-                    .formation(id)
-                    .is_some_and(|f| f.kind() == ech_sim::FormationKind::ArmyCorps)
-            });
-            if let Some((source, revision, participation)) =
-                crate::frontline::assignment_at_cursor(world, corps)
-            {
-                return Ok(Destination::Front(source, revision, participation));
+    if exposed {
+        let state = sim.state();
+        let mut headquarters = BTreeSet::new();
+        if let Some(hover) = hover {
+            if let Some(filter) = hover.target {
+                headquarters.extend(filter.headquarters_candidates(state));
+            }
+            if let Some(id) = hover.unit {
+                headquarters.insert(id);
             }
         }
-        return Err(
-            "Ctrl + right-click a Corps, Army or Army Group portrait, physical HQ or exposed frontline.",
-        );
-    };
-    if world
-        .get_resource::<CounterOverlapState>()
-        .is_some_and(|overlaps| {
-            overlaps
-                .published()
-                .filter(|(_, rect)| rect.contains(point / scale))
-                .nth(1)
-                .is_some()
-        })
-    {
-        return Err("Counters overlap. Use the superior's portrait to choose the destination.");
+        if let Some(overlaps) = world.get_resource::<CounterOverlapState>() {
+            for (key, rect) in overlaps.published() {
+                if rect.contains(point / scale)
+                    && let crate::operational_ui::LocalInspection::Micro(filter) = key
+                {
+                    headquarters.extend(filter.headquarters_candidates(state));
+                }
+            }
+        }
+        let choices = headquarters
+            .into_iter()
+            .filter_map(|unit| {
+                let physical = sim.unit(unit)?;
+                if !physical.is_on_map() || !state.occupants_at(physical.position()).contains(&unit)
+                {
+                    return None;
+                }
+                let formation = crate::selection::formation_for_hq(sim, unit)?;
+                Some((unit, formation))
+            })
+            .collect::<Vec<_>>();
+        if let [(unit, id)] = choices.as_slice()
+            && hover.is_some_and(|h| !h.group_summary && h.unit == Some(*unit))
+        {
+            return Ok(Destination::Headquarters(*unit, *id));
+        }
+        if !choices.is_empty() {
+            return Ok(Destination::Overlap(choices));
+        }
     }
-    Ok(Destination::Headquarters(unit, id))
+    if !exposed
+        && !world
+            .get_resource::<CounterOverlapState>()
+            .is_some_and(|overlaps| {
+                overlaps
+                    .published()
+                    .any(|(_, rect)| rect.contains(point / scale))
+            })
+    {
+        let corps = world.resource::<FormationSelection>().iter().all(|id| {
+            sim.state()
+                .oob()
+                .formation(id)
+                .is_some_and(|f| f.kind() == ech_sim::FormationKind::ArmyCorps)
+        });
+        if let Some((source, revision, participation)) =
+            crate::frontline::assignment_at_cursor(world, corps)
+        {
+            return Ok(Destination::Front(source, revision, participation));
+        }
+    }
+    Err("Ctrl + right-click a friendly command portrait, exposed HQ, HQ stack or frontline.")
 }
 
 pub(super) fn context(world: &mut World, id: FormationId) {
@@ -240,11 +545,29 @@ pub(super) fn route(world: &mut World) {
     if cancelled {
         return;
     }
-    if !world.resource::<MapSelection>().units().is_empty() {
-        if down || unassign || leave {
-            manager::notify(world, "Select whole formations to change command.");
+    let sources = HierarchySources::capture(world.resource(), world.resource());
+    if !sources.physical_units.is_empty() {
+        if unassign || leave {
+            manager::notify(
+                world,
+                "Select whole formations for independence or frontline release.",
+            );
+            return;
         }
-        return;
+        if !sources.formations.is_empty() {
+            manager::notify(
+                world,
+                "Choose whole formations or physical Battalions for this transfer.",
+            );
+            return;
+        }
+        if down
+            && let Some(reason) =
+                crate::battle_groups::selection_unavailable(world.resource(), world.resource())
+        {
+            manager::notify(world, &reason);
+            return;
+        }
     }
     if unassign || leave {
         if previous.is_none()
@@ -287,7 +610,8 @@ pub(super) fn route(world: &mut World) {
         Press {
             stamp,
             point,
-            target,
+            target: target.clone(),
+            sources: sources.clone(),
         }
     } else if let Some(press) = previous {
         press
@@ -296,6 +620,7 @@ pub(super) fn route(world: &mut World) {
     };
     if press.stamp != stamp
         || target != press.target
+        || sources != press.sources
         || point.distance(press.point) > 6. * stamp.ratio()
     {
         return;
@@ -305,7 +630,21 @@ pub(super) fn route(world: &mut World) {
         return;
     }
     let parent = match target {
-        Destination::Front(source, ..) => return front_request(world, Some(source)),
+        Destination::Front(source, ..) => {
+            if sources.physical_units.is_empty() {
+                front_request(world, Some(source));
+            } else {
+                manager::notify(
+                    world,
+                    "Loan individual Battalions to an eligible HQ or command portrait.",
+                );
+            }
+            return;
+        }
+        Destination::Overlap(choices) => {
+            open_overlap(world, sources, choices);
+            return;
+        }
         Destination::Headquarters(_, id) => Some(id),
         Destination::Portrait(hit) => hit.parent,
     };
@@ -360,7 +699,30 @@ fn front_request(world: &mut World, target: Option<ech_sim::FrontLineOrderId>) {
 
 pub(super) fn request(world: &mut World, parent: Option<FormationId>) {
     let ids: Vec<_> = world.resource::<FormationSelection>().iter().collect();
-    if ids.is_empty() || !world.resource::<MapSelection>().units().is_empty() {
+    let physical = world
+        .resource::<MapSelection>()
+        .units()
+        .iter()
+        .collect::<Vec<_>>();
+    if !physical.is_empty() {
+        if !ids.is_empty() {
+            manager::notify(
+                world,
+                "Choose whole formations or physical Battalions for this transfer.",
+            );
+        } else if let Some(host) = parent {
+            if let Err(reason) = crate::battle_groups::open_direct_loan(world, host, &physical) {
+                manager::notify(world, &reason);
+            }
+        } else {
+            manager::notify(
+                world,
+                "Choose a host HQ or portrait for temporary Battalion attachment.",
+            );
+        }
+        return;
+    }
+    if ids.is_empty() {
         manager::notify(world, "Select whole formations to change command.");
         return;
     }
@@ -399,5 +761,47 @@ pub(super) fn request(world: &mut World, parent: Option<FormationId>) {
     } else {
         manager::cancel(world);
         queued(world, proposal.command);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn overlap_choice_preserves_stable_sources_and_cancels_changed_selection() {
+        let mut world = World::new();
+        world.insert_resource(SimulationResource::provisional());
+        world.init_resource::<FormationSelection>();
+        world.init_resource::<MapSelection>();
+        world.init_resource::<PersonnelUi>();
+        world.init_resource::<OverlapChooser>();
+        world.init_resource::<CommandQueue>();
+        world.init_resource::<crate::selection::ContextualOrderFeedback>();
+        let source = FormationId::new(140);
+        world.resource_mut::<FormationSelection>().select(source);
+        let before = world.resource::<SimulationResource>().state().clone();
+        let candidates = [FormationId::new(115), FormationId::new(110)]
+            .map(|id| (before.oob().formation(id).unwrap().hq_unit().unwrap(), id));
+        let sources = HierarchySources::capture(world.resource(), world.resource());
+        open_overlap(
+            &mut world,
+            sources,
+            vec![candidates[0], candidates[1], candidates[0]],
+        );
+        assert!(overlap_open(&world));
+        assert_eq!(
+            overlap_targets(&world),
+            [FormationId::new(110), FormationId::new(115)]
+        );
+        assert_eq!(world.resource::<SimulationResource>().state(), &before);
+        assert!(world.resource::<CommandQueue>().is_empty());
+        world
+            .resource_mut::<FormationSelection>()
+            .select(FormationId::new(112));
+        choose_overlap(&mut world, TransferChoice::Target(FormationId::new(110)));
+        assert!(!overlap_open(&world));
+        assert_eq!(world.resource::<SimulationResource>().state(), &before);
+        assert!(world.resource::<CommandQueue>().is_empty());
     }
 }

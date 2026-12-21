@@ -139,6 +139,16 @@ impl GameState {
         let Some(preview) = self.offensive_plan_preview(plan.id) else {
             return Vec::new();
         };
+        let scoped = self.tactical_advance_owner(plan.id).is_some();
+        let scope = self.tactical_advance_positions(plan.id);
+        if scoped && scope.is_none() {
+            return Vec::new();
+        }
+        let in_scope = |cell: MicroHexCoord| {
+            scope
+                .as_ref()
+                .is_none_or(|positions| positions.contains(&cell))
+        };
         // Snapshot the whole eligible source roster, including rear surplus. A
         // physical primary assignment is not a prerequisite for an explicit mission.
         let mut assignments = line
@@ -146,6 +156,14 @@ impl GameState {
             .unit_ids()
             .iter()
             .filter(|id| amendment.is_none_or(|members| members.contains(id)))
+            .filter(|id| {
+                !scoped
+                    || self
+                        .point_objective_for_plan(plan.id)
+                        .is_some_and(|objective| {
+                            objective.participants.contains(id) && !objective.released.contains(id)
+                        })
+            })
             .filter_map(|id| {
                 let unit = self.unit(*id)?;
                 let assigned = line
@@ -157,16 +175,26 @@ impl GameState {
                     .source_cells
                     .contains(&unit.position())
                     .then_some(unit.position())
-                    .or_else(|| assigned.map(|a| a.target()))
+                    .filter(|&cell| in_scope(cell))
+                    .or_else(|| assigned.map(|a| a.target()).filter(|&cell| in_scope(cell)))
                     .or_else(|| {
                         let topology = self.committed_frontage_topology(plan.source)?;
-                        let component = topology.responsibilities.get(id)?;
-                        let component = topology.component(*component)?;
+                        let component =
+                            topology.responsibilities.get(id).copied().or_else(|| {
+                                (scoped
+                                    && self.command.army_by_child_source.contains_key(&plan.source))
+                                .then_some(topology.primary)
+                                .flatten()
+                            })?;
+                        let component = topology.component(component)?;
                         preview
                             .source_cells
                             .iter()
                             .copied()
-                            .filter(|cell| component.edges.iter().any(|e| e.friendly() == *cell))
+                            .filter(|&cell| {
+                                in_scope(cell)
+                                    && component.edges.iter().any(|e| e.friendly() == cell)
+                            })
                             .min_by_key(|cell| (unit.position().distance_to(*cell), *cell))
                     })?;
                 let index = preview
@@ -378,6 +406,9 @@ impl GameState {
 
     fn offensive_complete(&self, plan: &OffensivePlan) -> bool {
         if let Some(objective) = self.point_objective_for_plan(plan.id) {
+            if self.cohesive_tactical_advance(plan) {
+                return self.tactical_advance_complete(plan);
+            }
             let observation = self.observe_objective_cell(plan.faction, objective.objective.target);
             return observation.is_held()
                 && observation.eligible_holders.iter().any(|id| {

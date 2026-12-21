@@ -2631,12 +2631,18 @@ fn queue_movement_commands(
         })();
         if mouse.just_pressed(MouseButton::Right) {
             *pending = candidate;
-            if pending.is_none()
-                && !blocked
-                && !hierarchy_gesture
-                && mode == crate::toolbar::ActiveMapTool::None
-            {
-                feedback.set("Select eligible whole formations and right-click a loaded map cell.");
+            if pending.is_none() && !blocked && !hierarchy_gesture {
+                match mode {
+                    crate::toolbar::ActiveMapTool::None => {
+                        feedback.set(
+                            "Select eligible whole formations and right-click a loaded map cell.",
+                        );
+                    }
+                    crate::toolbar::ActiveMapTool::Attack | crate::toolbar::ActiveMapTool::Move => {
+                        feedback.set("Whole formation orders use the contextual map tool. Close the active Move or Attack tool, then right-click the target.");
+                    }
+                    _ => {}
+                }
             }
             return;
         }

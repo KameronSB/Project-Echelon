@@ -4,10 +4,14 @@ param(
     [Parameter(Mandatory)] [string] $OutputDirectory,
     [Parameter(Mandatory)] [string] $MapDirectory,
     [ValidateSet('manual','milan','dual','battle')] [string[]] $Cases = @('manual','milan','dual','battle'),
+    [ValidateSet(0,1000,5000,10000,20000)] [int] $PhysicalUnits = 0,
     [switch] $RenderDiagnostics,
     [switch] $SampleTimeline
 )
 $ErrorActionPreference = 'Stop'
+if ($PhysicalUnits -and ($Cases.Count -ne 1 -or $Cases[0] -ne 'manual')) {
+    throw 'Use the manual frame script alone for the synthetic scale roster.'
+}
 $exePath = (Resolve-Path -LiteralPath $Executable).Path
 $mapPath = (Resolve-Path -LiteralPath $MapDirectory).Path
 $outputPath = (New-Item -ItemType Directory -Path $OutputDirectory -Force).FullName
@@ -22,16 +26,18 @@ $outputPath = (New-Item -ItemType Directory -Path $OutputDirectory -Force).FullN
     renderDiagnostics = [bool]$RenderDiagnostics
     sampleTimeline = [bool]$SampleTimeline
     processor = $env:PROCESSOR_IDENTIFIER
+    physicalUnits = $PhysicalUnits
     logicalProcessors = $env:NUMBER_OF_PROCESSORS
 } | ConvertTo-Json | Set-Content -Encoding UTF8 -LiteralPath (Join-Path $outputPath 'run.json')
 $memoryRows = [System.Collections.Generic.List[object]]::new()
 $environment = @{}
-$keys = @('ECH_V3_ASSET_DIR', 'ECH_TIMING_CAPTURE', 'ECH_TIMING_AUTOSTART', 'ECH_ROOM_FIXED_BENCH',
+$keys = @('ECH_TACTICAL_SCALE', 'ECH_V3_ASSET_DIR', 'ECH_TIMING_CAPTURE', 'ECH_TIMING_AUTOSTART', 'ECH_ROOM_FIXED_BENCH',
     'ECH_TIMING_RENDER_DIAGNOSTICS', 'ECH_STACK_BATTLE_PROBE', 'ECH_FRONTAGE_REVIEW',
     'ECH_SAVE_DIRECTORY', 'ECH_HUD_PREFS_DIRECTORY', 'ECH_FREE_PLAY_OPPONENT', 'ECH_FREE_PLAY_SIDE', 'ECH_STRATEGIC_WIDTH')
 foreach ($key in $keys) { $environment[$key] = [Environment]::GetEnvironmentVariable($key, 'Process') }
 try {
     $env:ECH_V3_ASSET_DIR = $mapPath
+    $env:ECH_TACTICAL_SCALE = if ($PhysicalUnits) { "$PhysicalUnits" } else { $null }
     $env:ECH_FREE_PLAY_OPPONENT = $null
     $env:ECH_FREE_PLAY_SIDE = $null
     $env:ECH_STRATEGIC_WIDTH = '1920'
@@ -48,7 +54,7 @@ try {
         $env:ECH_ROOM_FIXED_BENCH = if ($case -eq 'battle') { $null } else { '1' }
         $env:ECH_STACK_BATTLE_PROBE = if ($case -eq 'battle') { $casePath } else { $null }
         $env:ECH_FRONTAGE_REVIEW = if ($case -in 'milan','dual') { $case } else { $null }
-        $arguments = if ($case -eq 'battle') { @('--scenario=original') } else { @('--scenario=free-play') }
+        $arguments = if ($case -eq 'battle' -or $PhysicalUnits) { @('--scenario=original') } else { @('--scenario=free-play') }
         $startUtc = [DateTime]::UtcNow
         $clock = [System.Diagnostics.Stopwatch]::StartNew()
         $worker = Start-Process -FilePath $exePath -ArgumentList $arguments -WindowStyle Hidden -PassThru `
@@ -82,6 +88,16 @@ try {
             $worker.WaitForExit()
             if ($worker.ExitCode -ne 0) { throw "$case exited $($worker.ExitCode). See $casePath." }
             if ($samples -eq 0) { throw "$case received no process samples." }
+            if ($PhysicalUnits) {
+                $capture = @(Get-ChildItem -LiteralPath $casePath -Filter 'ech-*.txt')
+                if ($capture.Count -ne 1 -or !(Select-String -LiteralPath $capture[0].FullName -Pattern "^units=$PhysicalUnits$")) {
+                    throw "Timing capture does not contain the requested roster of $PhysicalUnits units."
+                }
+                $frames = Import-Csv -LiteralPath ([IO.Path]::ChangeExtension($capture[0].FullName, '.csv'))
+                if ($frames.Count -ne 600 -or ($frames | Measure-Object -Property ticks -Sum).Sum -ne 240) {
+                    throw "Incomplete fixed-frame capture for $PhysicalUnits units."
+                }
+            }
             $memoryRows.Add([pscustomobject]@{
                 case = $case; elapsedMilliseconds = $clock.Elapsed.TotalMilliseconds; samples = $samples;
                 cpuMilliseconds = $cpuMilliseconds; peakWorkingBytes = $peakWorking;

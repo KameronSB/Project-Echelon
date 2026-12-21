@@ -159,6 +159,7 @@ impl GameState {
                 return country.faction == review.faction
                     && self.command_formation_country(review.formation) == Some(actor)
                     && self.command_formation_country(review.owner) == Some(actor)
+                    && self.command_formation_country(review.execution_owner) == Some(actor)
                     && review
                         .members
                         .iter()
@@ -618,6 +619,7 @@ impl GameState {
             OrderFormationAdvance { review } => {
                 formation(review.formation)
                     && formation(review.owner)
+                    && formation(review.execution_owner)
                     && review.members.iter().copied().all(unit)
             }
             SetFrontLineObjective { preview } => {

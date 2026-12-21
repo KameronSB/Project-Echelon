@@ -161,7 +161,15 @@ impl GameState {
     /// No routes, no reservations and no executor mutations occur in preview.
     pub fn preview_frontline_objective(
         &self,
+        request: FrontLineObjectiveRequest,
+    ) -> Result<FrontLineObjectivePreview, Reject> {
+        self.preview_frontline_objective_scoped(request, None)
+    }
+
+    pub(super) fn preview_frontline_objective_scoped(
+        &self,
         mut request: FrontLineObjectiveRequest,
+        scope: Option<&TacticalAdvanceScope>,
     ) -> Result<FrontLineObjectivePreview, Reject> {
         if !(1..=Rules::MAX_HOLDERS).contains(&request.objective.minimum_holders) {
             return Err(Reject::InvalidHolderCount);
@@ -206,7 +214,8 @@ impl GameState {
             return Err(Reject::ConflictingOperation);
         }
         let mut physical_members = BTreeSet::new();
-        let mut pending = vec![execution.commanding_formation()];
+        let selected = scope.map_or(execution.commanding_formation(), |s| s.formation);
+        let mut pending = vec![selected];
         while let Some(id) = pending.pop() {
             let Some(record) = self.oob().formation(id).filter(|record| record.is_active()) else {
                 continue;
@@ -283,6 +292,26 @@ impl GameState {
             .copied()
             .filter(|id| {
                 membership.contains(id)
+                    && scope.is_none_or(|scope| {
+                        self.committed_frontage_topology(execution_source)
+                            .is_some_and(|t| {
+                                t.responsibilities.get(id).map_or_else(
+                                    || {
+                                        self.command
+                                            .army_by_child_source
+                                            .contains_key(&execution_source)
+                                            && t.components.len() == 1
+                                    },
+                                    |component| Some(*component) == t.primary,
+                                )
+                            })
+                            && self.unit(*id).is_some_and(Unit::is_organised_combat_unit)
+                            && !self.defensive_holds_unit(scope.execution, *id)
+                            && !self.defensive_manual(*id)
+                            && self.engagement_for_unit(*id).is_none()
+                            && self.reserve_authority_permits(execution.commanding_formation(), *id)
+                            && self.relocation_owner(*id).is_none()
+                    })
                     && self.front_line_assignment_by_unit.get(id) == Some(&execution_source)
                     && self.unit(*id).is_some_and(|unit| {
                         unit.role() == UnitRole::Battalion
@@ -367,6 +396,14 @@ impl GameState {
         &mut self,
         preview: &FrontLineObjectivePreview,
     ) -> std::result::Result<u64, Reject> {
+        self.install_frontline_objective_scoped(preview, None)
+    }
+
+    pub(super) fn install_frontline_objective_scoped(
+        &mut self,
+        preview: &FrontLineObjectivePreview,
+        scope: Option<TacticalAdvanceScope>,
+    ) -> std::result::Result<u64, Reject> {
         let request = &preview.request;
         let revision = preview
             .objective_revision
@@ -445,35 +482,15 @@ impl GameState {
                 plan.enemy_handling = crate::OffensiveEnemyHandling::ObjectivePriority;
                 plan.execution.exploitation_policy = crate::OffensiveExploitationPolicy::None;
             }
-            if !matches!(
-                self.set_offensive_execution(
-                    request.issuing_faction,
-                    id,
-                    crate::OffensiveExecutionAction::Execute
-                ),
-                crate::OffensivePlanCommandResult::ExecutionChanged(_)
-            ) {
-                return Err(Reject::AdmissionFailed);
-            }
-            let excluded = self
-                .offensive_plan(id)
-                .into_iter()
-                .flat_map(|p| p.execution.participants.iter())
-                .filter(|p| !participants.contains(&p.unit_id))
-                .map(|p| p.unit_id)
-                .collect::<Vec<_>>();
-            for unit in excluded {
-                self.release_offensive_participant(id, unit);
-            }
-            if let Some(plan) = self.offensive.records.get_mut(&id) {
-                plan.execution
-                    .participants
-                    .retain(|p| participants.contains(&p.unit_id));
-            }
             Some(id)
         } else {
             None
         };
+        if scope.is_none()
+            && let Some(id) = offensive_plan
+        {
+            self.activate_objective_plan(request.issuing_faction, id, &participants)?;
+        }
         let policy_version = if offensive_plan
             .and_then(|id| self.offensive_plan(id))
             .is_some_and(|plan| self.tactical_admission(plan))
@@ -521,10 +538,47 @@ impl GameState {
         self.frontline_objectives
             .by_execution
             .insert(preview.execution_source, request.source);
+        if let Some(scope) = scope {
+            self.tactical_advance_scopes.insert(request.source, scope);
+            if let Some(id) = offensive_plan {
+                let participants = &preview.participants.iter().copied().collect();
+                self.activate_objective_plan(request.issuing_faction, id, participants)?;
+            }
+        }
         self.retain_objective_incumbents(request.source);
         self.wake_defensive_source(preview.execution_source);
         self.observe_frontline_objective_progress();
         Ok(revision)
+    }
+
+    fn activate_objective_plan(
+        &mut self,
+        faction: FactionId,
+        id: crate::OffensivePlanId,
+        participants: &BTreeSet<UnitId>,
+    ) -> Result<(), Reject> {
+        if !matches!(
+            self.set_offensive_execution(faction, id, crate::OffensiveExecutionAction::Execute),
+            crate::OffensivePlanCommandResult::ExecutionChanged(_)
+        ) {
+            return Err(Reject::AdmissionFailed);
+        }
+        let excluded = self
+            .offensive_plan(id)
+            .into_iter()
+            .flat_map(|p| p.execution.participants.iter())
+            .filter(|p| !participants.contains(&p.unit_id))
+            .map(|p| p.unit_id)
+            .collect::<Vec<_>>();
+        for unit in excluded {
+            self.release_offensive_participant(id, unit);
+        }
+        if let Some(plan) = self.offensive.records.get_mut(&id) {
+            plan.execution
+                .participants
+                .retain(|p| participants.contains(&p.unit_id));
+        }
+        Ok(())
     }
 
     fn release_frontline_objective_work(&mut self, objective: &FrontLineObjective) {
@@ -541,6 +595,7 @@ impl GameState {
         self.frontline_objectives
             .by_execution
             .remove(&objective.execution_source);
+        self.tactical_advance_scopes.remove(&objective.source);
         self.wake_defensive_source(objective.execution_source);
     }
 
@@ -720,8 +775,24 @@ impl GameState {
             .collect::<Vec<_>>();
         let mut changed = Vec::new();
         for objective in objectives {
-            let source = self.front_line_order(objective.execution_source);
-            let reason = if self.front_line_order(objective.source).is_none() || source.is_none() {
+            let scope = self.tactical_advance_scopes.get(&objective.source);
+            let selected = scope.map_or(objective.execution_owner, |s| s.formation);
+            let members = self.effective_operational_manoeuvre_battalion_ids(selected);
+            // A loan/attachment must leave the snapshot even while a topology update is pending.
+            if scope.is_some() {
+                for id in objective
+                    .participants
+                    .iter()
+                    .copied()
+                    .filter(|id| !objective.released.contains(id) && !members.contains(id))
+                {
+                    self.release_frontline_objective_participant(objective.source, id);
+                    changed.push(id);
+                }
+            }
+            let reason = if self.front_line_order(objective.source).is_none()
+                || self.front_line_order(objective.execution_source).is_none()
+            {
                 Some(Wait::SourceDeleted)
             } else if crate::frontline::validate_owner(
                 self,
@@ -745,6 +816,8 @@ impl GameState {
                 .is_err()
             {
                 Some(Wait::SourceUnresolved)
+            } else if !self.refresh_tactical_advance_scope(objective.source) {
+                Some(Wait::MembershipChanged)
             } else if objective.phase == Phase::Holding
                 && self
                     .defensive_operation(objective.execution_source)
@@ -800,8 +873,6 @@ impl GameState {
                 // planning; a periodic wake never implies a repeated route.
                 self.wake_offensive_source(objective.execution_source);
             }
-            let members =
-                self.effective_operational_manoeuvre_battalion_ids(objective.execution_owner);
             let removed = objective
                 .participants
                 .iter()
@@ -932,16 +1003,21 @@ impl GameState {
                     if participants.is_empty() {
                         return Some(Wait::NoEligibleUnit);
                     }
+                    if self.tactical_unstaffed_lane(plan) {
+                        return Some(Wait::NoEligibleSnapshotHolder);
+                    }
                     if participants.iter().any(|p| {
                         (p.status == crate::OffensiveParticipantStatus::Advancing
-                            && (objective.policy_version != Rules::TACTICAL_REVIEW_VERSION
-                                || self.order(p.unit_id).is_some_and(|order| {
-                                    order.status().is_active()
-                                        && order.source()
-                                            == (MovementPlanSource::OffensivePlan {
-                                                plan_id: plan.id,
-                                            })
-                                })))
+                            && (!matches!(
+                                objective.policy_version,
+                                Rules::TACTICAL_REVIEW_VERSION
+                                    | Rules::TACTICAL_CONCENTRATED_VERSION
+                                    | Rules::TACTICAL_BROAD_VERSION
+                            ) || self.order(p.unit_id).is_some_and(|order| {
+                                order.status().is_active()
+                                    && order.source()
+                                        == (MovementPlanSource::OffensivePlan { plan_id: plan.id })
+                            })))
                             || self.engagement_for_unit(p.unit_id).is_some()
                     }) {
                         return None;
@@ -990,8 +1066,11 @@ impl GameState {
         for objective in objectives {
             let observation =
                 self.observe_objective_cell(objective.faction, objective.objective.target);
-            let members =
-                self.effective_operational_manoeuvre_battalion_ids(objective.execution_owner);
+            let selected = self
+                .tactical_advance_scopes
+                .get(&objective.source)
+                .map_or(objective.execution_owner, |scope| scope.formation);
+            let members = self.effective_operational_manoeuvre_battalion_ids(selected);
             let holders = observation
                 .eligible_holders
                 .iter()
@@ -1006,12 +1085,14 @@ impl GameState {
                 .collect::<BTreeSet<_>>();
             let scope =
                 self.objective_scope_valid(objective.execution_source, objective.objective.target);
+            let authority_valid =
+                scope.is_ok() && self.refresh_tactical_advance_scope(objective.source);
             let has_defence = self
                 .defensive_operation(objective.execution_source)
                 .is_some();
             let source_exists = self.front_line_order(objective.source).is_some()
                 && self.front_line_order(objective.execution_source).is_some();
-            let valid = scope.is_ok()
+            let valid = authority_valid
                 && has_defence
                 && observation.controlled
                 && !observation.is_contested()
@@ -1042,6 +1123,8 @@ impl GameState {
                                 Reject::OutsideLocalScope => Wait::OutsideLocalScope,
                                 _ => Wait::SourceUnresolved,
                             }
+                        } else if !authority_valid {
+                            Wait::MembershipChanged
                         } else if !has_defence {
                             Wait::DefenceDisabled
                         } else if !observation.controlled {
