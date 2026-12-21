@@ -478,7 +478,7 @@ impl GameState {
             .and_then(|id| self.offensive_plan(id))
             .is_some_and(|plan| self.tactical_admission(plan))
         {
-            Rules::TACTICAL_VERSION
+            Rules::TACTICAL_REVIEW_VERSION
         } else {
             Rules::VERSION
         };
@@ -933,7 +933,15 @@ impl GameState {
                         return Some(Wait::NoEligibleUnit);
                     }
                     if participants.iter().any(|p| {
-                        p.status == crate::OffensiveParticipantStatus::Advancing
+                        (p.status == crate::OffensiveParticipantStatus::Advancing
+                            && (objective.policy_version != Rules::TACTICAL_REVIEW_VERSION
+                                || self.order(p.unit_id).is_some_and(|order| {
+                                    order.status().is_active()
+                                        && order.source()
+                                            == (MovementPlanSource::OffensivePlan {
+                                                plan_id: plan.id,
+                                            })
+                                })))
                             || self.engagement_for_unit(p.unit_id).is_some()
                     }) {
                         return None;

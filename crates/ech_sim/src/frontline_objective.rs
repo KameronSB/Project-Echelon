@@ -214,6 +214,8 @@ impl FrontLineObjectiveRules {
     /// New lower formation captures retain the local coordination policy.
     /// Existing version-one orders keep their original march and support order.
     pub const TACTICAL_VERSION: u16 = 2;
+    /// New tactical reviews distinguish physical progress from a safety hold.
+    pub const TACTICAL_REVIEW_VERSION: u16 = 3;
     pub const LOCAL_RADIUS: u64 = 4;
     pub const MAX_HOLDERS: u16 = 4;
     pub const CAPTURE_CADENCE: u64 = 8;

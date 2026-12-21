@@ -332,7 +332,7 @@ impl GameState {
                 return Err("Cannot queue through an operation or march. Right-click to review a capture order.".into());
             }
             // Tactical queues use the same depth limit as a point objective.
-            self.advance_frontage(destination, faction, 1)?;
+            self.advance_frontage(destination, faction, 1, false)?;
             let result = self.allocate_group_order(
                 &members,
                 destination,
@@ -370,7 +370,7 @@ impl GameState {
                 }
                 (source, vec![])
             } else {
-                let edges = self.advance_frontage(destination, faction, members.len())?;
+                let edges = self.advance_frontage(destination, faction, members.len(), lower)?;
                 let command = GameCommand::CreateFrontLineOrder {
                     issuing_faction: faction,
                     commanding_formation: owner,
@@ -524,6 +524,7 @@ impl GameState {
         target: MicroHexCoord,
         faction: FactionId,
         size: usize,
+        lower: bool,
     ) -> Result<Vec<FrontLineEdge>, String> {
         let friendly =
             |cell| self.control_at(cell) == Some(TerritorialControl::Controlled(faction));
@@ -564,7 +565,26 @@ impl GameState {
         let mut chain = vec![*candidates.first().ok_or(
             "Choose an objective within four hexes of friendly contact. Stage the formation first.",
         )?];
-        while chain.len() < size.clamp(1, 13) {
+        // Keep mutual support across an occupied approach. On open ground a
+        // deep point needs depth instead: spreading every Battalion along the
+        // initial contact can strand every donor guarding a different flank.
+        // Only the initial implicit frontage changes, never an authored sector.
+        let distance = chain[0].friendly().distance_to(target);
+        let depth = lower
+            && distance > 1
+            && !target
+                .checked_within_radius(FrontLineObjectiveRules::LOCAL_RADIUS as u32)
+                .ok_or("Outside the coordinate domain.")?
+                .filter(|&cell| cell != target && cell.distance_to(target) < distance)
+                .any(|cell| {
+                    candidates.iter().any(|edge| {
+                        edge.friendly().distance_to(target) == distance
+                            && edge.friendly().distance_to(cell) + cell.distance_to(target)
+                                == distance
+                    }) && self.estimate_enemy_strength(faction, cell).known_defenders > 0
+                });
+        let width = if depth { size.div_ceil(3) } else { size };
+        while chain.len() < width.clamp(1, 13) {
             let next = candidates
                 .iter()
                 .filter(|e| !chain.contains(e))
