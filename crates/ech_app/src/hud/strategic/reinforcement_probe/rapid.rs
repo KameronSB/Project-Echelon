@@ -129,6 +129,20 @@ pub(super) fn advance(world: &mut World, step: u8, side: FactionId) -> bool {
         }
         24 => {
             assert_eq!(parent(world, division), None);
+            // A combined face now opens an explicit destination chooser.
+            // Cancel through the rendered control before moving one HQ away.
+            if crate::personnel_ui::overlap_open(world) {
+                assert_eq!(
+                    world.resource::<Run>().waiting,
+                    1,
+                    "Cancel left the chooser open"
+                );
+                let targets = crate::personnel_ui::overlap_targets(world);
+                assert!(targets.len() > 1 && targets.contains(&previous.unwrap()));
+                capture_frame(world, "rapid-05b-choices");
+                click_label(world, "Cancel");
+                return false;
+            }
             // The Army can start with several command posts on one hex. Move
             // this physical HQ by an ordinary player order to expose its face.
             let hq = game(world)
