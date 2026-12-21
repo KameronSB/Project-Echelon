@@ -1320,6 +1320,11 @@ fn focus_march_review(
                 | Opening::TacticalRegiment
                 | Opening::TacticalBrigade
                 | Opening::TacticalContact
+                | Opening::TacticalLive
+                | Opening::TacticalBorder
+                | Opening::TacticalGroup
+                | Opening::TacticalPiacenza
+                | Opening::TacticalAdvance
                 | Opening::MultiRoot
         ) {
             world
@@ -1333,6 +1338,10 @@ fn focus_march_review(
             | Opening::TacticalRegiment
             | Opening::TacticalBrigade
             | Opening::TacticalContact
+            | Opening::TacticalLive
+            | Opening::TacticalBorder
+            | Opening::TacticalPiacenza
+            | Opening::TacticalAdvance
     ) {
         world
             .resource_mut::<crate::overview::Overview>()
@@ -1361,6 +1370,10 @@ fn focus_march_review(
                 Some(ech_core::MicroHexCoord::new(0, 0))
             }
             Opening::SecondDivision => Some(ech_core::MicroHexCoord::new(-2, 3)),
+            Opening::TacticalBorder | Opening::TacticalPiacenza => {
+                Some(ech_core::MicroHexCoord::new(0, -2))
+            }
+            Opening::TacticalAdvance => Some(ech_core::MicroHexCoord::new(3, 5)),
             Opening::TacticalRegiment | Opening::TacticalBrigade | Opening::TacticalContact => {
                 Some(ech_core::MicroHexCoord::new(1, 2))
             }
@@ -1403,7 +1416,13 @@ fn focus_march_review(
     {
         projection.scale = match review {
             ech_sim::MarchReview::Headquarters => 0.91,
-            ech_sim::MarchReview::Obstacle | Opening::HoldFront | Opening::MultiRoot => 0.76,
+            ech_sim::MarchReview::Obstacle
+            | Opening::HoldFront
+            | Opening::MultiRoot
+            | Opening::TacticalLive
+            | Opening::TacticalBorder
+            | Opening::TacticalGroup
+            | Opening::TacticalPiacenza => 0.76,
             _ => 0.54,
         };
     }

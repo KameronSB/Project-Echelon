@@ -55,6 +55,16 @@ pub enum MarchReview {
     TacticalRegiment,
     TacticalBrigade,
     TacticalContact,
+    /// Two independently marching Divisions ready for reviewed Corps creation.
+    TacticalLive,
+    /// An idle Corps ready for rapid frontline drawing.
+    TacticalBorder,
+    /// Two independent Armies ready for Army Group creation and reporting.
+    TacticalGroup,
+    /// The four-command Piacenza frontage at tick 600.
+    TacticalPiacenza,
+    /// An independent Regiment ready for a deeper player-directed advance.
+    TacticalAdvance,
 }
 
 impl MarchReview {
@@ -63,6 +73,9 @@ impl MarchReview {
             Self::TacticalRegiment => 0,
             Self::TacticalBrigade => 40,
             Self::TacticalContact => 82,
+            Self::TacticalLive => 12,
+            Self::TacticalPiacenza => 600,
+            Self::TacticalBorder | Self::TacticalGroup | Self::TacticalAdvance => 0,
             Self::Intact
             | Self::ReleaseFront
             | Self::JoinSector
@@ -128,7 +141,66 @@ fn stage(
 ) -> Result<FormationId, String> {
     use MarchReview::*;
     match review {
-        TacticalRegiment => return Ok(FormationId::new(112)),
+        TacticalRegiment | TacticalAdvance => return Ok(FormationId::new(112)),
+        TacticalLive => {
+            let batch = game.preview_player_marches(&[FIRST, SECOND], SIDE, ANCHOR, false, None)?;
+            let result = issue(game, actor, batch.command())?;
+            if !matches!(
+                result,
+                CommandResult::FormationRelocation(RelocationCommandResult::Accepted { .. })
+            ) {
+                return Err(format!("Live march setup failed {result:?}"));
+            }
+            game.advance_ticks(review.tick());
+            if [FIRST, SECOND].into_iter().any(|owner| {
+                game.formation_relocation(owner)
+                    .is_none_or(|plan| plan.status != crate::RelocationStatus::Moving)
+            }) {
+                return Err("Expected both Divisions to be moving.".into());
+            }
+            return Ok(FIRST);
+        }
+        TacticalBorder => return create_corps(game, actor, [FIRST, SECOND]),
+        TacticalGroup => {
+            let mut armies = Vec::new();
+            for roots in [
+                vec![FIRST, SECOND],
+                vec![
+                    FormationId::new(112),
+                    FormationId::new(115),
+                    FormationId::new(140),
+                ],
+            ] {
+                let result = issue(
+                    game,
+                    actor,
+                    GameCommand::FormArmy {
+                        issuing_faction: SIDE,
+                        subordinate_formations: roots,
+                    },
+                )?;
+                let CommandResult::ArmyFormation(ArmyFormationResult::Created { army, .. }) =
+                    result
+                else {
+                    return Err(format!("Army group review setup failed {result:?}"));
+                };
+                armies.push(army);
+            }
+            return armies
+                .first()
+                .copied()
+                .ok_or_else(|| "Missing first Army".into());
+        }
+        TacticalPiacenza => {
+            let corps = create_corps(
+                game,
+                actor,
+                [FIRST, FormationId::new(112), FormationId::new(115), SECOND],
+            )?;
+            defend(game, actor, corps, -3..=0)?;
+            game.advance_ticks(review.tick());
+            return Ok(corps);
+        }
         TacticalContact | TacticalBrigade => {
             let owner = if review == TacticalContact {
                 FIRST

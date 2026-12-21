@@ -71,6 +71,31 @@ use Opening::{Adaptive, Counterattack, Manual, Observe};
 
 pub(crate) const REVIEWS: &[Review] = &[
     Review::march(
+        "tactical-live",
+        "Form a Corps during two marches",
+        MarchReview::TacticalLive,
+    ),
+    Review::march(
+        "tactical-border",
+        "Draw a continuous or partial front",
+        MarchReview::TacticalBorder,
+    ),
+    Review::march(
+        "tactical-group",
+        "Form an Army Group and transfer",
+        MarchReview::TacticalGroup,
+    ),
+    Review::march(
+        "tactical-piacenza",
+        "Inspect the Piacenza reserves",
+        MarchReview::TacticalPiacenza,
+    ),
+    Review::march(
+        "tactical-advance",
+        "Advance beyond immediate contact",
+        MarchReview::TacticalAdvance,
+    ),
+    Review::march(
         "tactical-regiment",
         "Order a Regiment forward",
         MarchReview::TacticalRegiment,
@@ -267,6 +292,7 @@ pub(crate) const REVIEWS: &[Review] = &[
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Category {
     Essential,
+    Tactical11,
     Tactical,
     CommandUx,
     Movement,
@@ -277,8 +303,9 @@ pub(crate) enum Category {
 }
 
 impl Category {
-    pub(crate) const ALL: [Self; 8] = [
+    pub(crate) const ALL: [Self; 9] = [
         Self::Essential,
+        Self::Tactical11,
         Self::Tactical,
         Self::CommandUx,
         Self::Movement,
@@ -291,6 +318,7 @@ impl Category {
     pub(crate) const fn label(self) -> &'static str {
         match self {
             Self::Essential => "Essential tests",
+            Self::Tactical11 => "Tactical Formation AI V1.1",
             Self::Tactical => "Tactical Formation AI V1",
             Self::CommandUx => "Command UX V1.1",
             Self::Movement => "Formation Movement",
@@ -316,6 +344,46 @@ impl Review {
     pub(crate) fn guide(self) -> Guide {
         use Category::*;
         let (category, milestone, start, controls, expected, minutes) = match self.key {
+            "tactical-live" => (
+                Tactical11,
+                "Tactical Formation AI V1.1",
+                "The independent 1st and 2nd Divisions are marching to separate assembly areas near (-7, 6).",
+                "Open Independent, select 1st and Ctrl-click 2nd. Choose Form Corps, inspect the review and confirm. Resume and inspect both Divisions' marches.",
+                "Existing Battalions and HQs keep their destinations and travel. One new Corps HQ appears with 18 reporting Battalions; both assembly holds remain on arrival.",
+                3,
+            ),
+            "tactical-border" => (
+                Tactical11,
+                "Tactical Formation AI V1.1",
+                "A new 18-Battalion Corps is selected, with the friendly contact near Piacenza in view.",
+                "Choose Draw front in Freehand mode. Ctrl-click on the border between (0, -2) and (1, -2). Click Replace, drag a partial line rapidly from (0, -3) NE through (0, 0) E, adjust an endpoint and confirm.",
+                "The proposed boundary is connected. The partial stroke follows the boundary without fragments; endpoints stay editable. Resume to see both Divisions deploy into their sectors.",
+                3,
+            ),
+            "tactical-group" => (
+                Tactical11,
+                "Tactical Formation AI V1.1",
+                "Two independent Armies are ready, the first with 18 Battalions and the second with 16.",
+                "Open Independent. Select Army 1, choose Army Gp and confirm. Select Army 2 and Ctrl-right-click the Army Group portrait. Right-click Army 2's selected portrait, inspect the parent link, then use U to make it independent.",
+                "One real Army Group HQ forms. Each Army retains its Corps, existing HQs and Battalion positions. U releases reporting, preserving Army 2's own hierarchy.",
+                3,
+            ),
+            "tactical-piacenza" => (
+                Tactical11,
+                "Tactical Formation AI V1.1",
+                "A 25-Battalion Corps defends four Piacenza frontage positions from (0, -3) through (0, 0) at tick 600.",
+                "Inspect the Corps line and its direct-subordinate sectors. Select its reserve and rear-support Battalions; compare their Operations destination, sector and current route. Resume at speed 3.",
+                "Defenders cover frontage; surplus and reserve support use legal rear positions near their responsibility. Stable suitable destinations should hold while duties and coverage remain unchanged.",
+                3,
+            ),
+            "tactical-advance" => (
+                Tactical11,
+                "Tactical Formation AI V1.1",
+                "A's independent Regiment (112) is ready to advance toward the hostile point (3, 5).",
+                "Right-click (3, 5), accept a review if shown, and resume. Inspect Operations and any contact battles; observe positions and control of the original target.",
+                "Battalions physically approach the retained objective, capture traversable hostile ground and fight where opposed. The HQ remains behind; objective and failure or recovery status stay visible.",
+                3,
+            ),
             "tactical-regiment" => (
                 Tactical,
                 "Tactical Formation AI V1",
@@ -575,15 +643,15 @@ impl Review {
             "weak" => (
                 OperationalV31,
                 "Operational AI V3.1 · PR #8",
-                "84 available attack against 90 estimated defence.",
+                "84 available attack against 110 estimated defence.",
                 "Inspect → Operations → Force assessment. Change force posture.",
-                "0.93× remains below Preservation requirement. Review reason changes with posture.",
+                "0.76× remains below Preservation requirement. Review reason changes with posture.",
                 2,
             ),
             "local" => (
                 OperationalV31,
                 "Operational AI V3.1 · PR #8",
-                "0.93× overall with a stronger local opportunity.",
+                "0.76× overall with a stronger local opportunity.",
                 "Inspect → Operations → Force assessment → Locate opportunity.",
                 "Local 26 against 10 gives 2.60×. No automatic general offensive.",
                 2,
@@ -593,7 +661,7 @@ impl Review {
                 "Operational AI V3.1 · PR #8",
                 "Reinforcement transferred at tick 96.",
                 "Inspect → Operations → Force assessment. Compare available power.",
-                "192 effective attack, 108 available locally. 1.20× falls short of Preservation.",
+                "192 effective attack, 108 available locally. 1.08× falls short of Preservation.",
                 2,
             ),
             "advantage" => (
