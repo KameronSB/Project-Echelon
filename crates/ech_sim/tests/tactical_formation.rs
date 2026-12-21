@@ -192,10 +192,12 @@ fn begin(
     assert!(!objective.participants.is_empty());
     let plan_id = objective.offensive_plan.unwrap();
     assert!(game.is_tactical_point(plan_id));
-    assert_eq!(
+    assert!(matches!(
         objective.policy_version,
-        FrontLineObjectiveRules::TACTICAL_REVIEW_VERSION
-    );
+        FrontLineObjectiveRules::TACTICAL_CONCENTRATED_VERSION
+            | FrontLineObjectiveRules::TACTICAL_BROAD_VERSION
+    ));
+    assert!(game.tactical_advance_mode(plan_id).is_some());
     let plan = game.offensive_plan(plan_id).unwrap();
     assert_eq!(plan.owner, owner);
     assert!(!plan.execution.participants.is_empty());
@@ -205,7 +207,9 @@ fn begin(
     for participant in &plan.execution.participants {
         assert!(source_cells.contains(&participant.source_anchor));
         assert!(participant.lane.contains(&participant.source_anchor));
-        assert_eq!(participant.objectives, [target]);
+        assert_eq!(participant.objectives.len(), 1);
+        assert!(participant.objectives[0].distance_to(target) <= 2);
+        assert!(participant.lane.contains(&participant.objectives[0]));
         assert!(objective.participants.contains(&participant.unit_id));
         assert_eq!(
             participant.responsibility,
@@ -960,4 +964,194 @@ fn tactical_formation_replay_worker() {
         }
         _ => panic!("unsupported replay phase {phase}"),
     }
+}
+
+#[test]
+#[ignore = "requires installed Northern Italy V3 assets"]
+fn tactical_v12_broad_and_concentrated_hold_related_physical_lanes() {
+    let initial = environment(true);
+    for (side, target) in [
+        (FactionId::SideA, MicroHexCoord::new(2, 5)),
+        (FactionId::SideB, MicroHexCoord::new(-2, -5)),
+    ] {
+        let owner = formation(side, 110);
+        let hq = initial.oob().formation(owner).unwrap().hq_unit().unwrap();
+        let mut distributions = Vec::new();
+        for mode in [
+            TacticalAdvanceMode::Broad,
+            TacticalAdvanceMode::Concentrated,
+        ] {
+            let mut game = initial.clone();
+            let review = game
+                .preview_formation_advance_with_mode(owner, side, target, false, mode)
+                .unwrap();
+            assert_eq!(game, initial);
+            let CommandResult::FrontLineObjective(FrontLineObjectiveCommandResult::Updated {
+                source,
+                ..
+            }) = issue(&mut game, side, &review.command())
+            else {
+                panic!("explicit mode refused");
+            };
+            let objective = game.objective_for_source(source).unwrap().clone();
+            let id = objective.offensive_plan.unwrap();
+            assert_eq!(game.tactical_advance_mode(id), Some(mode));
+            let plan = game.offensive_plan(id).unwrap();
+            let endpoints = plan
+                .execution
+                .participants
+                .iter()
+                .flat_map(|p| p.objectives.iter().copied())
+                .collect::<BTreeSet<_>>();
+            assert_eq!(endpoints.len(), 2);
+            assert!(endpoints.contains(&target));
+            let centers = plan
+                .execution
+                .participants
+                .iter()
+                .filter(|p| p.objectives.contains(&target))
+                .count();
+            distributions.push(centers);
+            let shoulder = *endpoints.iter().find(|&&cell| cell != target).unwrap();
+            let initial_plan = plan
+                .execution
+                .participants
+                .iter()
+                .map(|p| (p.unit_id, p.objectives.clone(), p.lane.clone()))
+                .collect::<Vec<_>>();
+            assert_eq!(initial_plan.len(), 9);
+            assert_eq!(
+                game.control_at(shoulder),
+                Some(TerritorialControl::Controlled(side.opposite()))
+            );
+            let mut first_tip = None;
+            let mut first_shoulder = None;
+            let mut simultaneous = false;
+            let mut reserve_peak = 0;
+            for tick in 0..=480 {
+                validate(&game);
+                let p = game.offensive_plan(id).unwrap();
+                assert_eq!(
+                    p.execution
+                        .participants
+                        .iter()
+                        .map(|p| (p.unit_id, p.objectives.clone(), p.lane.clone()))
+                        .collect::<Vec<_>>(),
+                    initial_plan
+                );
+                reserve_peak = reserve_peak.max(p.execution.reserves.selected.len());
+                let held = |cell| {
+                    game.control_at(cell) == Some(TerritorialControl::Controlled(side))
+                        && game.occupants_at(cell).iter().any(|id| {
+                            objective.participants.contains(id)
+                                && game.unit(*id).is_some_and(Unit::is_organised_combat_unit)
+                        })
+                };
+                if held(target) {
+                    first_tip.get_or_insert(tick);
+                }
+                if held(shoulder) {
+                    first_shoulder.get_or_insert(tick);
+                }
+                simultaneous |= held(target) && held(shoulder);
+                let hq_cell = game.unit(hq).unwrap().position();
+                assert_eq!(
+                    game.control_at(hq_cell),
+                    Some(TerritorialControl::Controlled(side))
+                );
+                assert!(game.engagement_for_unit(hq).is_none());
+                assert!(!endpoints.contains(&hq_cell));
+                if tick == 16 {
+                    game = restore(&game);
+                }
+                if game.objective_for_source(source).unwrap().status
+                    == FrontLineObjectiveStatus::Secured
+                {
+                    println!(
+                        "{side:?} {mode:?} {target:?} & {shoulder:?} physically held at t{tick}, tip {first_tip:?}, shoulder {first_shoulder:?}, reserve {reserve_peak}, centre elements {centers}"
+                    );
+                    break;
+                }
+                game.advance_one_tick();
+            }
+            assert_eq!(
+                game.objective_for_source(source).unwrap().status,
+                FrontLineObjectiveStatus::Secured
+            );
+            assert!(simultaneous);
+            assert!(reserve_peak >= 1);
+            if mode == TacticalAdvanceMode::Concentrated {
+                assert!(first_shoulder.unwrap() <= first_tip.unwrap());
+            }
+        }
+        assert!(
+            distributions[1] > distributions[0],
+            "concentrated must retain a greater central effort"
+        );
+    }
+}
+
+#[test]
+#[ignore = "requires installed Northern Italy V3 assets"]
+fn tactical_v12_released_shoulder_reports_unstaffed_retained_lane() {
+    let mut game = environment(true);
+    let side = FactionId::SideA;
+    let owner = formation(side, 110);
+    let target = MicroHexCoord::new(2, 5);
+    let review = game
+        .preview_formation_advance_with_mode(
+            owner,
+            side,
+            target,
+            false,
+            TacticalAdvanceMode::Concentrated,
+        )
+        .unwrap();
+    let CommandResult::FrontLineObjective(FrontLineObjectiveCommandResult::Updated {
+        source, ..
+    }) = issue(&mut game, side, &review.command())
+    else {
+        panic!("concentrated order refused");
+    };
+    let objective = game.objective_for_source(source).unwrap().clone();
+    let id = objective.offensive_plan.unwrap();
+    let plan = game.offensive_plan(id).unwrap();
+    let support = plan
+        .execution
+        .participants
+        .iter()
+        .filter(|p| !p.objectives.contains(&target))
+        .map(|p| p.unit_id)
+        .collect::<Vec<_>>();
+    assert!(!support.is_empty());
+    for unit_id in &support {
+        assert!(matches!(
+            issue(
+                &mut game,
+                side,
+                &GameCommand::ReplaceMovementPlan {
+                    unit_id: *unit_id,
+                    destination: MicroHexCoord::new(-2, 5)
+                }
+            ),
+            CommandResult::MovementPlanReplaced { .. }
+        ));
+    }
+    game.advance_one_tick();
+    validate(&game);
+    let objective = game.objective_for_source(source).unwrap();
+    assert!(support.iter().all(|id| objective.released.contains(id)));
+    assert_eq!(
+        objective.status,
+        FrontLineObjectiveStatus::Waiting(FrontLineObjectiveWaitReason::NoEligibleSnapshotHolder)
+    );
+    assert!(
+        game.offensive_plan(id)
+            .unwrap()
+            .execution
+            .participants
+            .iter()
+            .any(|p| !p.objectives.contains(&target))
+    );
+    assert_eq!(game, restore(&game));
 }

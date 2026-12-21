@@ -304,10 +304,20 @@ fn tactical_v11_live_creation_worker() {
 #[test]
 #[ignore = "installed V3 assets and V1 reference checkpoint directory"]
 fn tactical_v11_legacy_policy_two() {
-    let directory = PathBuf::from(
-        std::env::var_os("ECH_TACTICAL_V11_LEGACY").expect("set legacy checkpoint directory"),
-    );
-    let capture = std::env::var("ECH_TACTICAL_V11_CAPTURE").as_deref() == Ok("1");
+    legacy_point(2, "ECH_TACTICAL_V11_LEGACY", "ECH_TACTICAL_V11_CAPTURE");
+}
+
+/// The same replay on V1.1 saves must retain the single point and old lanes.
+#[test]
+#[ignore = "installed V3 assets and V1.1 reference checkpoint directory"]
+fn tactical_v12_legacy_policy_three() {
+    legacy_point(3, "ECH_TACTICAL_V12_LEGACY", "ECH_TACTICAL_V12_CAPTURE");
+}
+
+fn legacy_point(policy: u16, fixtures: &str, writer: &str) {
+    let directory =
+        PathBuf::from(std::env::var_os(fixtures).expect("set legacy checkpoint directory"));
+    let capture = std::env::var(writer).as_deref() == Ok("1");
     if capture {
         fs::create_dir_all(&directory).unwrap();
     }
@@ -316,7 +326,7 @@ fn tactical_v11_legacy_policy_two() {
         let mut game = initial.clone();
         let owner = roots(side)[0];
         let target = game.unit(UnitId::new(defender)).unwrap().position();
-        let path = directory.join(format!("{side:?}-policy2.echsave"));
+        let path = directory.join(format!("{side:?}-policy{policy}.echsave"));
         let expected = path.with_extension("digests.json");
         if capture {
             let review = game
@@ -333,7 +343,7 @@ fn tactical_v11_legacy_policy_two() {
         }
         let source = game.front_line_order_for_formation(owner).unwrap().id();
         let objective = game.objective_for_source(source).unwrap();
-        assert_eq!(objective.policy_version, 2);
+        assert_eq!(objective.policy_version, policy);
         assert_eq!(objective.objective.target, target);
         let mut checkpoints = Vec::new();
         let mut contact = false;
@@ -374,11 +384,11 @@ fn tactical_v11_legacy_policy_two() {
             let trace: Vec<String> = serde_json::from_slice(&fs::read(expected).unwrap()).unwrap();
             assert_eq!(
                 trace, checkpoints,
-                "{side:?} retained policy-2 authority diverged"
+                "{side:?} retained policy-{policy} authority diverged"
             );
         }
         println!(
-            "{side:?} retained V1 policy 2, {} authoritative checkpoints and physical target capture",
+            "{side:?} retained policy {policy}, {} authoritative checkpoints and physical target capture",
             checkpoints.len()
         );
     }
