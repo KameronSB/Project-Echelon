@@ -352,6 +352,12 @@ pub enum CorpsCreationRejection {
     InvalidResultingOrderOfBattle,
     AmbiguousCountryOwner,
     CountryAuthorityRequired,
+    // Keep serialized rejection discriminants for previous sessions.
+    RequiresReviewedHandoff(FormationId),
+    PendingHandoff(FormationId),
+    TimedReporting(FormationId),
+    IndependentMission(FormationId),
+    AmbiguousEffectiveSelection,
 }
 
 /// Result of one authoritative Corps-creation command.

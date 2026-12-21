@@ -497,7 +497,8 @@ fn pending_mixed_handoff_protects_parent_and_subordinate_leases() {
             target: enemy,
         },
     );
-    assert!(game.engagement_for_unit(battalion).is_some());
+    let combat = game.engagement_for_unit(battalion).expect("active combat");
+    let original_combat = game.combat(combat).unwrap().clone();
     let handoff = game
         .preview_handoff(
             actor,
@@ -535,7 +536,51 @@ fn pending_mixed_handoff_protects_parent_and_subordinate_leases() {
             .filter(|p| p.unit_id != battalion)
             .all(|p| game.relocation_owner(p.unit_id) == Some(child_plan))
     );
+    assert_eq!(game.combat(combat), Some(&original_combat));
     game.validate_combat_indexes().unwrap();
+    // Once combat clears, the reviewed parent change runs on its next
+    // scheduled tick and releases precisely the departing shared leases.
+    issue(
+        &mut game,
+        actor,
+        &GameCommand::CancelCombat { combat_id: combat },
+    );
+    game.advance_ticks(4);
+    assert_eq!(
+        game.handoff(ticket).unwrap().status,
+        HandoffStatus::Completed
+    );
+    for formation in [first, regiment] {
+        assert_eq!(
+            game.oob()
+                .effective_parent(formation, game.clock().elapsed())
+                .unwrap()
+                .id(),
+            target_corps
+        );
+    }
+    for participant in &child.march.preview.participants {
+        if participant.unit_id == battalion {
+            continue;
+        }
+        let record = game
+            .oob()
+            .battalion_formation_for_unit(participant.unit_id)
+            .or_else(|| game.oob().hq_formation_for_unit(participant.unit_id))
+            .unwrap();
+        let departed = record.id() == first
+            || game
+                .oob()
+                .is_effective_ancestor_of(first, record.id(), game.clock().elapsed());
+        assert_eq!(
+            game.relocation_owner(participant.unit_id),
+            (!departed).then_some(child_plan),
+            "shared march membership for {:?}",
+            participant.unit_id
+        );
+    }
+    game.validate_combat_indexes().unwrap();
+    game.validate_movement_order_index().unwrap();
 }
 
 /// A full opening roster reports through two existing Corps. Only explicit

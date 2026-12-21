@@ -33,6 +33,7 @@ impl GameCommand {
                 self,
                 Self::CreateCorps { .. }
                     | Self::FormArmy { .. }
+                    | Self::FormArmyGroup { .. }
                     | Self::AssignFormation { .. }
                     | Self::TransferFormations { .. }
                     | Self::Reorganise { .. }
@@ -293,6 +294,10 @@ impl GameState {
         | GameCommand::FormArmy {
             issuing_faction,
             subordinate_formations,
+        }
+        | GameCommand::FormArmyGroup {
+            issuing_faction,
+            subordinate_formations,
         } = command
         {
             return country.faction == *issuing_faction
@@ -460,6 +465,9 @@ impl GameState {
                 issuing_faction, ..
             }
             | FormArmy {
+                issuing_faction, ..
+            }
+            | FormArmyGroup {
                 issuing_faction, ..
             }
             | CreateDefensiveFrontLineOrder {

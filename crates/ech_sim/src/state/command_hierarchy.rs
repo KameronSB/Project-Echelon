@@ -3,7 +3,9 @@ mod preview;
 pub use preview::{CommandCreationFailure, CommandCreationNode, CommandCreationPreview};
 
 use super::*;
-use crate::{ArmyFormationResult, CommandHierarchyRejection as Rejection};
+use crate::{
+    ArmyFormationResult, ArmyGroupFormationResult, CommandHierarchyRejection as Rejection,
+};
 
 impl GameState {
     /// Manual and automatically organised Corps share the runtime numbering
@@ -41,8 +43,7 @@ impl GameState {
             .is_some_and(|f| f.kind() == FormationKind::Army)
     }
 
-    /// Creating a higher command cannot take a Corps away from an existing
-    /// Army's delegated contact, even when defence has been switched off.
+    /// Historical scenario grouping guard, for commands using the legacy OOB.
     pub(super) fn command_creation_conflict(&self, formation: FormationId) -> bool {
         (self.command_personnel.enabled
             && (self.branch_handoff_pending(formation)
@@ -215,9 +216,16 @@ impl GameState {
                 continue;
             }
             if record.kind() == FormationKind::ArmyCorps {
-                self.review_army_corps_source(id)?;
+                self.review_retained_creation_source(id)?;
             } else {
-                if self.command_creation_conflict(id) {
+                if self.command_personnel.enabled {
+                    // The current sandbox can add a new parent around a whole
+                    // independent executing branch. Its internal duties persist.
+                    if self.future_command_source(&[id]).is_some() {
+                        return Err(Rejection::InvalidHierarchy);
+                    }
+                    self.review_retained_creation_source(id)?;
+                } else if self.command_creation_conflict(id) {
                     return Err(Rejection::OperationalConflict(id));
                 }
                 // A mixed selection must not change the reporting authority of an
@@ -258,10 +266,8 @@ impl GameState {
 
     /// Retain the Corps' complete effective subtree and every duty it owns.
     /// A superior with incumbent authority needs an ordinary reviewed handoff.
-    fn review_army_corps_source(&self, id: FormationId) -> Result<(), Rejection> {
+    pub(super) fn review_retained_creation_source(&self, id: FormationId) -> Result<(), Rejection> {
         let now = self.clock.elapsed();
-        let below =
-            |root, other| root == other || self.oob.is_effective_ancestor_of(root, other, now);
         if !self.command_hq_live(id) {
             return Err(Rejection::MissingHeadquarters(id));
         }
@@ -273,42 +279,21 @@ impl GameState {
         {
             return Err(Rejection::TimedReporting(id));
         }
-        if self.pending_handoffs().any(|record| {
-            let preview = &record.preview;
-            let operation_owner = match preview.action {
-                crate::HandoffAction::Join(source)
-                | crate::HandoffAction::Withdraw(source)
-                | crate::HandoffAction::LeaveOwned(source) => self
-                    .front_line_order(source)
-                    .map(FrontLineOrder::commanding_formation),
-                _ => None,
-            };
-            preview
-                .formations
-                .iter()
-                .copied()
-                .chain(preview.formations.iter().filter_map(|&root| {
-                    preview.destination_for(root).or_else(|| {
-                        if preview.action == crate::HandoffAction::Organic {
-                            // Organic return has an implicit target. A detached
-                            // branch has no effective ancestry with its receiver.
-                            self.oob
-                                .administrative_parent(root)
-                                .map(FormationRecord::id)
-                        } else {
-                            None
-                        }
-                    })
-                }))
-                .chain(operation_owner)
-                .any(|other| below(id, other) || below(other, id))
-        }) {
+        if self.pending_handoff_overlaps_branch(id, None) {
             return Err(Rejection::PendingHandoff(id));
         }
         // Standalone containment has a stricter independence contract than
         // ordinary Corps-owned operations and cannot continue below an Army.
         if self.mission_conflicts_with_formation(id) {
             return Err(Rejection::IndependentMission(id));
+        }
+        // A timed direct loan cannot acquire a permanent superior. Internal
+        // loans and subordinate plans remain under their originating commands.
+        if self
+            .battle_groups()
+            .any(|g| g.loans.iter().any(|l| l.formation == id))
+        {
+            return Err(Rejection::TimedReporting(id));
         }
         if self.army_source_has_parent_conflict(id) {
             return Err(Rejection::RequiresReviewedHandoff(id));
@@ -341,11 +326,12 @@ impl GameState {
         // Adding reporting edges above independent roots changes no existing
         // participant roster. Retain active plans exactly and avoid solving
         // unrelated frontlines while the player is paused.
-        let membership_only = selected.iter().any(|&id| {
-            self.oob
-                .formation(id)
-                .is_some_and(|f| f.kind() == FormationKind::ArmyCorps)
-        });
+        let membership_only = self.command_personnel.enabled
+            || selected.iter().any(|&id| {
+                self.oob
+                    .formation(id)
+                    .is_some_and(|f| f.kind() == FormationKind::ArmyCorps)
+            });
         self.refresh_command_graph();
         self.refresh_operational_summaries();
         let mut corps = Vec::new();
@@ -423,6 +409,99 @@ impl GameState {
         self.refresh_command_graph();
         self.refresh_operational_summaries();
         Ok((army, corps, created))
+    }
+
+    /// Existing Armies keep their complete reporting and execution subtrees.
+    pub fn validate_army_group_sources(
+        &self,
+        faction: FactionId,
+        submitted: &[FormationId],
+    ) -> Result<Vec<FormationId>, Rejection> {
+        self.army_group_sources(faction, submitted)
+            .map(|(sources, _)| sources)
+    }
+
+    fn army_group_sources(
+        &self,
+        faction: FactionId,
+        submitted: &[FormationId],
+    ) -> Result<(Vec<FormationId>, Option<FormationId>), Rejection> {
+        let mut selected = submitted.to_vec();
+        selected.sort_unstable();
+        selected.dedup();
+        let first = *selected.first().ok_or(Rejection::EmptySelection)?;
+        for &id in &selected {
+            let formation = self
+                .oob
+                .formation(id)
+                .ok_or(Rejection::IneligibleFormation(id))?;
+            if formation.faction() != faction {
+                return Err(Rejection::WrongFaction);
+            }
+            if formation.kind() != FormationKind::Army
+                || !formation.is_active()
+                || !formation.capabilities().is_independently_commandable()
+                || self
+                    .effective_operational_manoeuvre_battalion_ids(id)
+                    .is_empty()
+                || formation.hq_unit().is_none()
+            {
+                return Err(Rejection::IneligibleFormation(id));
+            }
+            self.review_retained_creation_source(id)?;
+        }
+        let administrative_force = |id| {
+            self.oob
+                .nearest_administrative_ancestor_of_kind(id, FormationKind::Force)
+                .map(FormationRecord::id)
+        };
+        let force = administrative_force(first);
+        if selected.iter().any(|&id| administrative_force(id) != force)
+            || self
+                .oob
+                .canonicalise_formation_selection(&selected, self.clock.elapsed())
+                != selected
+        {
+            return Err(Rejection::InvalidHierarchy);
+        }
+        let country = self
+            .command_headquarters_owner(faction, &selected)
+            .ok_or(Rejection::AmbiguousCountryOwner)?;
+        if self.countries.explicit
+            && selected
+                .iter()
+                .any(|&id| self.command_formation_country(id) != Some(country))
+        {
+            return Err(Rejection::AmbiguousCountryOwner);
+        }
+        Ok((selected, force))
+    }
+
+    pub(super) fn form_army_group(
+        &mut self,
+        faction: FactionId,
+        submitted: &[FormationId],
+    ) -> ArmyGroupFormationResult {
+        let mut transaction = self.clone();
+        let result = (|| {
+            let (armies, force) = transaction.army_group_sources(faction, submitted)?;
+            let army_group = transaction.create_command_node(
+                faction,
+                FormationKind::ArmyGroup,
+                force,
+                &armies,
+                true,
+            )?;
+            transaction.assign_command_children(army_group, &armies, true)?;
+            Ok((army_group, armies))
+        })();
+        match result {
+            Ok((army_group, armies)) => {
+                *self = transaction;
+                ArmyGroupFormationResult::Created { army_group, armies }
+            }
+            Err(reason) => ArmyGroupFormationResult::Rejected(reason),
+        }
     }
 
     /// Command hierarchy changes cannot choose a funder from allied countries
@@ -508,7 +587,11 @@ impl GameState {
         let mut definition = self.oob.definition().clone();
         definition.formations.push(
             FormationRecord::new(id, kind, faction, label, parent, slot, None, Some(hq), true)
-                .with_capabilities(FormationCapabilities::INDEPENDENTLY_COMMANDABLE)
+                .with_capabilities(if kind == FormationKind::ArmyGroup {
+                    FormationCapabilities::COMMAND_CONTAINER
+                } else {
+                    FormationCapabilities::INDEPENDENTLY_COMMANDABLE
+                })
                 .with_provenance(FormationProvenance::RuntimeCreated),
         );
         self.publish_army_oob(definition, membership_only)?;

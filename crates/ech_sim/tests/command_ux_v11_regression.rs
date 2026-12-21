@@ -292,33 +292,43 @@ fn active_combat_and_manual_order_remain_protected_during_transition() {
     let review = game
         .preview_handoff(actor, &[divisions[0]], HandoffAction::ReportTo(corps_id))
         .unwrap();
-    assert_eq!(review.waiting, Some(HandoffWait::Combat));
+    // These are local manual orders. Reporting does not remove a lease
+    // or release anyone from another command's staffed operation.
+    assert_eq!(review.waiting, None);
     assert_eq!(game, before);
     let result = game
         .apply_country_command(actor, &review.command())
         .unwrap();
-    let CommandResult::Handoff(HandoffResult::Pending(ticket, HandoffWait::Combat)) = result else {
-        panic!("unsafe active transfer: {result:?}")
+    let CommandResult::Handoff(HandoffResult::Completed(_)) = result else {
+        panic!("compatible reporting change failed: {result:?}")
     };
+    assert_eq!(game.combat(engagement), before.combat(engagement));
     assert_eq!(game.engagement_for_unit(attacker), Some(engagement));
     assert_eq!(game.order(manual), Some(&original_order));
-    assert_ne!(
+    assert_eq!(
         game.oob()
             .effective_parent(divisions[0], game.clock().elapsed())
             .map(FormationRecord::id),
         Some(corps_id)
     );
-    let result = game.apply_country_command(
-        actor,
-        &GameCommand::CancelHandoff {
-            issuing_faction: side,
-            id: ticket,
-        },
+    let detach = game
+        .preview_handoff(actor, &[divisions[0]], HandoffAction::Independent)
+        .unwrap();
+    assert_eq!(detach.waiting, None);
+    assert!(matches!(
+        game.apply_country_command(actor, &detach.command())
+            .unwrap(),
+        CommandResult::Handoff(HandoffResult::Completed(_))
+    ));
+    assert!(
+        game.oob()
+            .effective_parent(divisions[0], game.clock().elapsed())
+            .is_none()
     );
-    assert_eq!(
-        result.unwrap(),
-        CommandResult::Handoff(HandoffResult::Cancelled(ticket))
-    );
+    assert_eq!(game.combat(engagement), before.combat(engagement));
+    assert!(game.units().eq(before.units()));
+    assert!(game.orders().eq(before.orders()));
+    assert!(game.pending_handoffs().next().is_none());
     assert_eq!(game.engagement_for_unit(attacker), Some(engagement));
     assert_eq!(game.order(manual), Some(&original_order));
     game.validate_combat_indexes().unwrap();

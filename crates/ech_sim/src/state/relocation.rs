@@ -172,6 +172,31 @@ impl GameState {
         }
     }
 
+    /// A reporting handoff can keep an internal march intact. A lease issued
+    /// by a superior outside the moving branch is released only if the new
+    /// reporting edge takes the branch outside that superior's authority.
+    /// Include physical HQ leases and manually overridden Battalion peers.
+    pub(super) fn handoff_releases_superior_march(
+        &self,
+        root: FormationId,
+        target: Option<FormationId>,
+    ) -> bool {
+        let now = self.clock.elapsed();
+        let below = |parent, child| {
+            parent == child || self.oob.is_effective_ancestor_of(parent, child, now)
+        };
+        self.relocation_leases_below(root, false)
+            .into_iter()
+            .any(|unit| {
+                self.relocation_owner(unit)
+                    .and_then(|id| self.relocation_plan(id))
+                    .is_some_and(|plan| {
+                        let owner = plan.preview.request.formation;
+                        !below(root, owner) && target.is_none_or(|dest| !below(owner, dest))
+                    })
+            })
+    }
+
     /// Reporting changes preserve the same march while its original root still
     /// commands the participant. Only a branch departing that authority loses its
     /// old lease. The caller publishes this on the reviewed handoff candidate.

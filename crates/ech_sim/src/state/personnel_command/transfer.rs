@@ -133,7 +133,7 @@ impl GameState {
             }
         }
         for &id in &selected {
-            if self.branch_handoff_pending(id)
+            if self.pending_handoff_overlaps_branch(id, None)
                 || self
                     .effective_operational_manoeuvre_battalion_ids(id)
                     .iter()
@@ -144,6 +144,13 @@ impl GameState {
             self.validate_idle_branch(id)?;
         }
         if let Some(target) = parent {
+            // The idle reporting API must protect the same named and
+            // implicit receivers as reviewed reporting changes. Explicit
+            // Join/ReportAndJoin and scheduled handoff retries have their
+            // own admission paths for operational replacements.
+            if self.pending_handoff_overlaps_branch(target, None) {
+                return Err(R::OperationalConflict(target));
+            }
             if self.snapshot_destination(&selected, target) {
                 // No old superior loses a participant. The target's explicit
                 // subordinate list and Army delegation stay byte-for-byte intact.
@@ -188,8 +195,9 @@ impl GameState {
         Ok(())
     }
 
-    /// Only these two levels have an explicit, persisted participation boundary.
-    /// A Division's own line, for example, takes all effective manoeuvre units.
+    /// Corps and Army retain explicit participant snapshots. Army Groups
+    /// report through Armies and have no ordinary operation of their own.
+    /// A Division's own line takes all effective manoeuvre units.
     fn snapshot_destination(&self, ids: &[FormationId], target: FormationId) -> bool {
         let Some(parent) = self.oob.formation(target) else {
             return false;
@@ -207,6 +215,7 @@ impl GameState {
                                 | FormationKind::Brigade
                                 | FormationKind::Regiment
                         ) | (FormationKind::Army, FormationKind::ArmyCorps)
+                            | (FormationKind::ArmyGroup, FormationKind::Army)
                     )
                 })
         })

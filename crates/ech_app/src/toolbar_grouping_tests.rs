@@ -279,6 +279,81 @@ fn hierarchy_text_buttons_and_visible_selection_rows_fit_shared_geometry() {
 }
 
 #[test]
+fn hierarchy_toolbar_admits_compatible_defence_and_retains_preflight_cache() {
+    let map = ech_core::imported_map::ImportedMap::load(
+        &std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../assets/scenarios/northern_italy"),
+    )
+    .expect("checked-in Italy map")
+    .map;
+    let mut state = ech_sim::build_northern_italy_scenario(map).expect("normal Italy startup");
+    state
+        .enable_personnel(ech_sim::PersonnelConfig::v1(
+            [ech_sim::PersonnelPools::new(0, 50_000, 5_000, 2_000); 2],
+            ech_sim::SupplyOffReplacementPolicy::FriendlyTerritory,
+        ))
+        .unwrap();
+    state.enable_named_commanders(17).unwrap();
+    let source = state
+        .front_line_order_for_formation(FormationId::new(110))
+        .unwrap()
+        .id();
+    assert!(state.defensive_operation(source).is_some());
+    let mut app = hierarchy_toolbar_app(SimulationResource::new(state));
+    select_hierarchy_hqs(&mut app, &[1090, 1190]);
+    for action in [ToolbarAction::CreateCorps, ToolbarAction::FormArmy] {
+        let entity = icon_button(&mut app, action);
+        let button = app.world().get::<ToolbarButtonState>(entity).unwrap();
+        assert!(button.enabled, "{:?}", button.disabled_reason);
+    }
+    let rebuilds = app.world().resource::<ToolbarUiCache>().rebuild_count;
+    assert!(matches!(
+        app.world_mut()
+            .resource_mut::<SimulationResource>()
+            .apply_command(&GameCommand::SetDefensiveIntent {
+                issuing_faction: FactionId::SideA,
+                source,
+                intent: None,
+            }),
+        CommandResult::Defensive(ech_sim::DefensiveCommandResult::Disabled(id)) if id == source
+    ));
+    let after_command = app.world().resource::<SimulationResource>().state().clone();
+    app.update();
+    assert_eq!(
+        app.world().resource::<ToolbarUiCache>().rebuild_count,
+        rebuilds + 1
+    );
+    for action in [ToolbarAction::CreateCorps, ToolbarAction::FormArmy] {
+        let entity = icon_button(&mut app, action);
+        let button = app.world().get::<ToolbarButtonState>(entity).unwrap();
+        assert!(button.enabled, "{:?}", button.disabled_reason);
+    }
+    for _ in 0..4 {
+        app.update();
+    }
+    assert_eq!(
+        app.world().resource::<ToolbarUiCache>().rebuild_count,
+        rebuilds + 1,
+        "unchanged paused frames retain preflight and widgets"
+    );
+    assert_eq!(
+        app.world()
+            .resource::<MapSelection>()
+            .units()
+            .iter()
+            .collect::<Vec<_>>(),
+        [UnitId::new(1090), UnitId::new(1190)]
+    );
+    assert!(app.world().resource::<FormationSelection>().is_empty());
+    assert!(app.world().resource::<CommandQueue>().is_empty());
+    assert_eq!(
+        app.world().resource::<SimulationResource>().state(),
+        &after_command,
+        "presentation only reads the result of explicit disable"
+    );
+}
+
+#[test]
 fn hierarchy_toolbar_refreshes_after_defence_disable_with_unchanged_selected_sources() {
     let map = ech_core::imported_map::ImportedMap::load(
         &std::path::Path::new(env!("CARGO_MANIFEST_DIR"))

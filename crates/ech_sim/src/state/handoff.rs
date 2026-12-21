@@ -24,6 +24,49 @@ impl GameState {
         })
     }
 
+    /// Reporting changes also protect the receiver of an already pending
+    /// transaction, including an organic parent suppressed by independence.
+    pub(super) fn pending_handoff_overlaps_branch(
+        &self,
+        root: FormationId,
+        except: Option<u64>,
+    ) -> bool {
+        let now = self.clock.elapsed();
+        let overlaps = |other| {
+            root == other
+                || self.oob.is_effective_ancestor_of(root, other, now)
+                || self.oob.is_effective_ancestor_of(other, root, now)
+        };
+        self.pending_handoffs().any(|record| {
+            if Some(record.id) == except {
+                return false;
+            }
+            let preview = &record.preview;
+            let source = match preview.action {
+                Action::Join(source) | Action::Withdraw(source) | Action::LeaveOwned(source) => {
+                    self.front_line_order(source)
+                        .map(FrontLineOrder::commanding_formation)
+                }
+                _ => None,
+            };
+            preview
+                .formations
+                .iter()
+                .copied()
+                .chain(preview.formations.iter().filter_map(|&id| {
+                    preview.destination_for(id).or_else(|| {
+                        if preview.action == Action::Organic {
+                            self.oob.administrative_parent(id).map(FormationRecord::id)
+                        } else {
+                            None
+                        }
+                    })
+                }))
+                .chain(source)
+                .any(overlaps)
+        })
+    }
+
     pub fn handoff_revision(&self) -> u64 {
         self.handoffs.revision
     }

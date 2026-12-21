@@ -374,8 +374,9 @@ impl CommandTray {
             Kind::BattalionFormation => {
                 matches!(parent, Kind::ArmyCorps | Kind::Regiment | Kind::AdHocGroup)
             }
-            // No reviewed handoff exists for Army, Army Group or AdHocGroup;
-            // they require a currently available direct transfer.
+            Kind::Army => matches!(parent, Kind::ArmyGroup | Kind::Force),
+            Kind::ArmyGroup => *parent == Kind::Force,
+            Kind::AdHocGroup => matches!(parent, Kind::ArmyCorps | Kind::Force),
             _ => false,
         })
     }
@@ -483,6 +484,7 @@ enum Part {
 struct ActionAvailability {
     corps: Option<&'static str>,
     army: Option<&'static str>,
+    army_group: bool,
     assign: Option<&'static str>,
     locate: Option<&'static str>,
 }
@@ -619,8 +621,14 @@ impl ActionAvailability {
         } else {
             None
         };
-        let army = if !shape || selected.is_empty() || !selected.iter().copied().all(army_candidate)
-        {
+        let army_group = shape
+            && !selected.is_empty()
+            && selected.iter().all(|&id| {
+                formation(id).is_some_and(|record| record.kind() == FormationKind::Army)
+            });
+        let army = if army_group {
+            None
+        } else if !shape || selected.is_empty() || !selected.iter().copied().all(army_candidate) {
             Some("Select Corps or lower commands")
         } else {
             None
@@ -628,6 +636,7 @@ impl ActionAvailability {
         Self {
             corps,
             army,
+            army_group,
             assign: if !assignable {
                 Some("Select commands or one Battalion")
             } else if !possible_destination {
@@ -822,7 +831,7 @@ pub(crate) fn probe_close(world: &World) -> Option<Vec2> {
 pub(crate) fn probe_create(world: &World, action: HierarchyAction) -> Option<Vec2> {
     layout(world)?.centre(match action {
         HierarchyAction::CreateCorps => Part::CreateCorps,
-        HierarchyAction::FormArmy => Part::FormArmy,
+        HierarchyAction::FormArmy | HierarchyAction::FormArmyGroup => Part::FormArmy,
     })
 }
 #[cfg(debug_assertions)]
@@ -1133,6 +1142,16 @@ fn input(
                     Part::CreateCorps | Part::FormArmy => {
                         let action = if p == Part::CreateCorps {
                             HierarchyAction::CreateCorps
+                        } else if ActionAvailability::read(
+                            &select.sim,
+                            *select.policy,
+                            select.selection.formations.as_deref(),
+                            &select.units,
+                            &t,
+                        )
+                        .army_group
+                        {
+                            HierarchyAction::FormArmyGroup
                         } else {
                             HierarchyAction::FormArmy
                         };
@@ -1528,6 +1547,12 @@ fn paint(
                 "Corps"
             }
             .into(),
+            Part::FormArmy if actions.army_group => if r.width() >= 106. {
+                "Form Army Group"
+            } else {
+                "Army Gp"
+            }
+            .into(),
             Part::FormArmy => if r.width() >= 68. {
                 "Form Army"
             } else {
@@ -1736,6 +1761,9 @@ mod tests {
         tray.refresh(&sim, default());
         let mut selection = FormationSelection::default();
         selection.select(army);
+        let group_action = tray.actions(&sim, default(), &selection, &MapSelection::default());
+        assert!(group_action.army_group);
+        assert!(group_action.reason(Part::FormArmy).is_none());
         assert!(
             tray.actions(&sim, default(), &selection, &MapSelection::default())
                 .reason(Part::Assign)

@@ -738,6 +738,7 @@ pub(crate) fn apply_queued_commands(
         let front_line_plans_before = matches!(
             &command,
             ech_sim::GameCommand::FormArmy { .. }
+                | ech_sim::GameCommand::FormArmyGroup { .. }
                 | ech_sim::GameCommand::SetFrontLineObjective { .. }
                 | ech_sim::GameCommand::OrderFormationAdvance { .. }
                 | ech_sim::GameCommand::ClearFrontLineObjective { .. }
@@ -769,7 +770,11 @@ pub(crate) fn apply_queued_commands(
                 }),
             _ => None,
         };
-        let units_before = matches!(&command, ech_sim::GameCommand::FormArmy { .. }).then(|| {
+        let units_before = matches!(
+            &command,
+            ech_sim::GameCommand::FormArmy { .. } | ech_sim::GameCommand::FormArmyGroup { .. }
+        )
+        .then(|| {
             simulation
                 .state()
                 .units()
