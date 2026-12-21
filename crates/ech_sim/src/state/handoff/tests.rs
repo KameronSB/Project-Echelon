@@ -121,16 +121,25 @@ fn handoff_organic_corps_operates_alone_and_reports_to_another_army() {
         panic!("independent operation")
     };
     assert!(s.operation_participation(corps).frontage > 0);
+    // Keep the real independent duty for a tick before reparenting, so the
+    // historical interval below still covers an actually independent tick.
+    s.advance_one_tick();
+    let before = s.clone();
+    complete(&mut s, corps, Action::ReportTo(other));
     assert_eq!(
-        s.preview_handoff(actor(&s), &[corps], Action::ReportTo(other)),
-        Err(Reject::Conflict)
+        s.front_line_order(order_id),
+        before.front_line_order(order_id)
     );
+    assert_eq!(
+        s.defensive_operation(order_id),
+        before.defensive_operation(order_id)
+    );
+    assert!(s.orders().eq(before.orders()));
     assert!(matches!(
         s.delete_front_line_order_only(SIDE, order_id),
         FrontLineCommandResult::Deleted { .. }
     ));
     s.advance_one_tick();
-    complete(&mut s, corps, Action::ReportTo(other));
     assert_eq!(parent(&s, corps), Some(other));
     assert_eq!(
         s.oob.effective_parent(corps, SimTick::ZERO).unwrap().id(),
@@ -202,7 +211,33 @@ fn handoff_battalion_has_no_fictitious_hq_and_returns_to_organic_establishment()
 #[test]
 fn handoff_combat_wait_preserves_both_sides_and_releases_on_the_due_tick() {
     let mut s = fixture();
-    let (_, corps) = army(&mut s, &[130, 140]);
+    let (receiver_army, corps) = army(&mut s, &[130, 140]);
+    let (other_army, _) = army(&mut s, &[112]);
+    let CommandResult::ArmyGroupFormation(crate::ArmyGroupFormationResult::Created {
+        army_group,
+        ..
+    }) = issue(
+        &mut s,
+        GameCommand::FormArmyGroup {
+            issuing_faction: SIDE,
+            subordinate_formations: vec![other_army],
+        },
+    )
+    else {
+        panic!("reporting container");
+    };
+    let independent = FormationId::new(115);
+    let direct = [
+        (independent, corps, corps),
+        (corps, other_army, corps),
+        (receiver_army, army_group, receiver_army),
+    ]
+    .map(|(root, target, conflict)| {
+        let command = s
+            .preview_command_transfer(actor(&s), &[root], Some(target))
+            .unwrap();
+        (root, target, conflict, command)
+    });
     let unit = UnitId::new(1001);
     let opponent = UnitId::new(2001);
     let id = s.oob.battalion_formation_for_unit(unit).unwrap().id();
@@ -243,7 +278,54 @@ fn handoff_combat_wait_preserves_both_sides_and_releases_on_the_due_tick() {
     assert_eq!(s.combat(combat), Some(&original));
     assert_eq!(s.engagement_for_unit(opponent), Some(combat));
     assert_eq!(parent(&s, id), home);
+    // A different command cannot enter the named pending receiver through a
+    // reporting review. Cancelling the request releases that protection.
+    let before = s.clone();
+    assert_eq!(
+        s.preview_handoff(actor(&s), &[independent], Action::ReportTo(corps)),
+        Err(Reject::Pending)
+    );
+    for (root, target, conflict, command) in &direct {
+        use crate::CommandAssignmentRejection;
+        assert_eq!(
+            s.preview_command_transfer(actor(&s), &[*root], Some(*target)),
+            Err(CommandAssignmentRejection::OperationalConflict(*conflict))
+        );
+        // Pending review does not advance membership, so admission must
+        // reject a retained direct command originally previewed before it.
+        assert_eq!(
+            issue(&mut s, command.clone()),
+            CommandResult::CommandAssignment(crate::CommandAssignmentResult::Rejected(
+                CommandAssignmentRejection::OperationalConflict(*conflict)
+            ))
+        );
+        assert_eq!(s, before);
+    }
+    let mut cancelled = s.clone();
+    assert_eq!(
+        issue(
+            &mut cancelled,
+            GameCommand::CancelHandoff {
+                issuing_faction: SIDE,
+                id: ticket,
+            }
+        ),
+        CommandResult::Handoff(Outcome::Cancelled(ticket))
+    );
+    assert!(
+        cancelled
+            .preview_handoff(actor(&cancelled), &[independent], Action::ReportTo(corps))
+            .is_ok()
+    );
+    for (root, target, _, command) in &direct {
+        assert_eq!(
+            cancelled.preview_command_transfer(actor(&cancelled), &[*root], Some(*target)),
+            Ok(command.clone())
+        );
+    }
     s.validate_combat_indexes().unwrap();
+    // The original request must itself be exempt from destination protection
+    // on its scheduled retry; ordinary combat completion permits admission.
     issue(&mut s, GameCommand::CancelCombat { combat_id: combat });
     s.advance_ticks(RETRY - 1);
     assert_eq!(parent(&s, id), home);

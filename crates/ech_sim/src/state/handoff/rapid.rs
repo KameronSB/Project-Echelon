@@ -28,10 +28,13 @@ impl GameState {
             }
             if !matches!(
                 record.kind(),
-                FormationKind::ArmyCorps
+                FormationKind::ArmyGroup
+                    | FormationKind::Army
+                    | FormationKind::ArmyCorps
                     | FormationKind::Division
                     | FormationKind::Brigade
                     | FormationKind::Regiment
+                    | FormationKind::AdHocGroup
             ) {
                 return Err(Reject::Echelon);
             }
@@ -43,7 +46,10 @@ impl GameState {
             None => Action::Independent,
             Some(parent) => {
                 let kind = self.oob.formation(parent).ok_or(Reject::Selection)?.kind();
-                if !matches!(kind, FormationKind::Army | FormationKind::ArmyCorps) {
+                if !matches!(
+                    kind,
+                    FormationKind::ArmyGroup | FormationKind::Army | FormationKind::ArmyCorps
+                ) {
                     return Err(Reject::Echelon);
                 }
                 if self.command_formation_country(parent) != Some(country) {

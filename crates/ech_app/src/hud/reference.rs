@@ -45,7 +45,7 @@ const GROUPS: &[(&str, &[(&str, &str)])] = &[
             ("Stack", "Open the list to pick one counter."),
             (
                 "Independent",
-                "Open the HUD badge. Ctrl-click two Corps and choose Form Army. Check retained duties before confirming.",
+                "Open the HUD badge. Ctrl-click two Corps and choose Form Army, or select Armies and choose Army Gp. Review retained duties before confirming.",
             ),
         ],
     ),
@@ -62,6 +62,10 @@ const GROUPS: &[(&str, &[(&str, &str)])] = &[
                 "Preview assembly or cancel a march or arrival hold.",
             ),
             ("Space", "Pause or resume. Orders work while paused."),
+            (
+                "Draw front",
+                "Ctrl-click an eligible border edge to propose connected frontage. Drag the border to draw a partial line; adjust endpoints before confirming.",
+            ),
         ],
     ),
     (
@@ -69,10 +73,14 @@ const GROUPS: &[(&str, &[(&str, &str)])] = &[
         &[
             (
                 "Ctrl + right",
-                "On a Corps or Army, change command. On a friendly line, review joining that sector.",
+                "On a Corps, Army or Army Group portrait or HQ, change command. On a friendly line, review joining that sector.",
             ),
             ("V", "Review leaving the front. Keep the parent command."),
-            ("U", "Unassign command. The organic parent stays on record."),
+            ("U", "Make independent. The organic parent stays on record."),
+            (
+                "Portrait right-click",
+                "Right-click the selected command for parent navigation, transfer, independence or frontline release.",
+            ),
             (
                 "Inspect",
                 "Operations shows the formation's local roles or a Battalion's sector, route and reason. Select the line for coverage.",

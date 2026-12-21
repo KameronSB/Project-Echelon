@@ -13,6 +13,17 @@ use crate::{
 pub(crate) enum HierarchyAction {
     CreateCorps,
     FormArmy,
+    FormArmyGroup,
+}
+
+impl HierarchyAction {
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::CreateCorps => "Create Corps",
+            Self::FormArmy => "Form Army",
+            Self::FormArmyGroup => "Form Army Group",
+        }
+    }
 }
 
 /// Retain sources separately from any later destination/chooser selection.
@@ -94,32 +105,25 @@ pub(crate) fn preview_sources(
                 "{name} is not an active independently commandable formation. Select its command owner instead."
             ));
         }
-        let kind_allowed = matches!(
+        let lower = matches!(
             record.kind(),
             FormationKind::Division
                 | FormationKind::Brigade
                 | FormationKind::Regiment
                 | FormationKind::AdHocGroup
-        ) || action == HierarchyAction::FormArmy
-            && record.kind() == FormationKind::ArmyCorps;
+        );
+        let kind_allowed = match action {
+            HierarchyAction::CreateCorps => lower,
+            HierarchyAction::FormArmy => lower || record.kind() == FormationKind::ArmyCorps,
+            HierarchyAction::FormArmyGroup => record.kind() == FormationKind::Army,
+        };
         if !kind_allowed {
             return Err(format!(
-                "{name} cannot be a source for {}. Clear incompatible selections{}.",
-                if action == HierarchyAction::CreateCorps {
-                    "Create Corps"
-                } else {
-                    "Form Army"
-                },
-                if action == HierarchyAction::CreateCorps
-                    && record.kind() == FormationKind::ArmyCorps
-                {
-                    " or use Form Army to preserve existing Corps"
-                } else {
-                    ""
-                }
+                "{name} cannot be a source for {}. Clear incompatible selections.",
+                action.label()
             ));
         }
-        if action == HierarchyAction::FormArmy
+        if action != HierarchyAction::CreateCorps
             && state
                 .effective_operational_manoeuvre_battalion_ids(id)
                 .is_empty()
@@ -148,11 +152,6 @@ pub(crate) fn preview_sources(
     let Some(issuing_faction) = faction else {
         return Err("Select eligible command sources.".into());
     };
-    for &id in &selected {
-        if action == HierarchyAction::CreateCorps && state.formation_has_operational_conflict(id) {
-            return Err(operational_conflict_reason(state, id));
-        }
-    }
     let raw = selected.into_iter().collect::<Vec<_>>();
     // The live simulation owns normalisation and compatibility, including
     // scheduled overrides and existing delegated Army responsibility.
@@ -160,6 +159,8 @@ pub(crate) fn preview_sources(
         HierarchyAction::CreateCorps => state.validate_corps_sources(issuing_faction, &raw).map_err(|reason| {
             if matches!(reason,ech_sim::CorpsCreationRejection::TooFewFormations {..}) {
                 "Select at least two eligible lower commands. An ancestor and its descendant count once.".into()
+            } else if let ech_sim::CorpsCreationRejection::OperationalConflict(id) = reason {
+                operational_conflict_reason(state, id)
             } else {
                 corps_rejection(&reason)
             }
@@ -171,6 +172,7 @@ pub(crate) fn preview_sources(
                 army_rejection(&reason)
             }
         })?,
+        HierarchyAction::FormArmyGroup => state.validate_army_group_sources(issuing_faction, &raw).map_err(|reason| army_group_rejection(&reason))?,
     };
     let command = match action {
         HierarchyAction::CreateCorps => GameCommand::CreateCorps {
@@ -180,6 +182,10 @@ pub(crate) fn preview_sources(
             subordinate_formations: raw,
         },
         HierarchyAction::FormArmy => GameCommand::FormArmy {
+            issuing_faction,
+            subordinate_formations: raw,
+        },
+        HierarchyAction::FormArmyGroup => GameCommand::FormArmyGroup {
             issuing_faction,
             subordinate_formations: raw,
         },
@@ -223,23 +229,43 @@ fn operational_conflict_reason(state: &ech_sim::GameState, id: FormationId) -> S
 }
 
 pub(crate) fn army_rejection(reason: &ech_sim::CommandHierarchyRejection) -> String {
+    hierarchy_rejection(
+        reason,
+        "Army",
+        "Select active independent commands with manoeuvre Battalions.",
+    )
+}
+
+pub(crate) fn army_group_rejection(reason: &ech_sim::CommandHierarchyRejection) -> String {
+    hierarchy_rejection(
+        reason,
+        "Army Group",
+        "Select active independent Armies with manoeuvre Battalions.",
+    )
+}
+
+fn hierarchy_rejection(
+    reason: &ech_sim::CommandHierarchyRejection,
+    echelon: &str,
+    selection: &str,
+) -> String {
     use ech_sim::CommandHierarchyRejection as R;
     match reason {
-        R::EmptySelection => "Form Army rejected: select eligible formations or physical HQs first.".into(),
-        R::IneligibleFormation(_) => "Select active independent commands with manoeuvre Battalions.".into(),
-        R::WrongFaction => "Form Army rejected: select formations from your own faction.".into(),
-        R::AmbiguousCountryOwner => "Select formations belonging to one country to fund the new Army headquarters.".into(),
-        R::CountryAuthorityRequired => "Use the owning country's controls to form this Army.".into(),
+        R::EmptySelection => format!("Form {echelon} rejected: select eligible formations or physical HQs first."),
+        R::IneligibleFormation(_) => selection.into(),
+        R::WrongFaction => format!("Form {echelon} rejected: select formations from your own faction."),
+        R::AmbiguousCountryOwner => format!("Select formations belonging to one country to fund the new {echelon} headquarters."),
+        R::CountryAuthorityRequired => format!("Use the owning country's controls to form this {echelon}."),
         R::OperationalConflict(id) => format!("Formation #{} has a conflicting operation or reserve responsibility. Review its current duty before regrouping.", id.value()),
-        R::RequiresReviewedHandoff(id) => format!("Formation #{} reports to another command. Review its independence using Organise before forming this Army.", id.value()),
+        R::RequiresReviewedHandoff(id) => format!("Formation #{} reports to another command. Review its independence using Organise before forming this {echelon}.", id.value()),
         R::PendingHandoff(id) => format!("Formation #{} has a pending handoff. Complete or cancel that review first.", id.value()),
         R::TimedReporting(id) => format!("Formation #{} has a timed reporting assignment. Wait for it to expire or review its release first.", id.value()),
-        R::IndependentMission(id) => format!("Formation #{} has an independent containment mission. Finish or release that mission before reporting to an Army.", id.value()),
-        R::MissingHeadquarters(id) => format!("Formation #{} needs its existing physical headquarters to report to an Army.", id.value()),
+        R::IndependentMission(id) => format!("Formation #{} has an independent containment mission. Finish or release that mission before reporting to the new {echelon}.", id.value()),
+        R::MissingHeadquarters(id) => format!("Formation #{} needs its existing physical headquarters to report to the new {echelon}.", id.value()),
         R::InvalidHierarchy => "Check administrative roots and existing attachments. Select a detached formation separately from its former superior.".into(),
-        R::NoHeadquartersPlacement => "Form Army rejected: no friendly traversable cell has room for the required physical HQs.".into(),
+        R::NoHeadquartersPlacement => format!("Form {echelon} rejected: no friendly traversable cell has room for the required physical HQs."),
         R::IdentityExhausted => "No more command identities are available.".into(),
-        _ => "Unable to form the Army. Check the selected commands and their current responsibilities.".into(),
+        _ => format!("Unable to form the {echelon}. Check the selected commands and their current responsibilities."),
     }
 }
 
@@ -257,6 +283,11 @@ pub(crate) fn corps_rejection(reason: &ech_sim::CorpsCreationRejection) -> Strin
         R::UnknownFormation(_) | R::InactiveFormation(_) => "A selected command is unavailable. Reselect active formations.".into(),
         R::FormationNotIndependentlyCommandable(_) | R::UnsupportedFormationKind { .. } => "Choose independent Divisions, Brigades or Regiments for the new Corps.".into(),
         R::FutureOperationalAssignment(_) => "A scheduled assignment prevents the selected commands from regrouping.".into(),
+        R::RequiresReviewedHandoff(id) => format!("Formation #{} reports to another command. Review its transfer or independence using Organise.", id.value()),
+        R::PendingHandoff(id) => format!("Formation #{} has a pending handoff. Complete or cancel it first.", id.value()),
+        R::TimedReporting(id) => format!("Formation #{} has a timed reporting assignment. Review its release first.", id.value()),
+        R::IndependentMission(id) => format!("Formation #{} holds a separate containment mission. Finish or release it first.", id.value()),
+        R::AmbiguousEffectiveSelection => "An effective branch also reports through another command. Review the selection and detachments.".into(),
         R::MissingCommandHost => "The selection needs a valid command headquarters.".into(),
         R::InvalidResultingOrderOfBattle => "These commands cannot report to the same Corps. Check their reporting lines.".into(),
         _ => "No more command identities or positions are available.".into(),
@@ -313,6 +344,7 @@ mod tests {
                     issuing_faction: FactionId::SideA,
                     subordinate_formations: ids,
                 },
+                HierarchyAction::FormArmyGroup => unreachable!(),
             };
             let mut authoritative = state.clone();
             let result = authoritative.apply_command(&command);
@@ -343,6 +375,55 @@ mod tests {
                         ech_sim::ArmyFormationResult::Created { .. }
                     )
             ));
+        }
+    }
+
+    #[test]
+    fn hierarchy_normal_italy_defence_survives_creation_preflight_and_admission() {
+        let mut state = italy_startup();
+        state
+            .enable_personnel(ech_sim::PersonnelConfig::v1(
+                [ech_sim::PersonnelPools::new(0, 50_000, 5_000, 2_000); 2],
+                ech_sim::SupplyOffReplacementPolicy::FriendlyTerritory,
+            ))
+            .unwrap();
+        state.enable_named_commanders(17).unwrap();
+        let simulation = SimulationResource::new(state.clone());
+        let owner = FormationId::new(110);
+        let source = state.front_line_order_for_formation(owner).unwrap().id();
+        let defence = state.defensive_operation(source).unwrap().clone();
+        for action in [HierarchyAction::CreateCorps, HierarchyAction::FormArmy] {
+            for selected in [
+                sources(&[110, 112, 115], &[]),
+                sources(&[], &[1090, 1190, 1290]),
+            ] {
+                let command = resolve_sources(action, &simulation, &selected).unwrap();
+                assert_eq!(simulation.state(), &state, "preflight is passive");
+                let mut candidate = state.clone();
+                let result = candidate.apply_command(&command);
+                assert!(
+                    matches!(
+                        result,
+                        ech_sim::CommandResult::CorpsCreation(
+                            ech_sim::CorpsCreationResult::Created { .. }
+                        ) | ech_sim::CommandResult::ArmyFormation(
+                            ech_sim::ArmyFormationResult::Created { .. }
+                        )
+                    ),
+                    "{result:?}"
+                );
+                assert_eq!(candidate.defensive_operation(source), Some(&defence));
+                assert_eq!(
+                    candidate.front_line_order(source),
+                    state.front_line_order(source)
+                );
+                for unit in state.units() {
+                    assert_eq!(
+                        candidate.unit(unit.id()).unwrap().position(),
+                        unit.position()
+                    );
+                }
+            }
         }
     }
 

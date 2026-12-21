@@ -13,6 +13,12 @@ country. Choose **Human vs human** for the default manual sandbox. Press
 require the validated Northern Italy V3 runtime files. A fresh clone needs a
 local installation. [V3 package setup](docs/northern-italy-v3-package.md)
 
+To [try live command changes, rapid borders and point advances](docs/tactical-formation-ai-v11.md),
+open **Developer / Legacy → Gameplay review · Free Play → Tactical Formation AI V1.1**.
+Five paused openings cover moving Divisions, border drawing, Army Groups,
+Piacenza reserves and an advance into enemy territory. See the
+[V1.1 acceptance report](docs/tactical-formation-ai-v11-acceptance.md) for paired tests and measurements.
+
 For the [Tactical Formation AI V1 walkthrough](docs/tactical-formation-ai-v1.md),
 choose **Developer / Legacy → Gameplay review · Free Play → Tactical Formation AI V1**.
 Try a Regiment advance, a Brigade approach, a Division in combat, Army

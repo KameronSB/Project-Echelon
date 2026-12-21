@@ -58,6 +58,78 @@ fn target(game: &GameState, side: FactionId) -> MicroHexCoord {
     target
 }
 
+#[test]
+#[ignore = "requires the installed Northern Italy V3 package"]
+fn tactical_v11_open_and_defended_approaches_keep_physical_capture_checks() {
+    use FactionId::{SideA, SideB};
+    let initial = environment(true);
+    for (side, q, r, defended) in [
+        (SideA, 3, 5, false),
+        (SideB, -2, 0, false),
+        (SideA, 2, 2, true),
+        (SideB, -2, -2, true),
+        (SideA, 3, 0, false),
+    ] {
+        let mut game = initial.clone();
+        let owner = formation(side, 112);
+        let target = MicroHexCoord::new(q, r);
+        let hq = game.oob().formation(owner).unwrap().hq_unit().unwrap();
+        assert_eq!(
+            game.control_at(target),
+            Some(TerritorialControl::Controlled(side.opposite()))
+        );
+        let command = game
+            .preview_formation_advance(owner, side, target, false)
+            .unwrap()
+            .command();
+        issue(&mut game, side, &command);
+        let source = game.front_line_order_for_formation(owner).unwrap().id();
+        let mut combat = false;
+        for _ in 0..480 {
+            game.advance_one_tick();
+            game.validate_combat_indexes().unwrap();
+            game.validate_movement_order_index().unwrap();
+            let objective = game.objective_for_source(source).unwrap();
+            assert_eq!(objective.objective.target, target);
+            assert_ne!(game.unit(hq).unwrap().position(), target);
+            combat |= objective
+                .participants
+                .iter()
+                .any(|&id| game.engagement_for_unit(id).is_some());
+            if objective.status == FrontLineObjectiveStatus::Secured {
+                break;
+            }
+        }
+        let objective = game.objective_for_source(source).unwrap();
+        assert!(objective.participants.iter().any(|&id| {
+            game.unit(id).unwrap().position() != initial.unit(id).unwrap().position()
+        }));
+        let occupied = game
+            .occupants_at(target)
+            .iter()
+            .any(|id| objective.participants.contains(id));
+        if (q, r) == (3, 0) {
+            assert!(matches!(
+                objective.status,
+                FrontLineObjectiveStatus::Waiting(_)
+            ));
+            assert!(!occupied);
+            assert_eq!(
+                game.control_at(target),
+                Some(TerritorialControl::Controlled(side.opposite()))
+            );
+        } else {
+            assert_eq!(objective.status, FrontLineObjectiveStatus::Secured);
+            assert_eq!(
+                game.control_at(target),
+                Some(TerritorialControl::Controlled(side))
+            );
+            assert!(occupied);
+        }
+        assert_eq!(combat, defended);
+    }
+}
+
 fn expected_responsibility(game: &GameState, owner: FormationId, id: UnitId) -> FormationId {
     let leaf = game.oob().battalion_formation_for_unit(id).unwrap();
     assert!(
@@ -122,7 +194,7 @@ fn begin(
     assert!(game.is_tactical_point(plan_id));
     assert_eq!(
         objective.policy_version,
-        FrontLineObjectiveRules::TACTICAL_VERSION
+        FrontLineObjectiveRules::TACTICAL_REVIEW_VERSION
     );
     let plan = game.offensive_plan(plan_id).unwrap();
     assert_eq!(plan.owner, owner);

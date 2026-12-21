@@ -1,5 +1,49 @@
 # Architecture
 
+## Tactical Formation AI V1.1
+
+The [Free Play guide](tactical-formation-ai-v11.md) covers the controls.
+Hierarchy creation previews and commits use the same checked transaction.
+An active command may change its reporting parent while retaining its own
+mission. The validator checks effective branches, participant snapshots,
+pending transfers, country ownership and the receiving hierarchy. A superior
+cannot take a child away from another command's execution by changing the OOB.
+An explicit handoff or release resolves that conflict. A new report remains
+outside the receiving operation until admitted. This applies to direct
+assignment, the compact tray and the country command boundary.
+
+`FormArmyGroup` is appended to the command protocol. It accepts active
+independently commandable Armies with physical HQs, effective manoeuvre
+strength and a common administrative Force and country. It uses the regular
+new-command HQ placement and personnel accounting. The resulting Group
+coordinates reporting. Army sector delegation remains with its Armies.
+
+The client retains the pointer stroke, indexed boundary candidates, undo
+history and invalid-preview hints. Ctrl is latched at press. Connected picks
+walk the exact incident graph in both directions, stop at ambiguity and
+require a shorter sector beyond 256 edges. Freehand uses the projected
+edge scale and up to 24 interpolated samples per gap. Only the final checked
+edge chain crosses the simulation boundary. Idle Ctrl-right-click assignment,
+map authoring, and changing a frontline's participants are separate routes.
+
+New eligible human Free Play lines stamp deployment policy 3 in the existing
+version field. Version 2 sources keep their deployment behavior. Sector
+staging uses committed local responsibility and retains suitable destinations.
+The usual sampled search can expand to remaining owned edges when the
+samples have no legal anchor. Failed anchors register local watches. The
+inspector consumes retained duty and destination data. Existing support,
+manual orders, separate pockets, and active objectives retain their authority.
+
+For a new implicit lower-formation point approach beyond first contact,
+the local estimator checks shortest approaches for intervening defenders.
+Open approaches initially allocate one edge per three members, rounded up.
+Occupied approaches retain the wider supporting line. Both still use the
+ordinary offensive planner and its donor, combat and capture checks.
+Objective policy 3 checks for physical engagement or an active order owned
+by the plan before treating an advancing participant as progress. Older
+policies 1 and 2 keep their prior evaluation. The existing version fields
+carry these choices through save, restore and replay.
+
 ## Tactical Formation AI V1
 
 The [player walkthrough](tactical-formation-ai-v1.md) follows the ordinary
@@ -367,7 +411,7 @@ card resolves lower commands to eligible direct Corps. The chooser orders
 valid options by effective battalion count, then stable formation ID.
 
 An uncommitted independent Division, Brigade or Regiment can join a Corps.
-An idle independent Corps can join an Army. These two arrivals preserve
+An independent Corps with compatible duties can join an Army. These two arrivals preserve
 the destination's explicit Corps participation lists and Army delegation.
 The transfer leaves accepted plan rosters, controllers and pending work in
 place. Defensive input comparisons consider retained participants only.
@@ -1033,7 +1077,7 @@ The current terrain generator and its tile values are deterministic authoritativ
 
 Material colors, meshes, world/UI conversion, picking, lighting, highlights, Bevy entities, selected `FormationId`/`UnitId` values, selected-frontline and hover targets, counter hover timers and pointer positions, map tool, frontline stroke context, effective-line/sector/command-line render caches, tooltip strings, bottom-card nodes, inspector focus/tabs, summary and row caches, OOB expansion/mode/scroll/visibility, debug-overlay visibility, panel layout, pause/speed controls, real-time accumulation, and clock widgets remain client-local presentation concerns in `ech_app`. They do not enter authoritative hashes or future replication. The same authoritative scenario and ordered commands therefore reproduce Corps/HQ identity and placement, hierarchy, participation, HQ movement plans, and frontage allocation without screen coordinates, pointer values, tooltip text, allocation addresses, Bevy lifetimes, or platform memory layout.
 
-Apart from transactional runtime Corps/Army creation and the narrow direct-subordinate participation toggle on a Corps-owned line, general OOB editing, arbitrary operational reassignment, assignment of unrelated/non-direct formations, runtime Army Group creation, arbitrary ad hoc battlegroups, Corps deletion/management, independent player support-attack orders, player withdrawal, joint ownership, advanced offensive/battle-plan automation beyond bounded local coordination, formation operational reserves and shallow secured-breach exploitation, detailed frontage combat effects, artillery, armour/piercing, entrenchment, leaders, command bonuses/range, radio/staff/destruction effects, fog of war, smooth interpolation, zones of control, roads/rail, weather, objectives, victory, supply, AI, networking, rollback, saves, and equipment are deferred. Destination intent is only a deterministic per-unit/group-area execution primitive toward explicit geographic coordinates; local coordinated execution composes this primitive without introducing general operational or strategic AI. Current frontline deployment performs defensive positioning only: `FrontLineOrder effective sector -> optional participating Corps-subordinate partition -> effective manoeuvre roster -> sector-constrained friendly assignment -> existing movement plans`, while HQ automation positions physical HQs behind the relevant responsibility through normal movement. It never attacks or moves HQs onto the line. Existing deeper authored orders retain precedence. Future roads, supply, and communications may enter HQ candidate scoring through a separate policy/query boundary; none is stored in HQ preference, movement, destination intent, participation, frontline intent, or sector weight today.
+Apart from transactional creation of Corps, Armies and Army Groups, reviewed handoffs and explicit frontline participation, general OOB editing, arbitrary operational reassignment, assignment of unrelated/non-direct formations, arbitrary ad hoc battlegroups, Corps deletion/management, independent player support-attack orders, player withdrawal, joint ownership, advanced offensive/battle-plan automation beyond bounded local coordination, formation operational reserves and shallow secured-breach exploitation, detailed frontage combat effects, artillery, armour/piercing, entrenchment, leaders, command bonuses/range, radio/staff/destruction effects, fog of war, smooth interpolation, zones of control, roads/rail, weather, objectives, victory, supply, AI, networking, rollback, saves, and equipment are deferred. Destination intent is only a deterministic per-unit/group-area execution primitive toward explicit geographic coordinates; local coordinated execution composes this primitive without introducing general operational or strategic AI. Current frontline deployment performs defensive positioning only: `FrontLineOrder effective sector -> optional participating Corps-subordinate partition -> effective manoeuvre roster -> sector-constrained friendly assignment -> existing movement plans`, while HQ automation positions physical HQs behind the relevant responsibility through normal movement. It never attacks or moves HQs onto the line. Existing deeper authored orders retain precedence. Future roads, supply, and communications may enter HQ candidate scoring through a separate policy/query boundary; none is stored in HQ preference, movement, destination intent, participation, frontline intent, or sector weight today.
 
 
 ## Defensive Operations V1.1 responsibility and execution

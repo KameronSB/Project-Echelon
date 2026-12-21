@@ -304,6 +304,11 @@ pub enum GameCommand {
     MarchFormations {
         batch: Box<crate::PlayerMarchBatch>,
     },
+    /// Create a physical reporting headquarters above existing Armies.
+    FormArmyGroup {
+        issuing_faction: FactionId,
+        subordinate_formations: Vec<FormationId>,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -445,6 +450,7 @@ pub enum CommandResult {
     SupplyFactories(crate::AllocationResult),
     FrontageMission(crate::FrontageMissionResult),
     OffensiveRecovery(crate::OffensiveRecoveryResult),
+    ArmyGroupFormation(crate::ArmyGroupFormationResult),
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]

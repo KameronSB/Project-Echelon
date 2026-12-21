@@ -901,7 +901,7 @@ impl ToolbarAction {
                 "Draw a connected friendly rear line or inspect the current withdrawal. Movement requires explicit execution."
             }
             Self::Relocate => {
-                "Right-click to march or advance; Shift-right queues. Ctrl-right a command portrait/HQ to change reporting, or a frontline to assign duty. U: Unassign Command. V: Leave Frontline. Relocate offers optional facing."
+                "Right-click to march or advance; Shift-right queues. Ctrl-right a command portrait/HQ to change reporting, or a frontline to assign duty. U: Make independent. V: Leave Frontline. Relocate offers optional facing."
             }
             Self::Organise => "Manage operational reporting lines or create new commands.",
             Self::Capture => {
@@ -2327,10 +2327,13 @@ fn handle_toolbar_buttons(
         *input_mode = ActiveMapTool::None;
     }
     if outcome.is_changed()
-        && let Some(CommandResult::ArmyFormation(ech_sim::ArmyFormationResult::Created {
-            army,
-            ..
-        })) = outcome.result.as_ref()
+        && let Some(
+            CommandResult::ArmyFormation(ech_sim::ArmyFormationResult::Created { army, .. })
+            | CommandResult::ArmyGroupFormation(ech_sim::ArmyGroupFormationResult::Created {
+                army_group: army,
+                ..
+            }),
+        ) = outcome.result.as_ref()
     {
         formations.select(*army);
         units.clear_units();

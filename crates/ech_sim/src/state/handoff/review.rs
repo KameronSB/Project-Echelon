@@ -195,6 +195,9 @@ impl GameState {
             action,
             Action::Join(_) | Action::Withdraw(_) | Action::LeaveOwned(_)
         );
+        // A whole command can carry its own operations through a reporting
+        // change. Joining a superior's line is an additional operational act.
+        let reporting_only = !operation && !matches!(action, Action::ReportAndJoin { .. });
         let joining = match action {
             Action::ReportAndJoin { superior, source } => {
                 let line = self
@@ -225,7 +228,6 @@ impl GameState {
             _ => None,
         };
         let below = |root, id| root == id || self.oob.is_effective_ancestor_of(root, id, now);
-        let overlaps = |a, b| below(a, b) || below(b, a);
         let owns = |id| -> Result<&FormationRecord, Reject> {
             let f = self
                 .oob
@@ -251,6 +253,12 @@ impl GameState {
         }
         for (&target, incoming) in &arrivals {
             let parent = owns(target)?;
+            // A new reporting edge changes the receiver's reviewed roster.
+            // Preserve pending requests at both ends, while allowing their own
+            // scheduled retry (and explicit operational replacements).
+            if reporting_only && self.pending_handoff_overlaps_branch(target, retry) {
+                return Err(Reject::Pending);
+            }
             if incoming.iter().any(|&id| {
                 id == parent.id()
                     || self
@@ -279,7 +287,9 @@ impl GameState {
         let mut sources = BTreeSet::new();
         let mut allowed = BTreeSet::new();
         let mut released_sectors = BTreeSet::new();
+        let mut retained_sources = BTreeSet::new();
         let mut donors = BTreeMap::<FrontLineOrderId, BTreeSet<UnitId>>::new();
+        let mut combat_requires_release = false;
         if let Action::LeaveOwned(source) = action {
             let [owner] = formations.as_slice() else {
                 return Err(Reject::Selection);
@@ -320,25 +330,32 @@ impl GameState {
                 owns(old)?;
             }
             parents.push(old);
-            if self.pending_handoffs().any(|r| {
-                Some(r.id) != retry
-                    && r.preview
-                        .formations
-                        .iter()
-                        .any(|&other| overlaps(id, other))
-            }) {
+            let pending = if reporting_only {
+                self.pending_handoff_overlaps_branch(id, retry)
+            } else {
+                self.pending_handoffs().any(|record| {
+                    Some(record.id) != retry
+                        && record
+                            .preview
+                            .formations
+                            .iter()
+                            .any(|&other| below(id, other) || below(other, id))
+                })
+            };
+            if pending {
                 return Err(Reject::Pending);
             }
             if !matches!(
                 child.kind(),
-                FormationKind::ArmyCorps
+                FormationKind::ArmyGroup
+                    | FormationKind::Army
+                    | FormationKind::ArmyCorps
                     | FormationKind::Division
                     | FormationKind::Brigade
                     | FormationKind::Regiment
                     | FormationKind::BattalionFormation
-            ) && !(matches!(action, Action::LeaveOwned(_))
-                && child.kind() == FormationKind::Army)
-            {
+                    | FormationKind::AdHocGroup
+            ) {
                 return Err(Reject::Echelon);
             }
             if child.kind() != FormationKind::BattalionFormation
@@ -346,6 +363,10 @@ impl GameState {
             {
                 return Err(Reject::SharedHeadquarters);
             }
+            let retained_command = reporting_only
+                && child.kind() != FormationKind::BattalionFormation
+                && child.capabilities().is_independently_commandable()
+                && child.hq_unit().is_some();
             if self
                 .command_personnel
                 .indexes
@@ -355,9 +376,21 @@ impl GameState {
                     .oob
                     .active_operational_assignment(id, now)
                     .is_some_and(|a| a.expiry_tick.is_some())
-                || self
-                    .battle_groups()
-                    .any(|g| below(id, g.host) || g.loans.iter().any(|l| below(id, l.formation)))
+                || self.battle_groups().any(|group| {
+                    let affected = below(id, group.host)
+                        || below(group.host, id)
+                        || group
+                            .loans
+                            .iter()
+                            .any(|loan| below(id, loan.formation) || below(id, loan.source_parent));
+                    let retained = retained_command
+                        && below(id, group.host)
+                        && group
+                            .loans
+                            .iter()
+                            .all(|loan| below(id, loan.formation) && below(id, loan.source_parent));
+                    affected && !retained
+                })
             {
                 return Err(Reject::Temporary);
             }
@@ -399,6 +432,17 @@ impl GameState {
             }
             members.extend_from_slice(&units);
             let source = self.operation_source_for(id);
+            if !combat_requires_release
+                && units.iter().any(|&u| self.engagement_for_unit(u).is_some())
+            {
+                // Manual combat can have displaced the engaged Battalion's
+                // march lease. Other participants and HQs still belong to the
+                // superior's shared march until the reviewed reporting change.
+                combat_requires_release = !retained_command
+                    || matches!(action, Action::Organic)
+                    || source.is_some_and(|line| self.admitted(line, id))
+                    || self.handoff_releases_superior_march(id, target);
+            }
             if let Action::Join(line) | Action::Withdraw(line) = action
                 && (source != Some(line)
                     || !self.can_amend_operation(id, matches!(action, Action::Join(_))))
@@ -459,7 +503,16 @@ impl GameState {
                 }
                 let owner = line.commanding_formation();
                 if below(id, owner) && Some(line.id()) != delegated {
-                    return Err(Reject::Conflict);
+                    if !retained_command {
+                        return Err(Reject::Conflict);
+                    }
+                    // A retained branch's internal frontage is unchanged. A
+                    // delegated sector from an old superior is handled by the
+                    // explicit release logic above instead.
+                    retained_sources.insert(line.id());
+                    allowed.insert(line.id());
+                    sources.insert(line.id());
+                    continue;
                 }
                 if below(owner, id) || target.is_some_and(|dest| below(owner, dest)) {
                     sources.insert(line.id());
@@ -488,28 +541,35 @@ impl GameState {
             return Err(Reject::Conflict);
         }
         let duties = self.handoff_duties(&members);
-        if duties.loan > 0 {
-            return Err(Reject::Temporary);
-        }
         // Deleting a delegated sector releases just the automatic reserves created
         // by that sector. Player designations continue to require explicit release.
         if members
             .iter()
             .filter_map(|u| self.command.reserve_by_unit.get(u))
             .any(|group| {
-                self.reserve_formation(*group)
-                    .and_then(|r| r.automatic_source)
-                    .is_none_or(|s| !released_sectors.contains(&s))
+                self.reserve_formation(*group).is_none_or(|r| {
+                    let retained = reporting_only
+                        && formations
+                            .iter()
+                            .any(|&root| below(root, r.owner) && below(root, r.formation))
+                        && r.automatic_source
+                            .is_none_or(|s| !released_sectors.contains(&s));
+                    !retained
+                        && r.automatic_source
+                            .is_none_or(|s| !released_sectors.contains(&s))
+                })
             })
         {
             return Err(Reject::Reserve);
         }
-        if duties.fallback > 0
-            || sources.iter().any(|&s| {
-                self.fallback_for_source(s)
-                    .is_some_and(|p| p.phase.holds_responsibility())
-            })
-        {
+        if self.fallback_plans().any(|plan| {
+            !retained_sources.contains(&plan.source)
+                && plan.phase.holds_responsibility()
+                && (sources.contains(&plan.source)
+                    || members
+                        .iter()
+                        .any(|&u| self.fallback_holds_unit(plan.source, u)))
+        }) {
             return Err(Reject::Fallback);
         }
         if members.iter().any(|u| {
@@ -528,7 +588,7 @@ impl GameState {
         }) {
             return Err(Reject::Conflict);
         }
-        let waiting = if duties.engaged > 0 {
+        let waiting = if combat_requires_release {
             Some(HandoffWait::Combat)
         } else if matches!(action, Action::Join(_) | Action::ReportAndJoin { .. })
             && formations

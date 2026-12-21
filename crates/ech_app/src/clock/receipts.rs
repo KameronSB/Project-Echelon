@@ -152,6 +152,19 @@ pub(super) fn record(
                         created_corps.len()
                     );
                 }
+                R::ArmyGroupFormation(ech_sim::ArmyGroupFormationResult::Created {
+                    army_group,
+                    armies,
+                }) => {
+                    receipt.subject = format!(
+                        "{} formed with {} Armies",
+                        state
+                            .oob()
+                            .formation(*army_group)
+                            .map_or("Army Group", |f| f.technical_label()),
+                        armies.len()
+                    );
+                }
                 _ => {}
             }
             receipt.first_reason = rejection_reason(result, state);
@@ -281,6 +294,7 @@ fn subject(command: &C, state: &ech_sim::GameState) -> String {
         | C::SupersedeFallbackLine { .. } => "Fallback line".into(),
         C::CreateCorps { .. } => "Create Corps".into(),
         C::FormArmy { .. } => "Form Army".into(),
+        C::FormArmyGroup { .. } => "Form Army Group".into(),
         C::ReconsiderArmyResponsibility { .. } => "Review Army responsibility".into(),
         C::AssignFrontageMission { .. } => "Assign frontage mission".into(),
         C::ReleaseFrontageMission { .. } => "Release frontage mission".into(),
@@ -435,6 +449,9 @@ pub(super) fn rejection_reason(result: &R, state: &ech_sim::GameState) -> Option
         R::ArmyFormation(ArmyFormationResult::Rejected(reason)) => {
             crate::hierarchy_input::army_rejection(reason)
         }
+        R::ArmyGroupFormation(ech_sim::ArmyGroupFormationResult::Rejected(reason)) => {
+            crate::hierarchy_input::army_group_rejection(reason)
+        }
         R::HierarchyRejected(reason)
         | R::ReserveFormation(ReserveFormationResult::Rejected(reason)) => format!("{reason:?}"),
         R::BattleGroup(BattleGroupCommandResult::Rejected(reason)) => reason.to_string(),
@@ -466,6 +483,7 @@ pub(super) fn rejection_reason(result: &R, state: &ech_sim::GameState) -> Option
         | R::Fallback(_)
         | R::CorpsCreation(_)
         | R::ArmyFormation(_)
+        | R::ArmyGroupFormation(_)
         | R::ReserveFormation(_)
         | R::BattleGroup(_)
         | R::Personnel(_)
@@ -532,7 +550,8 @@ fn progress(result: &R, command: &C) -> &'static str {
             "Execution progresses on simulation ticks."
         }
         R::CorpsCreation(ech_sim::CorpsCreationResult::Created { .. })
-        | R::ArmyFormation(ech_sim::ArmyFormationResult::Created { .. }) => {
+        | R::ArmyFormation(ech_sim::ArmyFormationResult::Created { .. })
+        | R::ArmyGroupFormation(ech_sim::ArmyGroupFormationResult::Created { .. }) => {
             "Command formed. Select its card to command."
         }
         _ => "",

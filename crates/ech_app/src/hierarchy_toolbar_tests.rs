@@ -459,6 +459,51 @@ fn hierarchy_toolbar_rejects_battalion_mix_and_actor_mismatch_without_silent_exc
 }
 
 #[test]
+fn hierarchy_toolbar_admission_revalidates_pending_sources_and_preserves_new_offensive() {
+    let mut state = simulation().state().clone();
+    state
+        .enable_personnel(ech_sim::PersonnelConfig::v1(
+            [ech_sim::PersonnelPools::new(0, 50_000, 5_000, 2_000); 2],
+            ech_sim::SupplyOffReplacementPolicy::FriendlyTerritory,
+        ))
+        .unwrap();
+    state.enable_named_commanders(17).unwrap();
+    let mut app = hierarchy_toolbar_app(SimulationResource::new(state));
+    select_hierarchy_hqs(&mut app, &[1090, 1190]);
+    interact_icon(&mut app, ToolbarAction::CreateCorps, Interaction::Pressed);
+    assert!(app.world().resource::<CommandQueue>().is_empty());
+    crate::personnel_ui::confirm_review(app.world_mut());
+    assert!(!app.world().resource::<CommandQueue>().is_empty());
+    let mut changed = app.world().resource::<SimulationResource>().state().clone();
+    let source = install_provisional_front_lines(&mut changed).unwrap()[0];
+    assert!(matches!(
+        changed.apply_command(&GameCommand::CreateOffensivePlan {
+            issuing_faction: FactionId::SideA,
+            source,
+            objective_cells: vec![MicroHexCoord::new(4, 0), MicroHexCoord::new(4, 1)],
+        }),
+        CommandResult::OffensivePlan(ech_sim::OffensivePlanCommandResult::Created(_))
+    ));
+    app.insert_resource(SimulationResource::new(changed.clone()));
+    app.update();
+    assert!(matches!(
+        app.world().resource::<CommandOutcome>().result,
+        Some(CommandResult::CorpsCreation(
+            ech_sim::CorpsCreationResult::Created { .. }
+        ))
+    ));
+    let after = app.world().resource::<SimulationResource>().state();
+    assert_eq!(
+        after.offensive_plan_for_source(source),
+        changed.offensive_plan_for_source(source)
+    );
+    assert!(app.world().resource::<CommandQueue>().is_empty());
+    for unit in changed.units() {
+        assert_eq!(after.unit(unit.id()).unwrap().position(), unit.position());
+    }
+}
+
+#[test]
 fn hierarchy_toolbar_admission_revalidates_pending_sources_and_reports_operational_rejection() {
     let mut app = hierarchy_toolbar_app(simulation());
     select_hierarchy_hqs(&mut app, &[1090, 1190]);

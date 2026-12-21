@@ -94,10 +94,6 @@ fn defensive_v2_approach_releases_only_a_local_reserve_and_cools_after_departure
 #[test]
 #[ignore = "requires existing Northern Italy V3 package"]
 fn defensive_v2_free_play_tracks_real_advance_and_breach() {
-    use crate::{
-        DefensiveResponseKind, DefensiveResponseStatus as Status, DefensiveSeverity,
-        DefensiveThreatKind as Threat,
-    };
     let directory = std::env::var_os("ECH_V3_ASSET_DIR").map_or_else(
         || {
             std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -112,7 +108,23 @@ fn defensive_v2_free_play_tracks_real_advance_and_breach() {
         crate::RiverCrossingRules::v1(),
     )
     .unwrap();
-    let mut game = crate::build_northern_italy_free_play(imported.map, crossings).unwrap();
+    let base = crate::build_northern_italy_free_play(imported.map, crossings).unwrap();
+    for reserve_policy in [
+        crate::OffensiveReservePolicy::Auto,
+        crate::OffensiveReservePolicy::None,
+    ] {
+        defensive_v2_exercise_real_advance_and_breach(base.clone(), reserve_policy);
+    }
+}
+
+fn defensive_v2_exercise_real_advance_and_breach(
+    mut game: GameState,
+    reserve_policy: crate::OffensiveReservePolicy,
+) {
+    use crate::{
+        DefensiveResponseKind, DefensiveResponseStatus as Status, DefensiveSeverity,
+        DefensiveThreatKind as Threat,
+    };
     let a = game.unique_country_for_faction(FactionId::SideA).unwrap();
     let b = game.unique_country_for_faction(FactionId::SideB).unwrap();
     let edges = (-3..=0)
@@ -140,7 +152,35 @@ fn defensive_v2_free_play_tracks_real_advance_and_breach() {
     else {
         panic!("{result:?}")
     };
+    if reserve_policy == crate::OffensiveReservePolicy::None {
+        assert_eq!(
+            game.apply_country_command(
+                a,
+                &GameCommand::SetDefensiveIntent {
+                    issuing_faction: FactionId::SideA,
+                    source,
+                    intent: Some(crate::DefensiveIntent {
+                        reserve_policy,
+                        ..Default::default()
+                    }),
+                }
+            )
+            .unwrap(),
+            CommandResult::Defensive(crate::DefensiveCommandResult::Updated(source))
+        );
+    }
     game.advance_ticks(96);
+    let initially_reserved = game
+        .defensive_operation(source)
+        .unwrap()
+        .reserves
+        .keys()
+        .copied()
+        .collect::<BTreeSet<_>>();
+    assert_eq!(
+        initially_reserved.is_empty(),
+        reserve_policy == crate::OffensiveReservePolicy::None
+    );
     let target = MicroHexCoord::new(0, -2);
     let ids = game.effective_operational_manoeuvre_battalion_ids(FormationId::new(210));
     assert_eq!(ids.len(), 9);
@@ -164,6 +204,7 @@ fn defensive_v2_free_play_tracks_real_advance_and_breach() {
     let mut twin = game.clone();
     let mut warning = None;
     let mut unmet = false;
+    let mut covered_by_reserve = false;
     let mut capture = None;
     let mut redirected = None;
     let mut arrived = None;
@@ -183,6 +224,18 @@ fn defensive_v2_free_play_tracks_real_advance_and_breach() {
             warning.get_or_insert(tick);
             unmet |= threat.is_some_and(|t| t.severity >= DefensiveSeverity::Serious)
                 && op.unmet_threats() > 0;
+            covered_by_reserve |= threat.is_some_and(|t| {
+                t.severity >= DefensiveSeverity::Serious
+                    && op.responses.values().any(|response| {
+                        matches!(response.status, Status::Moving | Status::Committed)
+                            && response.threat_started_at == t.started_at
+                            && response.threat.distance_to(t.anchor) <= 2
+                            && response
+                                .units
+                                .iter()
+                                .any(|unit| initially_reserved.contains(unit))
+                    })
+            });
         }
         if game.control_at(target) == Some(TerritorialControl::Controlled(FactionId::SideB)) {
             capture.get_or_insert(tick);
@@ -227,9 +280,19 @@ fn defensive_v2_free_play_tracks_real_advance_and_breach() {
                 && c.advanced_attackers().iter().any(|id| ids.contains(id)))
     );
     println!(
-        "Approach {warning:?}, capture {capture:?}, reinforcement {redirected:?}, arrival {arrived:?}"
+        "{reserve_policy:?}: approach {warning:?}, covered by reserve {covered_by_reserve}, unmet {unmet}, capture {capture:?}, reinforcement {redirected:?}, arrival {arrived:?}"
     );
-    assert!(unmet);
+    if reserve_policy == crate::OffensiveReservePolicy::None {
+        // A deliberate all-forward order has no precautionary reserve, even
+        // though it can still redirect a safe donor after an actual loss.
+        assert!(unmet);
+        assert!(!covered_by_reserve);
+    } else {
+        // A correctly placed local reserve covers the warning in ordinary
+        // Free Play. The actual breach and reinforcement must still occur.
+        assert!(covered_by_reserve);
+        assert!(!unmet);
+    }
     assert!(warning.unwrap() < capture.unwrap());
     assert!(capture.unwrap() < redirected.unwrap().0);
     assert!(redirected.unwrap().0 < arrived.unwrap());

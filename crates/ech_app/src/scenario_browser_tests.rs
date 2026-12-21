@@ -374,7 +374,15 @@ fn review_browser_uses_cli_starts_and_checks_free_play_before_replacement() {
     click(&mut app, Action::Group(ScenarioGroup::DeveloperLegacy));
     click(&mut app, Action::Group(ScenarioGroup::Review));
     let opening = Review::from_launch("milan", FactionId::SideA, false).unwrap();
-    assert_eq!(REVIEWS.len(), 62);
+    assert_eq!(REVIEWS.len(), 67);
+    assert!(actions(&mut app).contains(&Action::ReviewCategory(Category::Tactical11)));
+    assert_eq!(
+        REVIEWS
+            .iter()
+            .filter(|review| review.guide().category == Category::Tactical11)
+            .count(),
+        5
+    );
     assert!(actions(&mut app).contains(&Action::ReviewCategory(Category::Tactical)));
     assert!(actions(&mut app).contains(&Action::ReviewCategory(Category::CommandUx)));
     assert!(!actions(&mut app).contains(&Action::SelectReview(opening)));
@@ -389,6 +397,11 @@ fn review_browser_uses_cli_starts_and_checks_free_play_before_replacement() {
         }
     }
     for key in [
+        "tactical-live",
+        "tactical-border",
+        "tactical-group",
+        "tactical-piacenza",
+        "tactical-advance",
         "march",
         "march-terrain",
         "march-full",
@@ -562,10 +575,12 @@ fn gameplay_review_pauses_every_opening_and_does_not_leak_into_free_play() {
             if march != ech_sim::MarchReview::Headquarters {
                 let expected = match march {
                     Opening::DirectBrigade | Opening::TacticalBrigade => 115,
-                    Opening::DirectRegiment | Opening::TacticalRegiment => 112,
+                    Opening::DirectRegiment
+                    | Opening::TacticalRegiment
+                    | Opening::TacticalAdvance => 112,
                     Opening::OrganicRegiment => 111,
                     Opening::ArmyAllocation | Opening::ChangeCorps | Opening::JoinSector => 140,
-                    Opening::ArmyMarch | Opening::IdleArmy => {
+                    Opening::ArmyMarch | Opening::IdleArmy | Opening::TacticalGroup => {
                         assert_eq!(
                             sim.state().oob().formation(owner).unwrap().kind(),
                             ech_sim::FormationKind::Army
@@ -573,7 +588,10 @@ fn gameplay_review_pauses_every_opening_and_does_not_leak_into_free_play() {
                         owner.value()
                     }
                     Opening::SecondDivision => 130,
-                    Opening::HoldFront | Opening::ActiveCorps => {
+                    Opening::HoldFront
+                    | Opening::ActiveCorps
+                    | Opening::TacticalBorder
+                    | Opening::TacticalPiacenza => {
                         assert_eq!(
                             sim.state().oob().formation(owner).unwrap().kind(),
                             ech_sim::FormationKind::ArmyCorps
@@ -583,6 +601,58 @@ fn gameplay_review_pauses_every_opening_and_does_not_leak_into_free_play() {
                     _ => 110,
                 };
                 assert_eq!(owner, FormationId::new(expected));
+                match march {
+                    Opening::TacticalLive => {
+                        for id in [110, 130].map(FormationId::new) {
+                            let order = sim
+                                .state()
+                                .formation_relocation(id)
+                                .expect("existing march");
+                            assert_eq!(order.status, ech_sim::RelocationStatus::Moving);
+                            assert!(
+                                sim.state()
+                                    .oob()
+                                    .effective_parent(id, sim.clock().elapsed())
+                                    .is_none()
+                            );
+                            assert!(order.participants.iter().any(|participant| {
+                                sim.state().relocation_owner(participant.unit_id) == Some(order.id)
+                            }));
+                        }
+                    }
+                    Opening::TacticalGroup => {
+                        let armies = sim
+                            .state()
+                            .oob()
+                            .formations()
+                            .filter(|record| {
+                                record.kind() == ech_sim::FormationKind::Army
+                                    && record.faction() == FactionId::SideA
+                            })
+                            .collect::<Vec<_>>();
+                        assert_eq!(armies.len(), 2);
+                        assert!(armies.iter().all(|record| {
+                            sim.state()
+                                .oob()
+                                .effective_parent(record.id(), sim.clock().elapsed())
+                                .is_none()
+                        }));
+                    }
+                    Opening::TacticalBorder => assert_eq!(sim.state().front_line_orders().len(), 0),
+                    Opening::TacticalPiacenza => {
+                        let line = sim.state().front_line_order_for_formation(owner).unwrap();
+                        assert_eq!(line.reference_edges().len(), 8);
+                        assert!(sim.state().defensive_operation(line.id()).is_some());
+                    }
+                    Opening::TacticalAdvance => {
+                        assert!(sim.state().front_line_order_for_formation(owner).is_none());
+                        assert_ne!(
+                            sim.state().control_at(ech_core::MicroHexCoord::new(3, 5)),
+                            Some(ech_sim::TerritorialControl::Controlled(FactionId::SideA))
+                        );
+                    }
+                    _ => {}
+                }
                 if march == Opening::PendingHandoff {
                     assert!(matches!(
                         sim.state().handoff_for(owner).unwrap().status,
@@ -597,6 +667,11 @@ fn gameplay_review_pauses_every_opening_and_does_not_leak_into_free_play() {
                         | Opening::HeldTransfer
                         | Opening::IdleArmy
                         | Opening::MultiRoot
+                        | Opening::TacticalLive
+                        | Opening::TacticalBorder
+                        | Opening::TacticalGroup
+                        | Opening::TacticalPiacenza
+                        | Opening::TacticalAdvance
                 ) {
                     assert!(
                         !drafting,

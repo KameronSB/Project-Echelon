@@ -1,4 +1,170 @@
 #[test]
+fn rapid_same_frame_window_drag_preserves_its_origin_and_rejects_a_lost_press() {
+    use bevy::{
+        input::{ButtonState, mouse::MouseButtonInput},
+        window::{CursorMoved, WindowEvent},
+    };
+    for lost in [false, true] {
+        let state = state();
+        let line = four_edge_boundary_chain(&state);
+        let start = boundary_edge_midpoint(&state, line[0]);
+        let end = boundary_edge_midpoint(&state, line[3]);
+        let (camera, transform, global) = test_camera((start + end) * 0.5);
+        let from = edge_cursor(&camera, &global, start);
+        let to = edge_cursor(&camera, &global, end);
+        let (mut app, window) = input_test_app(state.clone(), camera, transform, global);
+        app.add_message::<WindowEvent>();
+        let cursor = |position| {
+            WindowEvent::CursorMoved(CursorMoved {
+                window,
+                position,
+                delta: None,
+            })
+        };
+        let button = |state| {
+            WindowEvent::MouseButtonInput(MouseButtonInput {
+                window,
+                button: MouseButton::Left,
+                state,
+            })
+        };
+        if !lost {
+            app.world_mut().write_message(cursor(from));
+        }
+        app.world_mut().write_message(button(ButtonState::Pressed));
+        app.world_mut().write_message(cursor(to));
+        app.world_mut().write_message(button(ButtonState::Released));
+        // A hover after the release must not shorten the sampled stroke.
+        app.world_mut().write_message(cursor(from));
+        set_test_cursor(&mut app, window, from);
+        let mut mouse = app.world_mut().resource_mut::<ButtonInput<MouseButton>>();
+        mouse.press(MouseButton::Left);
+        mouse.release(MouseButton::Left);
+        app.update();
+        let tool = app.world().resource::<FrontLineToolState>();
+        if lost {
+            assert!(!tool.proposal_ready(), "{}", tool.draft_hint());
+            assert!(tool.draft_hint().contains("Incomplete"));
+        } else {
+            assert_eq!(tool.preview, line);
+            assert!(tool.proposal_ready());
+        }
+        assert_eq!(app.world().resource::<SimulationResource>().state(), &state);
+    }
+}
+
+#[test]
+fn rapid_control_click_proposes_the_connected_chain_and_control_drag_keeps_the_span() {
+    for drag in [false, true] {
+        let state = state();
+        let line = four_edge_boundary_chain(&state);
+        let start = boundary_edge_midpoint(&state, line[0]);
+        let end = boundary_edge_midpoint(&state, line[3]);
+        let (camera, transform, global) = test_camera((start + end) * 0.5);
+        let from = edge_cursor(&camera, &global, start);
+        let to = edge_cursor(&camera, &global, end);
+        let (mut app, window) = input_test_app(state.clone(), camera, transform, global);
+        let mut keys = ButtonInput::<KeyCode>::default();
+        keys.press(KeyCode::ControlRight);
+        app.insert_resource(keys);
+        set_test_cursor(&mut app, window, from);
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .press(MouseButton::Left);
+        app.update();
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .reset_all();
+        set_test_cursor(&mut app, window, if drag { to } else { from + Vec2::X });
+        let mut buttons = app.world_mut().resource_mut::<ButtonInput<MouseButton>>();
+        buttons.clear();
+        buttons.release(MouseButton::Left);
+        app.update();
+        let mut tool = app.world_mut().resource_mut::<FrontLineToolState>();
+        assert!(tool.proposal_ready(), "{}", tool.draft_hint());
+        assert!(tool.preview.contains(&line[0]));
+        if drag {
+            assert_eq!(tool.preview, line);
+        } else {
+            assert!(tool.preview.len() >= line.len());
+            assert!(
+                ech_sim::validate_front_line_edges(&state, FactionId::SideA, &tool.preview).is_ok()
+            );
+        }
+        assert!(tool.draft_action(DraftAction::Undo));
+        assert!(tool.preview.is_empty());
+        assert!(tool.draft_action(DraftAction::Redo));
+        assert!(tool.proposal_ready());
+        assert_eq!(app.world().resource::<SimulationResource>().state(), &state);
+    }
+}
+
+#[test]
+fn rapid_out_and_back_is_not_a_control_click() {
+    let state = state();
+    let mut cache = FrontLineStrokeBoundaryCache::default();
+    cache.incident_edges(&state, FactionId::SideA);
+    let line = four_edge_boundary_chain(&state);
+    let mut tool = FrontLineToolState::default();
+    tool.activate_for_test(FormationId::new(110), FactionId::SideA);
+    tool.begin_boundary_stroke();
+    tool.note_pointer_excursion(320., 16.);
+    let ok = tool.sample_pointer(&state, &cache, Vec2::ZERO, 16., true, true, |_| {
+        Some(line[0])
+    });
+    tool.finish_pointer_stroke(&state, ok);
+    assert_eq!(tool.preview, [line[0]]);
+    assert!(!tool.proposal_ready());
+}
+
+#[test]
+fn rapid_release_over_a_popup_does_not_submit_the_visible_prefix() {
+    let state = state();
+    let mut cache = FrontLineStrokeBoundaryCache::default();
+    cache.incident_edges(&state, FactionId::SideA);
+    let line = four_edge_boundary_chain(&state);
+    let mut tool = FrontLineToolState::default();
+    tool.activate_for_test(FormationId::new(110), FactionId::SideA);
+    tool.begin_boundary_stroke();
+    for edge in &line {
+        assert!(tool.sample_edge(&state, *edge, &cache.incident));
+    }
+    tool.blocked_release(&state);
+    assert_eq!(tool.preview, line);
+    assert!(!tool.proposal_ready());
+    assert!(tool.draft_hint().contains("Incomplete"));
+}
+
+#[test]
+fn rapid_missed_press_or_release_cannot_promote_a_stray_edge() {
+    let state = state();
+    let mut cache = FrontLineStrokeBoundaryCache::default();
+    cache.incident_edges(&state, FactionId::SideA);
+    let line = four_edge_boundary_chain(&state);
+    for missed_start in [false, true] {
+        let mut tool = FrontLineToolState::default();
+        tool.activate_for_test(FormationId::new(110), FactionId::SideA);
+        tool.begin_boundary_stroke();
+        let pick = |p: Vec2| {
+            ((p.x == 0.) != missed_start && (p.x == 0. || p.x == 320.)).then_some(line[0])
+        };
+        tool.sample_pointer(&state, &cache, Vec2::ZERO, 16., false, false, pick);
+        let ok = tool.sample_pointer(&state, &cache, Vec2::X * 320., 16., false, true, pick);
+        tool.finish_pointer_stroke(&state, ok);
+        assert!(tool.draft_hint().contains("Incomplete"));
+        assert!(!tool.proposal_ready());
+        let mut commands = CommandQueue::default();
+        assert!(tool.confirm_checked(&state, &mut commands).is_err());
+        assert!(commands.is_empty());
+        tool.begin_boundary_stroke();
+        assert!(tool.sample_edge(&state, line[3], &cache.incident));
+        tool.finish_boundary_stroke(&state, true);
+        assert_eq!(tool.preview, line);
+        assert!(tool.proposal_ready());
+    }
+}
+
+#[test]
 fn frontline_v2_off_edge_release_keeps_last_valid_drag() {
     let state = state();
     let line = four_edge_boundary_chain(&state);

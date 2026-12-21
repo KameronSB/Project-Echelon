@@ -33,8 +33,11 @@ impl GameState {
     pub fn is_tactical_point(&self, id: crate::OffensivePlanId) -> bool {
         self.offensive_plan(id).is_some_and(|plan| {
             self.objective_for_source(plan.source).is_some_and(|o| {
-                o.policy_version == crate::FrontLineObjectiveRules::TACTICAL_VERSION
-                    && o.offensive_plan == Some(id)
+                matches!(
+                    o.policy_version,
+                    crate::FrontLineObjectiveRules::TACTICAL_VERSION
+                        | crate::FrontLineObjectiveRules::TACTICAL_REVIEW_VERSION
+                ) && o.offensive_plan == Some(id)
                     && o.execution_owner == plan.owner
                     && o.phase != crate::FrontLineObjectivePhase::Cleared
             })

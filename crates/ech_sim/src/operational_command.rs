@@ -16,6 +16,16 @@ pub enum ArmyFormationResult {
     Rejected(CommandHierarchyRejection),
 }
 
+/// Formation of a reporting Army Group over retained physical Army commands.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub enum ArmyGroupFormationResult {
+    Created {
+        army_group: FormationId,
+        armies: Vec<FormationId>,
+    },
+    Rejected(CommandHierarchyRejection),
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub enum CommandHierarchyRejection {
     EmptySelection,

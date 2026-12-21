@@ -72,6 +72,7 @@ fn name(state: &GameState, id: FormationId) -> &str {
 fn explain(reason: Failure) -> String {
     match reason {
         Failure::Army(r) => hierarchy_input::army_rejection(&r),
+        Failure::ArmyGroup(r) => hierarchy_input::army_group_rejection(&r),
         Failure::Corps(r) => hierarchy_input::corps_rejection(&r),
         Failure::Unauthorized => "Select formations belonging to your country.".into(),
         Failure::EncounterFinished => "This encounter has ended.".into(),
@@ -117,6 +118,10 @@ fn creation_text(
         .filter_map(|id| state.unit(*id))
         .map(|u| u.technical_label())
         .collect::<Vec<_>>();
+    let group = preview
+        .nodes
+        .first()
+        .is_some_and(|node| node.kind == FormationKind::ArmyGroup);
     let scope = if preview.nodes.len() > 1 && preview.nodes.iter().skip(1).all(|n| !n.created) {
         // Count disjoint canonical Corps in the validated result. A raw
         // selection can also include one of their subordinate formations.
@@ -131,8 +136,15 @@ fn creation_text(
             })
             .sum();
         format!(
-            "{} Corps   ·   {battalions} Battalions   ·   {new} new HQ   ·   {} retained HQs\nFriendly placement and capacity checked.",
+            "{} {}   ·   {battalions} Battalions   ·   {new} new HQ   ·   {} retained HQs\nFriendly placement and capacity checked.",
             preview.nodes.len() - 1,
+            if group && preview.nodes.len() == 2 {
+                "Army"
+            } else if group {
+                "Armies"
+            } else {
+                "Corps"
+            },
             retained.len()
         )
     } else {
@@ -156,7 +168,12 @@ fn creation_text(
         }
         impact.push_str("New HQs start vacant and draw replacements over time. Commanders need officers on site.");
     }
-    if preview.nodes.iter().skip(1).any(|node| !node.created) {
+    if group {
+        if !impact.is_empty() {
+            impact.push('\n');
+        }
+        impact.push_str("Existing Armies keep their orders, responsibilities and positions under the new Army Group.");
+    } else if preview.nodes.iter().skip(1).any(|node| !node.created) {
         if !impact.is_empty() {
             impact.push('\n');
         }
@@ -165,7 +182,7 @@ fn creation_text(
         if !impact.is_empty() {
             impact.push('\n');
         }
-        impact.push_str("Draw a front after forming the Army. Its Corps will take their sectors.");
+        impact.push_str("Existing lower commands keep compatible duties. Draw a new front to review further sector assignments.");
     }
     Briefing {
         title: preview.nodes.first().map_or_else(
@@ -192,6 +209,10 @@ fn propose(sim: &SimulationResource, command: GameCommand) -> Result<Review, Str
             ..
         }
         | GameCommand::FormArmy {
+            subordinate_formations,
+            ..
+        }
+        | GameCommand::FormArmyGroup {
             subordinate_formations,
             ..
         } => {
@@ -354,6 +375,7 @@ pub(crate) fn confirm_review(world: &mut World) {
     let same_selection = match &old.command {
         GameCommand::CreateCorps { .. } => same_creation(HierarchyAction::CreateCorps),
         GameCommand::FormArmy { .. } => same_creation(HierarchyAction::FormArmy),
+        GameCommand::FormArmyGroup { .. } => same_creation(HierarchyAction::FormArmyGroup),
         GameCommand::TransferFormations { formations, .. } => {
             *formations == handoff::sources(world)
         }
@@ -387,6 +409,9 @@ pub(crate) fn confirm_review(world: &mut World) {
                 }
                 GameCommand::FormArmy { .. } => {
                     Some("Form Army queued for authoritative admission.")
+                }
+                GameCommand::FormArmyGroup { .. } => {
+                    Some("Form Army Group queued for authoritative admission.")
                 }
                 _ => None,
             };

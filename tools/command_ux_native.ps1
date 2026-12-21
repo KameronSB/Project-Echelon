@@ -27,6 +27,8 @@ $movement = @('ux','uxline','direct-march-join','direct-march-army-move','direct
 $stability = @('stable-flow','stable-ux-hold-front','stable-ux-active-transfer','stable-ux-held-transfer','stable-ux-idle-army','stable-ux-multi','stable-march-pending','stable-corps','stable-army','stable-multi','stable-ctrl','stable-cards','stable-oob')
 $stability += @('stable-tray-actions','stable-army-full-shelf','stable-army-full-oob','stable-army-full-hq','stable-army-full-tray')
 $stability += @('stable-tactical-flow-a','stable-tactical-flow-b','stable-tactical-division')
+$stability += @('stable-depth-a','stable-depth-b','stable-progress-a','stable-resistance-a','stable-resistance-b','stable-live-a','stable-live-b','stable-border-a','stable-border-b')
+$movement += @('tactical-live','tactical-border','tactical-group','tactical-piacenza','tactical-advance')
 $participation = @('participation-A','participation-B')
 $all = $stability + $movement + @($reviews.Keys) + $strength + $participation
 if (!$Cases) { $Cases = $all }
@@ -86,11 +88,11 @@ foreach ($case in $Cases) {
         $route = $case.Substring(7)
         $env:ECH_STABILITY_ROUTE = $route
         $env:ECH_FORMATION_MARCH_CAPTURE = $dir
-        if ($route -in @('army-full-oob','army-full-tray','tactical-flow-b')) {
+        if ($route -in @('army-full-oob','army-full-tray','tactical-flow-b','depth-b','resistance-b','live-b','border-b')) {
             $env:ECH_FREE_PLAY_SIDE = 'B'
             $arguments = @('--scenario=free-play','--faction=B')
         }
-        if ($route -in @('army-full-hq','army-full-tray')) {
+        if ($route -in @('army-full-hq','army-full-tray','live-b','border-b')) {
             $env:ECH_STRATEGIC_WIDTH = '1280'
         }
         if ($route -like 'ux-*' -or $route -eq 'march-pending') {

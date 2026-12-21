@@ -1143,9 +1143,11 @@ impl GameState {
         id: UnitId,
         positions: &[MicroHexCoord],
         component: &crate::FrontComponent,
-        position: MicroHexCoord,
+        whole_front: Option<&[MicroHexCoord]>,
+        cached_reach: Option<&crate::movement::ReachableArea>,
     ) -> Option<MicroHexCoord> {
         let rules = record.intent.posture.rules();
+        let position = self.unit(id)?.position();
         let distance =
             |cell: MicroHexCoord| positions.iter().map(|front| cell.distance_to(*front)).min();
         let from = distance(position)?;
@@ -1168,6 +1170,13 @@ impl GameState {
                         self.defensive_interior(record.faction, cell)
                     } else {
                         self.safe_defensive_rear_cell(record.faction, positions, component, cell)
+                            && whole_front.is_none_or(|whole| {
+                                Self::rear_sector_affinity(
+                                    cell,
+                                    positions.iter().copied(),
+                                    whole.iter().copied(),
+                                )
+                            })
                     }
                     && self.rear_inbound_load(id, cell).saturating_add(stack_cost)
                         <= self.stack_capacity(cell).value())
@@ -1177,14 +1186,20 @@ impl GameState {
         if candidates.is_empty() {
             return None;
         }
-        self.record_work(crate::WorkMetric::DefensiveRoutes, 1);
-        let reachable = crate::movement::reachable_friendly_area_from(
-            self,
-            id,
-            position,
-            TravelTicks::new(u64::from(rules.reserve_staging_route_ticks)),
-        )
-        .ok()?;
+        let computed;
+        let reachable = if let Some(reachable) = cached_reach {
+            reachable
+        } else {
+            self.record_work(crate::WorkMetric::DefensiveRoutes, 1);
+            computed = crate::movement::reachable_friendly_area_from(
+                self,
+                id,
+                position,
+                TravelTicks::new(u64::from(rules.reserve_staging_route_ticks)),
+            )
+            .ok()?;
+            &computed
+        };
         let (_, _, _, target) = candidates
             .into_iter()
             .filter_map(|(cell, to)| {
@@ -1278,6 +1293,25 @@ impl GameState {
             && self
                 .objective_for_source(record.source)
                 .is_none_or(|objective| objective.phase == crate::FrontLineObjectivePhase::Cleared);
+        let sector_aware = self.sector_rear_staging(record.faction, record.source)
+            && record.intent.policy != DefensivePolicy::Hold
+            && self.fallback_for_source(record.source).is_none()
+            && self
+                .objective_for_source(record.source)
+                .is_none_or(|objective| objective.phase == crate::FrontLineObjectivePhase::Cleared);
+        let primary_sectors = if sector_aware {
+            self.primary_rear_sectors(record.source)
+        } else {
+            Vec::new()
+        };
+        let primary_front = (!primary_sectors.is_empty())
+            .then(|| {
+                topology
+                    .primary
+                    .and_then(|component| topology.component(component))
+            })
+            .flatten()
+            .map(|component| self.defensive_positions(record.source, component));
         if !crisis && selected > record.reserve_target_power + total / 10 {
             for id in record.reserves.keys().copied().rev().collect::<Vec<_>>() {
                 if selected <= record.reserve_target_power + total / 10 {
@@ -1549,8 +1583,14 @@ impl GameState {
             }
             // Responsibility follows the committed component/sector, never the
             // coordinate where a surplus battalion happened to become reserve.
+            let primary_sector = (topology.primary == Some(reserve.component))
+                .then(|| primary_sectors.iter().find(|s| s.units.contains(&id)))
+                .flatten();
+            let whole_front = primary_sector.and(primary_front.as_deref());
             let positions = if completed_fallback.is_some() {
                 self.defensive_positions(record.source, component)
+            } else if let Some(sector) = primary_sector {
+                sector.positions.clone()
             } else {
                 topology
                     .sectors
@@ -1587,6 +1627,13 @@ impl GameState {
             let rear = |cell| {
                 self.safe_defensive_rear_cell(record.faction, &positions, component, cell)
                     && distance(cell).is_some_and(|d| d <= rules.reserve_acceptable_distance)
+                    && whole_front.is_none_or(|whole| {
+                        Self::rear_sector_affinity(
+                            cell,
+                            positions.iter().copied(),
+                            whole.iter().copied(),
+                        )
+                    })
             };
             if rear(position)
                 && reserve
@@ -1606,6 +1653,15 @@ impl GameState {
             if reserve.destination.is_some_and(|cell| {
                 self.orders.get(&id).is_some_and(|order| {
                     if !order.status().is_active() || order.destination() != Some(cell) {
+                        return false;
+                    }
+                    if sector_aware
+                        && (order.status() == OrderStatus::Blocked
+                            || !order
+                                .remaining_path()
+                                .iter()
+                                .all(|cell| self.coverage_friendly_cell(record.faction, *cell)))
+                    {
                         return false;
                     }
                     // The origin of the retained leg remains available after
@@ -1639,6 +1695,11 @@ impl GameState {
                         rear(*cell)
                             && self.map.get(*cell).is_some_and(|t| t.is_traversable())
                             && self.blocking_occupant_for(id, *cell).is_none()
+                            && (!sector_aware
+                                || self
+                                    .rear_inbound_load(id, *cell)
+                                    .saturating_add(unit.stack_cost().value())
+                                    <= self.stack_capacity(*cell).value())
                     })
                     .collect::<Vec<_>>();
             self.clear_defensive_movement(record.source, id);
@@ -1649,43 +1710,96 @@ impl GameState {
             {
                 retained.destination = None;
             }
-            candidates.sort_by_key(|cell| {
-                (
-                    if record.surplus.contains_key(&id) {
-                        self.rear_inbound_load(id, *cell)
-                    } else {
-                        0
-                    },
-                    if record.surplus.contains_key(&id) {
-                        positions
-                            .iter()
-                            .map(|p| p.distance_to(*cell))
-                            .min()
-                            .unwrap_or(0)
-                            .abs_diff(2)
-                    } else {
-                        0
-                    },
-                    position.distance_to(*cell),
-                    cell.distance_to(anchor),
-                    *cell,
-                )
-            });
             let mut destination = None;
-            for cell in candidates.into_iter().take(rules.candidate_limit) {
-                if self.defensive_move_with_horizon(
-                    record,
+            let reachable = if sector_aware && !candidates.is_empty() {
+                // One bounded reachability search ranks all legal rear slots by
+                // real travel cost, including river crossings and terrain.
+                self.record_work(crate::WorkMetric::DefensiveRoutes, 1);
+                crate::movement::reachable_friendly_area_from(
+                    self,
                     id,
-                    cell,
-                    rules.reserve_staging_route_ticks,
-                ) {
-                    destination = Some(cell);
-                    break;
+                    position,
+                    TravelTicks::new(u64::from(rules.reserve_staging_route_ticks)),
+                )
+                .ok()
+            } else {
+                None
+            };
+            if sector_aware {
+                if let Some(reachable) = reachable.as_ref() {
+                    let hq = self
+                        .rear_hq_position(primary_sector.map_or(record.owner, |s| s.formation))
+                        .or_else(|| self.rear_hq_position(record.owner));
+                    let target = candidates
+                        .iter()
+                        .filter_map(|&cell| {
+                            Some((
+                                distance(cell)?.abs_diff(2),
+                                self.rear_inbound_load(id, cell),
+                                cell.distance_to(anchor),
+                                hq.map_or(0, |hq| hq.distance_to(cell)),
+                                reachable.arrival_at(cell)?,
+                                self.rear_supply_distance(record.faction, cell),
+                                cell,
+                            ))
+                        })
+                        .min()
+                        .map(|(_, _, _, _, _, _, cell)| cell);
+                    if let Some(cell) = target
+                        && self.defensive_move_with_horizon(
+                            record,
+                            id,
+                            cell,
+                            rules.reserve_staging_route_ticks,
+                        )
+                    {
+                        destination = Some(cell);
+                    }
+                }
+            } else {
+                candidates.sort_by_key(|cell| {
+                    (
+                        if record.surplus.contains_key(&id) {
+                            self.rear_inbound_load(id, *cell)
+                        } else {
+                            0
+                        },
+                        if record.surplus.contains_key(&id) {
+                            positions
+                                .iter()
+                                .map(|p| p.distance_to(*cell))
+                                .min()
+                                .unwrap_or(0)
+                                .abs_diff(2)
+                        } else {
+                            0
+                        },
+                        position.distance_to(*cell),
+                        cell.distance_to(anchor),
+                        *cell,
+                    )
+                });
+                for cell in candidates.into_iter().take(rules.candidate_limit) {
+                    if self.defensive_move_with_horizon(
+                        record,
+                        id,
+                        cell,
+                        rules.reserve_staging_route_ticks,
+                    ) {
+                        destination = Some(cell);
+                        break;
+                    }
                 }
             }
             if destination.is_none() && allow_rear_progress {
-                destination = self
-                    .progress_defensive_rear_staging(record, id, &positions, component, position);
+                destination = self.progress_defensive_rear_staging(
+                    record,
+                    id,
+                    &positions,
+                    component,
+                    whole_front,
+                    reachable.as_ref(),
+                );
             }
             if let Some(reserve) = record
                 .reserves

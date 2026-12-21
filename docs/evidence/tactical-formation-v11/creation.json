@@ -1,0 +1,126 @@
+{
+  "before": {
+    "A": {
+      "creation": "CorpsCreation(Rejected(OperationalConflict(FormationId(110))))",
+      "physical": "SideA 20 arrived, 12 physical positions changed",
+      "trace": [
+        "870332ae546cfc1c4d45c1504478dd19f21c973fbf0d7d907464281c55dc9f93",
+        "870332ae546cfc1c4d45c1504478dd19f21c973fbf0d7d907464281c55dc9f93",
+        "a579a449dfae92dcf3cbe5956dbf8f48c93b95350b87b904a93b5641e9078aa6",
+        "38e18f5e88b1c716b831091d9d01bb9db0e1601139df0d2c60615ab994318dee",
+        "9f7808b656560d8821c70e416a504552db70a6559042e3c6827fd57f700ba30e",
+        "a9afacb5872357a72ecad0737c7de62d56c79d89502148c47fb4517683d58441",
+        "cb365a3e1ac29d88f70ccbf4febb5e500231103be65d8aae2317f0352265f8a2",
+        "557b64c4fbd983f8af765e46798abdc4a82136c26903c3448b03b105f2ea7d20",
+        "8ed4d07c013102452391327317ffd61981dd646137547487af14b797ff92ce6a",
+        "4e9de2710b79fa57ab0a123efcad96aa4a5aadd006ae1dfe1597f297923d8d3c",
+        "bd381bf369489ca2cad6fff32b70674f10b73f223b9ffe8fb6efc2cdf41f2bd4",
+        "6589d1fa6cacbd1d0fc63c64a52b38c7c174c42f930fe57f0ca548dc4479e74f",
+        "22a6dec9562128ab7465cd5a67297101204c27a3b6f77b8f80d6a1d97cba712a",
+        "f9968a5a2de67481d59c59eadb8824695eb4df5d621dc78125ab55ece328d96c",
+        "b2c90d74d3246105fa331660da0a4453a0c95a7d91e4bd74eda6d265f349c27b",
+        "f6751ff25c9fc6b17dd5548258b9811b96bf0599f455a9d4370355a971cf1f7a",
+        "209e33479bcee4b1e541adfabb1523793efbfd0c7e79f605683938799cdf4420",
+        "1f78ce22b25e9202a9ce0f6f8c2ca548ff2e4b44bd970239c05f671787c90938",
+        "7dca9b9ce81537e861c39832131738f62fd31f7ea25f8679855171b67f208c42"
+      ],
+      "diagnostics_nonzero": {
+        "command_summary_children": 81,
+        "command_summary_units": 7047,
+        "operational_reintegrations": 12
+      }
+    },
+    "B": {
+      "creation": "CorpsCreation(Rejected(OperationalConflict(FormationId(210))))",
+      "physical": "SideB 20 arrived, 20 physical positions changed",
+      "trace": [
+        "bc2e94b7bc338a4d69a49d9cd71bab4c21c24d4b7ea9c51dbb244d116c56c1fe",
+        "bc2e94b7bc338a4d69a49d9cd71bab4c21c24d4b7ea9c51dbb244d116c56c1fe",
+        "a1509d33b03229bd7ee7c936ba024d6f16c6799b00c61547cbf3f1e536bd7bf0",
+        "911f60c838589ded46eac7ad50bbbf1448f3a7ea6e20749bac526db35ac7ea3c",
+        "77863e629a2c64eddcf64313245e774d6a7dd507ee7546e73ac574922701044e",
+        "a905b40eeb5e06779ff5d8fa66b0b6d24797795f8fd0641031edb70527dc0336",
+        "f9d75ac79ec6c5d66db9bb8a921f4f8761276b6504d03db83249fcd90388a8f9",
+        "5deca45fb0131967abe141274bfc211417aadbdc40c090d6bde7cb8de6a669c9",
+        "c07b176b907434c757d57402bcdb91d74776ea0739e2ea501a9d7e0e2f370019",
+        "9500ab3085a1e55df6a6fbc8798f982a3091d08827eea4f1273b7a8096205769",
+        "d8278c2387d533496c43eacb0c11ef7f56a639a6adc9e6a15b224eade95517bd",
+        "90b62b54529285c81a952635f643bc3aec45850fcd840c1f8b15bc815d42a6d6",
+        "8787819eabe146b714a73423bea36ef1e92ea712d9f5a603c50c7b0086c0ad2b",
+        "6252e36313e93c73716d9ffcf78e597e9cd7e7b38403ea123302cc3f49985d83",
+        "d6158f12ec1bc2a97af769cf0c7ce09519857451d0e4d00a5b3fd1dd375e3e57",
+        "bc068810ff4aa064afd42fb5326577e5286910dd26049b72d99a34a47f1074d3",
+        "ae45871b23a8ca0c02f5b1e3be44f3da952e06d6ac5211780f2cf90aa2407c71",
+        "d5c2de97a0cb98bfbad57b46200c4e501f829be02a0e44230612ce7fd5c19e73",
+        "4439769048d43928e1a49d1d580bc82e58bac5e19a9f7b98437cb403a484f665"
+      ],
+      "diagnostics_nonzero": {
+        "command_summary_children": 195,
+        "command_summary_units": 7225,
+        "operational_reintegrations": 20
+      }
+    }
+  },
+  "after": {
+    "A": {
+      "creation": "CorpsCreation(Created { corps_id: FormationId(20049), headquarters_unit: UnitId(2591), command_host: FormationId(20049), direct_subordinates: [FormationId(110), FormationId(130)], structure_revision: 2, operational_revision: 2 })",
+      "physical": "SideA 20 arrived, 12 physical positions changed",
+      "trace": [
+        "870332ae546cfc1c4d45c1504478dd19f21c973fbf0d7d907464281c55dc9f93",
+        "85bfed5657e41fc7a392e7889c3d6630c96a4f5e3cd123078ee18381db1fe7e3",
+        "ebc8311822f82324037aa1e6a3c887edced71156d23446df005f1023d8916c24",
+        "9acfb3b10833579ce87936dfe6db173f5d7d122bc8753928bfda0a2bd597de12",
+        "04b2b94f35eb28f2ebd473bbe4bd2c7499e69e3e471e4bce2ff8a44586190736",
+        "a3a889d862685188fe76f8a49371ae107b38dd77af14d9c0e8ecfdb1c8d2163e",
+        "e436965a29645a90afbb392cb329fee7f37b88c6f5290ac54db60310ac59c2ca",
+        "76951185e9428d3e12802608274bf4ef49f15abff324af3f969962f90641e028",
+        "83542c6a6a0be0f3552c60086a509bdbde3d9304fd68e18ee147d07ff5b589bc",
+        "7c1a653aa97f7d90d51ffc30480ac1abadb53f181f61310efc3b62e32edc0a4e",
+        "cb9298bb0fb3e148d65f533d005a03aed5cffcedf0d8741553e9a58437ea8fde",
+        "47e19f4c6e61c0cb7d6b0710948e1734ccee4ed184240dbee6ac3021554147bf",
+        "fed78004bd8c0e005cbd27591adda2abf7757202c47be6bf01d32bd4c4d9d168",
+        "3742cc0d7dd4e92890de9ea049ee658ed2008eb2238505037d85f95b50959a8c",
+        "98bdd6b61e83714440d1e968634b1323bbddc72bb37ffdffce3ea8100ffa16bf",
+        "6a9827c30fa439423c8899c08fa89c097fffe35e1c0c905b2ee1292c83a3dc18",
+        "e855d8e345498e9649f858fefce4bd95795456eaf1b57f59627864449e8a869b",
+        "3398ef632d8af481ff835dd1e4f400c85ac519552ebc7650a18f8a268036aa70",
+        "c899d7b3defe7f78355cd621502fe42b234dd920bfc3e1aec2da8e086ac1c6d0"
+      ],
+      "diagnostics_nonzero": {
+        "command_summary_children": 81,
+        "command_summary_units": 7047,
+        "operational_reintegrations": 12
+      }
+    },
+    "B": {
+      "creation": "CorpsCreation(Created { corps_id: FormationId(20049), headquarters_unit: UnitId(2591), command_host: FormationId(20049), direct_subordinates: [FormationId(210), FormationId(230)], structure_revision: 2, operational_revision: 2 })",
+      "physical": "SideB 20 arrived, 20 physical positions changed",
+      "trace": [
+        "bc2e94b7bc338a4d69a49d9cd71bab4c21c24d4b7ea9c51dbb244d116c56c1fe",
+        "4198c38e407eaf5399748a88950a0612daabcfed8bba4da616a0d88903ae2488",
+        "60bbd9b7bd9a16a8ad6e56031077cd8b3f683783fda1016f05c1f98141849874",
+        "815441bf5e7315c77e6e2e50eed54ef0332e40e0535f46185de777a03345938d",
+        "088631348a102e914262ddfdef8f6bb20243885b93334253ca32a9e17d28d20e",
+        "77143ad00155718ff9a12eab4bf66b36fb5e8c5cf92fd07627ce5e8a40cac940",
+        "c6576b32c0878672e22cf6601d8b4effe1d090d599a77d475f84adbe99afd270",
+        "d64077a6c3b34cced30eb580448fd2c039dbc11bde44987c8e7a54293c64e4c3",
+        "bbebadbe5bf2a716fb6887dd56360d36713b1aea6884c0e87ed4eb3841d0533f",
+        "8619316ee98f9c67d4e14c7ce7e81b3e1435d6247742dc69bb9b628881dfea60",
+        "99e33553597f205de460d614301700e5c7208c3d67967e7832cd04a4da46dcca",
+        "fcf2ab0d54d08f5103a1993c03e3f6b26939fd7b8435f977c26c1e7b53d4fc6a",
+        "c355233978641f911364a62968762d7afd1f51f5c8a32a7e621b1836592b1eee",
+        "5e55355d0bb18b8390c522329dbfbdce5f7967c1c9fd02b17dd7f0d82ee5ce48",
+        "a93486c109026ef7f824d190387cc1733152eed6ce89a34cb112b4295afc63bc",
+        "71d22cef0daea763d8173783e5c36472218616d0b7aabf1dd033f4180825100c",
+        "04ec5c0dfba0a13d6c3656e64087edcaa81477eef98898dfa8558c010a68693f",
+        "1d818eb1a1664097f5b57bb8beecec8d10fc6063fa9b64a3e49c89478049a83f",
+        "1b34a81230aa960d16738ccc7eeb0dfb6b4f2bac4c31f7d7458f310ab70c1b0f"
+      ],
+      "diagnostics_nonzero": {
+        "command_summary_children": 211,
+        "command_summary_units": 7225,
+        "operational_reintegrations": 20
+      }
+    }
+  }
+}

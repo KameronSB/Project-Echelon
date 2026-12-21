@@ -1406,6 +1406,7 @@ impl GameState {
                     objective.policy_version,
                     crate::FrontLineObjectiveRules::VERSION
                         | crate::FrontLineObjectiveRules::TACTICAL_VERSION
+                        | crate::FrontLineObjectiveRules::TACTICAL_REVIEW_VERSION
                 )
                 || !(1..=MAX_UNITS_PER_HEX as u16).contains(&objective.objective.minimum_holders)
                 || !objective.released.is_subset(&objective.participants)

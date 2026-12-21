@@ -116,12 +116,32 @@ pub(super) struct Navigation {
     directives: directives::Navigation,
 }
 
+/// Open the selected formation's existing command actions from a portrait context click.
+pub(crate) fn show_formation_command(world: &mut World, id: FormationId) {
+    let sim = world.resource::<SimulationResource>();
+    let actor = sim.strategic_country();
+    let join_front = sim.state().reinforcement_front(id);
+    world.resource_mut::<InspectorState>().dossier = Navigation {
+        subject: Some(Subject::Formation(id)),
+        actor,
+        join_front,
+        page: Page::Command,
+        ..default()
+    };
+    if let Ok(mut scroll) = world
+        .query_filtered::<&mut bevy::ui::ScrollPosition, With<InspectorViewport>>()
+        .single_mut(world)
+    {
+        scroll.0.y = 0.;
+    }
+}
+
 #[cfg(debug_assertions)]
 pub(crate) fn show_unit_operations(world: &mut World) {
     world.resource_mut::<InspectorState>().dossier.page = Page::Operations;
 }
 
-#[cfg(debug_assertions)]
+#[cfg(any(debug_assertions, test))]
 pub(crate) fn visible_page(world: &World) -> Option<Page> {
     let nav = world.resource::<InspectorState>().dossier;
     nav.subject.map(|_| nav.page)
@@ -700,18 +720,23 @@ pub(super) fn spawn(viewport: &mut ChildSpawnerCommands, theme: &OperationalUiTh
                 Element::OperationLinks,
                 Node {
                     column_gap: px(4.),
+                    row_gap: px(4.),
+                    flex_wrap: FlexWrap::Wrap,
                     flex_shrink: 0.,
                     ..default()
                 },
             ))
             .with_children(|row| {
-                for slot in 0..3 {
+                for slot in 0..4 {
                     row.spawn((
                         Element::OperationLink(slot),
                         OperationLinkButton::default(),
                         Button,
                         UiButtonEnabled(false),
-                        button(),
+                        Node {
+                            flex_basis: px(116.),
+                            ..button()
+                        },
                         BackgroundColor(theme.button_normal),
                     ))
                     .with_children(|b| {

@@ -1976,6 +1976,13 @@ impl GameState {
                         crate::CommandHierarchyRejection::CountryAuthorityRequired,
                     ));
                 }
+                GameCommand::FormArmyGroup { .. } => {
+                    return CommandResult::ArmyGroupFormation(
+                        crate::ArmyGroupFormationResult::Rejected(
+                            crate::CommandHierarchyRejection::CountryAuthorityRequired,
+                        ),
+                    );
+                }
                 _ => {}
             }
         }
@@ -2285,6 +2292,12 @@ impl GameState {
                 subordinate_formations,
             } => CommandResult::ArmyFormation(
                 self.form_army(*issuing_faction, subordinate_formations),
+            ),
+            GameCommand::FormArmyGroup {
+                issuing_faction,
+                subordinate_formations,
+            } => CommandResult::ArmyGroupFormation(
+                self.form_army_group(*issuing_faction, subordinate_formations),
             ),
             GameCommand::CreateDefensiveFrontLineOrder {
                 issuing_faction,
@@ -2627,19 +2640,45 @@ impl GameState {
             }
         }
 
-        for &formation in &submitted {
-            if self.command_creation_conflict(formation) {
-                return Err(CorpsCreationRejection::OperationalConflict(formation));
-            }
-        }
-
         let direct_subordinates = self
             .oob
-            .canonicalise_formation_selection(&submitted, self.clock.elapsed());
+            .canonicalise_formation_selection(&submitted, current_tick);
+        if self.command_personnel.enabled
+            && direct_subordinates
+                != self
+                    .oob
+                    .canonicalise_operational_selection(&submitted, current_tick)
+        {
+            return Err(CorpsCreationRejection::AmbiguousEffectiveSelection);
+        }
         if let Some(formation) = self.future_command_source(&direct_subordinates) {
             return Err(CorpsCreationRejection::FutureOperationalAssignment(
                 formation,
             ));
+        }
+        for &formation in &direct_subordinates {
+            use crate::CommandHierarchyRejection as R;
+            if self.command_personnel.enabled {
+                if self
+                    .effective_operational_manoeuvre_battalion_ids(formation)
+                    .is_empty()
+                {
+                    return Err(CorpsCreationRejection::MissingCommandHost);
+                }
+                self.review_retained_creation_source(formation)
+                    .map_err(|reason| match reason {
+                        R::RequiresReviewedHandoff(id) => {
+                            CorpsCreationRejection::RequiresReviewedHandoff(id)
+                        }
+                        R::PendingHandoff(id) => CorpsCreationRejection::PendingHandoff(id),
+                        R::TimedReporting(id) => CorpsCreationRejection::TimedReporting(id),
+                        R::IndependentMission(id) => CorpsCreationRejection::IndependentMission(id),
+                        R::MissingHeadquarters(_) => CorpsCreationRejection::MissingCommandHost,
+                        _ => CorpsCreationRejection::OperationalConflict(formation),
+                    })?;
+            } else if self.command_creation_conflict(formation) {
+                return Err(CorpsCreationRejection::OperationalConflict(formation));
+            }
         }
         if direct_subordinates.len() < 2 {
             return Err(CorpsCreationRejection::TooFewFormations {
@@ -2694,6 +2733,14 @@ impl GameState {
         else {
             return CorpsCreationResult::Rejected(CorpsCreationRejection::AmbiguousCountryOwner);
         };
+
+        if self.countries.explicit
+            && submitted
+                .iter()
+                .any(|&id| self.command_formation_country(id) != Some(owner))
+        {
+            return CorpsCreationResult::Rejected(CorpsCreationRejection::AmbiguousCountryOwner);
+        }
 
         let Some(headquarters_unit) = self.next_unit_id else {
             return CorpsCreationResult::Rejected(CorpsCreationRejection::UnitIdExhausted);
@@ -2850,10 +2897,21 @@ impl GameState {
         if self.validate_unit_placement(&headquarters).is_err() {
             return CorpsCreationResult::Rejected(CorpsCreationRejection::NoHeadquartersPlacement);
         }
+        let mut independence = self.handoffs.independence.clone();
+        if self.command_personnel.enabled {
+            for &formation in &direct_subordinates {
+                independence.set(formation, current_tick, false);
+            }
+            if !independence.within_budget() || definition.operational_assignments.len() > 65_536 {
+                return CorpsCreationResult::Rejected(
+                    CorpsCreationRejection::OperationalAssignmentIdExhausted,
+                );
+            }
+        }
         let Ok(oob) = OrderOfBattle::with_independence(
             definition,
             self.units.values().chain(std::iter::once(&headquarters)),
-            &self.handoffs.independence,
+            &independence,
         ) else {
             return CorpsCreationResult::Rejected(
                 CorpsCreationRejection::InvalidResultingOrderOfBattle,
@@ -2861,7 +2919,17 @@ impl GameState {
         };
 
         self.insert_validated_unit(owner, headquarters);
+        self.handoffs.independence = independence;
         self.oob = oob;
+        if self.command_personnel.enabled {
+            let mut changed = false;
+            for &id in &direct_subordinates {
+                changed |= self.command_personnel.retained_independent.remove(&id);
+            }
+            if changed {
+                self.command_personnel.revision = self.command_personnel.revision.saturating_add(1);
+            }
+        }
         self.next_formation_id = corps_id.value().checked_add(1).map(FormationId::new);
         self.next_operational_assignment_id = next_assignment_id;
         self.next_operational_assignment_sequence = next_assignment_sequence;
@@ -2870,13 +2938,17 @@ impl GameState {
             self.operational_membership_revision.saturating_add(1);
         self.observed_oob_operational_boundary_revision =
             self.oob.operational_revision_at(current_tick);
-        self.mark_all_front_lines_pending(FrontLineReconcileRequest::membership());
+        if !self.command_personnel.enabled {
+            self.mark_all_front_lines_pending(FrontLineReconcileRequest::membership());
+        }
 
         // Publish the new Corps and its effective staffing before a paused
         // inspector or save can observe the changed membership.
         self.refresh_command_graph();
         self.refresh_operational_summaries();
         self.refresh_personnel_command_indexes();
+        self.refresh_intelligence_hierarchy();
+        self.force_policy.retain_commands(&self.oob);
         CorpsCreationResult::Created {
             corps_id,
             headquarters_unit,
@@ -2910,6 +2982,11 @@ impl GameState {
         self.next_front_line_order_id = self.next_front_line_order_id.saturating_add(1);
         let initial_participation = self.front_line_eligible_subordinates_for_formation(formation);
         let mut order = FrontLineOrder::new(id, faction, formation, edges, self.clock.elapsed());
+        if self.sector_rear_staging_eligible(faction) {
+            order.set_deployment_policy_version(
+                crate::FrontLineDeploymentPolicyVersion::SECTOR_REAR_STAGING,
+            );
+        }
         order.set_initial_participation(initial_participation);
         let revision = order.revision();
         self.front_line_orders.insert(id, order);
@@ -5117,8 +5194,7 @@ impl GameState {
             && previous_effective
                 .as_ref()
                 .is_none_or(|previous| previous != &effective);
-        let positions_result = if policy_version != crate::FrontLineDeploymentPolicyVersion::CURRENT
-        {
+        let positions_result = if !policy_version.is_supported() {
             Err(EffectiveFrontLineUnresolvedReason::UnsupportedDeploymentPolicy(policy_version))
         } else {
             match &effective {

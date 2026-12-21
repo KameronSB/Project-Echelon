@@ -32,6 +32,7 @@ pub struct CommandCreationNode {
 pub enum CommandCreationFailure {
     Corps(CorpsCreationRejection),
     Army(Rejection),
+    ArmyGroup(Rejection),
     Unauthorized,
     EncounterFinished,
     Unsupported,
@@ -50,7 +51,9 @@ impl GameState {
         use CommandCreationFailure as Failure;
         if !matches!(
             command,
-            GameCommand::CreateCorps { .. } | GameCommand::FormArmy { .. }
+            GameCommand::CreateCorps { .. }
+                | GameCommand::FormArmy { .. }
+                | GameCommand::FormArmyGroup { .. }
         ) {
             return Err(Failure::Unsupported);
         }
@@ -67,6 +70,15 @@ impl GameState {
             }
             CommandResult::ArmyFormation(ArmyFormationResult::Created { army, corps, .. }) => {
                 (army, corps)
+            }
+            CommandResult::ArmyGroupFormation(crate::ArmyGroupFormationResult::Created {
+                army_group,
+                armies,
+            }) => (army_group, armies),
+            CommandResult::ArmyGroupFormation(crate::ArmyGroupFormationResult::Rejected(
+                reason,
+            )) => {
+                return Err(Failure::ArmyGroup(reason));
             }
             CommandResult::CorpsCreation(CorpsCreationResult::Rejected(reason)) => {
                 return Err(Failure::Corps(reason));
@@ -134,6 +146,8 @@ mod tests {
     use crate::{RiverCrossings, build_northern_italy_free_play};
     use ech_core::{SyntheticMapConfig, generate_synthetic_map};
 
+    include!("preview/live_v11_tests.rs");
+
     fn free_play() -> (GameState, CountryId) {
         let map = generate_synthetic_map(SyntheticMapConfig::demonstration()).unwrap();
         let rivers = RiverCrossings::test_environment(&map, &[]);
@@ -164,6 +178,12 @@ mod tests {
             }
             CommandResult::CorpsCreation(CorpsCreationResult::Created { corps_id, .. }) => {
                 assert_eq!(corps_id, plan.root)
+            }
+            CommandResult::ArmyGroupFormation(crate::ArmyGroupFormationResult::Created {
+                army_group,
+                ..
+            }) => {
+                assert_eq!(army_group, plan.root)
             }
             other => panic!("accepted preview failed at unchanged state: {other:?}"),
         }
@@ -794,6 +814,20 @@ mod tests {
             Err(Rejection::PendingHandoff(corps))
         );
         assert_eq!(
+            state.preview_handoff(actor, &[corps], crate::HandoffAction::Independent),
+            Err(crate::HandoffRejection::Pending)
+        );
+        // The pending Organic Return has no explicit destination in the
+        // command, but its administrative receiver is protected on arrival too.
+        assert_eq!(
+            state.preview_handoff(
+                actor,
+                &[FormationId::new(140)],
+                crate::HandoffAction::ReportTo(corps),
+            ),
+            Err(crate::HandoffRejection::Pending)
+        );
+        assert_eq!(
             state.preview_command_creation(Some(actor), &command),
             Err(CommandCreationFailure::Army(Rejection::PendingHandoff(
                 corps
@@ -1302,5 +1336,243 @@ mod tests {
             Err(CommandCreationFailure::Army(Rejection::InvalidHierarchy))
         );
         assert_eq!(state, before);
+    }
+
+    #[test]
+    fn live_creation_keeps_lower_marches_and_reports_armies_through_real_group() {
+        use crate::{
+            ArmyGroupFormationResult, HandoffAction, HandoffResult, RelocationCommandResult,
+        };
+        let map = generate_synthetic_map(SyntheticMapConfig::demonstration()).unwrap();
+        let rivers = RiverCrossings::test_environment(&map, &[]);
+        let mut state = build_northern_italy_free_play(map.clone(), rivers.clone()).unwrap();
+        for (side, ids) in [
+            (FactionId::SideA, [110, 130, 140]),
+            (FactionId::SideB, [210, 230, 240]),
+        ] {
+            let country = state.unique_country_for_faction(side).unwrap();
+            let roots = ids.map(FormationId::new);
+            for id in [roots[0], roots[2]] {
+                let headquarters = state.oob().formation(id).unwrap().hq_unit().unwrap();
+                let anchor = state.unit(headquarters).unwrap().position();
+                let review = state
+                    .preview_player_march(
+                        crate::RelocationRequest {
+                            issuing_faction: side,
+                            formation: id,
+                            hq_destination: anchor,
+                            facing: state
+                                .automatic_march_facing(id, side, anchor, false)
+                                .unwrap(),
+                        },
+                        false,
+                    )
+                    .unwrap();
+                assert!(matches!(
+                    state
+                        .apply_country_command(country, &review.command())
+                        .unwrap(),
+                    CommandResult::FormationRelocation(RelocationCommandResult::Accepted { .. })
+                ));
+            }
+            let before = state.clone();
+            let corps = preview_and_commit(
+                &mut state,
+                country,
+                GameCommand::CreateCorps {
+                    issuing_faction: side,
+                    subordinate_formations: roots[..2].to_vec(),
+                },
+            )
+            .root;
+            assert!(state.orders().eq(before.orders()));
+            assert_eq!(state.relocations, before.relocations);
+
+            let army = preview_and_commit(
+                &mut state,
+                country,
+                GameCommand::FormArmy {
+                    issuing_faction: side,
+                    subordinate_formations: vec![corps, roots[2]],
+                },
+            )
+            .root;
+            assert!(state.orders().eq(before.orders()));
+            assert_eq!(state.relocations, before.relocations);
+            let command = GameCommand::FormArmyGroup {
+                issuing_faction: side,
+                subordinate_formations: vec![army],
+            };
+            let opponent = state.unique_country_for_faction(side.opposite()).unwrap();
+            assert_eq!(
+                state.preview_command_creation(Some(opponent), &command),
+                Err(CommandCreationFailure::Unauthorized)
+            );
+            let group = preview_and_commit(&mut state, country, command.clone()).root;
+            let record = state.oob().formation(group).unwrap();
+            assert_eq!(record.kind(), FormationKind::ArmyGroup);
+            assert_eq!(
+                record.capabilities(),
+                FormationCapabilities::COMMAND_CONTAINER
+            );
+            assert_eq!(
+                state
+                    .oob()
+                    .effective_parent(army, state.clock.elapsed())
+                    .unwrap()
+                    .id(),
+                group
+            );
+            assert!(state.orders().eq(before.orders()));
+            assert_eq!(state.relocations, before.relocations);
+            let after = state.clone();
+            assert_eq!(
+                state.apply_country_command(country, &command).unwrap(),
+                CommandResult::ArmyGroupFormation(ArmyGroupFormationResult::Rejected(
+                    Rejection::RequiresReviewedHandoff(army)
+                ))
+            );
+            assert_eq!(state, after);
+
+            for (action, parent) in [
+                (HandoffAction::Independent, None),
+                (HandoffAction::ReportTo(group), Some(group)),
+            ] {
+                let review = state.preview_handoff(country, &[army], action).unwrap();
+                assert_eq!(review.waiting, None);
+                assert!(matches!(
+                    state
+                        .apply_country_command(country, &review.command())
+                        .unwrap(),
+                    CommandResult::Handoff(HandoffResult::Completed(_))
+                ));
+                assert_eq!(
+                    state
+                        .oob()
+                        .effective_parent(army, state.clock.elapsed())
+                        .map(FormationRecord::id),
+                    parent
+                );
+                assert!(state.orders().eq(before.orders()));
+                assert_eq!(state.relocations, before.relocations);
+            }
+            state.validate_movement_order_index().unwrap();
+            state.validate_combat_indexes().unwrap();
+            let restored = crate::FrozenSimulation::capture(&state)
+                .unwrap()
+                .restore_with_supply_environment(
+                    map.clone(),
+                    rivers.clone(),
+                    crate::free_play_supply_config(),
+                )
+                .unwrap();
+            assert_eq!(restored, state);
+        }
+    }
+
+    #[test]
+    fn live_creation_retains_own_defence_and_combat_through_every_reporting_level() {
+        let (mut state, actor) = free_play();
+        let side = FactionId::SideA;
+        let division = FormationId::new(110);
+        let edges = (-3..=0)
+            .flat_map(|r| {
+                let cell = MicroHexCoord::new(0, r);
+                [
+                    FrontLineEdge::new(cell, MicroHexCoord::new(1, r - 1), HexDirection::NorthEast),
+                    FrontLineEdge::new(cell, MicroHexCoord::new(1, r), HexDirection::East),
+                ]
+            })
+            .collect();
+        let result = state
+            .apply_country_command(
+                actor,
+                &GameCommand::CreateDefensiveFrontLineOrder {
+                    issuing_faction: side,
+                    commanding_formation: division,
+                    edges,
+                },
+            )
+            .unwrap();
+        let CommandResult::FrontLineOrder(FrontLineCommandResult::Created { order_id, .. }) =
+            result
+        else {
+            panic!("{result:?}");
+        };
+        let attacker = UnitId::new(1001);
+        let defender = UnitId::new(2001);
+        let target = MicroHexCoord::new(1, 0);
+        for (id, cell) in [(attacker, MicroHexCoord::new(0, 0)), (defender, target)] {
+            let from = state.unit(id).unwrap().position();
+            for next in from.line_to(cell).skip(1) {
+                state
+                    .enter_unit_coordinate(
+                        id,
+                        state.unit(id).unwrap().position(),
+                        next,
+                        UnitEntryCause::FrontlineDeployment,
+                    )
+                    .unwrap();
+            }
+        }
+        let attack = state
+            .apply_country_command(
+                actor,
+                &GameCommand::IssueAttackOrder {
+                    attacker_ids: vec![attacker],
+                    target,
+                },
+            )
+            .unwrap();
+        let combat = state
+            .engagement_for_unit(attacker)
+            .unwrap_or_else(|| panic!("{attack:?}"));
+        let before = state.clone();
+        let corps = preview_and_commit(
+            &mut state,
+            actor,
+            GameCommand::CreateCorps {
+                issuing_faction: side,
+                subordinate_formations: vec![division, FormationId::new(130)],
+            },
+        )
+        .root;
+        let army = preview_and_commit(
+            &mut state,
+            actor,
+            GameCommand::FormArmy {
+                issuing_faction: side,
+                subordinate_formations: vec![corps],
+            },
+        )
+        .root;
+        let group = preview_and_commit(
+            &mut state,
+            actor,
+            GameCommand::FormArmyGroup {
+                issuing_faction: side,
+                subordinate_formations: vec![army],
+            },
+        )
+        .root;
+        assert_eq!(
+            state.front_line_order(order_id),
+            before.front_line_order(order_id)
+        );
+        assert_eq!(
+            state.defensive_operation(order_id),
+            before.defensive_operation(order_id)
+        );
+        assert!(state.orders().eq(before.orders()));
+        assert_eq!(state.combat(combat), before.combat(combat));
+        assert_eq!(state.engagement_for_unit(defender), Some(combat));
+        assert_eq!(state.engagement_for_unit(attacker), Some(combat));
+        assert!(
+            state
+                .oob()
+                .is_effective_ancestor_of(group, division, state.clock.elapsed())
+        );
+        state.validate_combat_indexes().unwrap();
+        state.validate_movement_order_index().unwrap();
     }
 }

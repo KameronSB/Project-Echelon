@@ -5,7 +5,195 @@ use crate::{
     ReserveFormationState as Phase,
 };
 
+/// A primary responsibility and its admitted members. This is derived only
+/// during a reserve review, never during inspector reads or by camera motion.
+pub(super) struct RearSector {
+    pub formation: FormationId,
+    pub units: BTreeSet<UnitId>,
+    pub positions: Vec<MicroHexCoord>,
+}
+
 impl GameState {
+    /// Keep historical encounters and national planners on their established
+    /// placement rules. New ordinary Free Play rear duties use local sectors.
+    pub(super) fn sector_rear_staging_eligible(&self, faction: FactionId) -> bool {
+        self.uses_explicit_countries()
+            // The historical pre-production Free Play envelope also has
+            // countries and supply. Its newly authored lines still use v2.
+            && !self.production.is_empty()
+            && self.supply_config().is_some()
+            && self.playable_encounter().is_none()
+            && self.opponent().is_none_or(|ai| ai.faction != faction)
+    }
+
+    pub(super) fn sector_rear_staging(&self, faction: FactionId, source: FrontLineOrderId) -> bool {
+        self.sector_rear_staging_eligible(faction)
+            && self.front_line_order(source).is_some_and(|line| {
+                line.deployment().policy_version()
+                    == crate::FrontLineDeploymentPolicyVersion::SECTOR_REAR_STAGING
+            })
+    }
+
+    fn coherent_sector_staging_enabled(&self, source: FrontLineOrderId) -> bool {
+        self.committed_frontage_topology(source)
+            .is_some_and(|topology| topology.components.len() == 1)
+            && self.fallback_for_source(source).is_none()
+            && self
+                .objective_for_source(source)
+                .is_none_or(|record| record.phase == crate::FrontLineObjectivePhase::Cleared)
+            && self
+                .defensive_operation(source)
+                .is_none_or(|record| record.intent.policy != crate::DefensivePolicy::Hold)
+    }
+
+    /// Identify the nearest frontage in the actual axial plane. Hex travel
+    /// distance alone produces long equal-distance bands that permit a rear
+    /// Battalion to drift several contacts along a straight front. One adjacent
+    /// contact of tolerance avoids needless movement at a shared sector edge.
+    pub(super) fn rear_sector_affinity(
+        cell: MicroHexCoord,
+        mut positions: impl Iterator<Item = MicroHexCoord>,
+        whole: impl Iterator<Item = MicroHexCoord>,
+    ) -> bool {
+        whole
+            .min_by_key(|front| {
+                let q = i128::from(cell.q()) - i128::from(front.q());
+                let r = i128::from(cell.r()) - i128::from(front.r());
+                (q * q + r * r + q * r, *front)
+            })
+            .is_some_and(|closest| positions.any(|position| position.distance_to(closest) <= 1))
+    }
+
+    /// Primary Corps sectors come from exactly the ordinary deployment
+    /// partition. Divisions use the actual targets of their organic regiments
+    /// to concentrate surplus support without inventing new frontage orders.
+    pub(super) fn primary_rear_sectors(&self, source: FrontLineOrderId) -> Vec<RearSector> {
+        let Some(line) = self.front_line_order(source) else {
+            return Vec::new();
+        };
+        let Some(effective) = self.committed_effective_front_line_result(source) else {
+            return Vec::new();
+        };
+        if let Some(rosters) = self.front_line_subordinate_roster_signature(source) {
+            let Some(key) = self.front_line_sector_partition_cache_key(source, &rosters) else {
+                return Vec::new();
+            };
+            let partition = self
+                .front_line_sector_partition_cache
+                .get(&source)
+                .filter(|cached| cached.key == key)
+                .map(|cached| cached.result.clone())
+                .or_else(|| {
+                    self.usable_front_line_positions(source, effective)
+                        .map(|positions| {
+                            Self::partition_front_line_subordinate_rosters(&positions, &rosters)
+                        })
+                });
+            let Some(Ok(partition)) = partition else {
+                return Vec::new();
+            };
+            return partition
+                .sectors()
+                .iter()
+                .filter_map(|sector| {
+                    let formation = sector.direct_subordinate();
+                    let positions = partition.positions_for_sector(*sector)?;
+                    if positions.is_empty() {
+                        return None;
+                    }
+                    let units = rosters
+                        .iter()
+                        .find(|(id, _)| *id == formation)?
+                        .1
+                        .iter()
+                        .copied()
+                        .collect();
+                    Some(RearSector {
+                        formation,
+                        units,
+                        positions: positions.to_vec(),
+                    })
+                })
+                .collect();
+        }
+        if self
+            .oob
+            .formation(line.commanding_formation())
+            .is_none_or(|f| f.kind() != FormationKind::Division)
+        {
+            return Vec::new();
+        }
+        let Some(topology) = self.committed_frontage_topology(source) else {
+            return Vec::new();
+        };
+        let Some(primary) = topology.primary.and_then(|id| topology.component(id)) else {
+            return Vec::new();
+        };
+        let primary_positions = primary.positions().into_iter().collect::<BTreeSet<_>>();
+        let mut groups = BTreeMap::<FormationId, RearSector>::new();
+        let mut branch_by_unit = BTreeMap::new();
+        for &unit in line.deployment().unit_ids() {
+            let Some(formation) = self
+                .oob
+                .battalion_formation_for_unit(unit)
+                .and_then(|leaf| self.oob.effective_parent(leaf.id(), self.clock.elapsed()))
+                .map(FormationRecord::id)
+            else {
+                continue;
+            };
+            let group = groups.entry(formation).or_insert_with(|| RearSector {
+                formation,
+                units: BTreeSet::new(),
+                positions: Vec::new(),
+            });
+            group.units.insert(unit);
+            branch_by_unit.insert(unit, formation);
+        }
+        for assignment in line.deployment().assignments() {
+            if primary_positions.contains(&assignment.target())
+                && let Some(group) = branch_by_unit
+                    .get(&assignment.unit_id())
+                    .and_then(|id| groups.get_mut(id))
+            {
+                group.positions.push(assignment.target());
+            }
+        }
+        groups
+            .into_values()
+            .filter_map(|mut group| {
+                group.positions.sort_unstable();
+                group.positions.dedup();
+                (!group.positions.is_empty()).then_some(group)
+            })
+            .collect()
+    }
+
+    /// Supply source proximity is only a placement preference. Actual supply
+    /// remains governed by the existing route, country and cycle rules. Never
+    /// rank by the disposable runtime supply field (cold after restoring).
+    pub(super) fn rear_supply_distance(&self, faction: FactionId, cell: MicroHexCoord) -> u64 {
+        self.supply_config()
+            .into_iter()
+            .flat_map(|config| &config.sources)
+            .filter(|source| {
+                source.faction == faction
+                    && self.control_at(source.location)
+                        == Some(TerritorialControl::Controlled(faction))
+            })
+            .map(|source| source.location.distance_to(cell))
+            .min()
+            .unwrap_or(0)
+    }
+
+    pub(super) fn rear_hq_position(&self, formation: FormationId) -> Option<MicroHexCoord> {
+        self.oob
+            .command_node_formation(formation)
+            .and_then(FormationRecord::hq_unit)
+            .and_then(|hq| self.unit(hq))
+            .filter(|unit| unit.is_on_map())
+            .map(Unit::position)
+    }
+
     pub(super) fn rear_inbound_load(&self, unit: UnitId, cell: MicroHexCoord) -> u16 {
         self.occupants_at(cell)
             .iter()
@@ -206,6 +394,69 @@ impl GameState {
                 .is_some_and(|opposing| distance < opposing)
     }
 
+    fn reserve_sector_cell(
+        &self,
+        faction: FactionId,
+        cell: MicroHexCoord,
+        edges: &[crate::FrontLineEdge],
+        broader: Option<&[crate::FrontLineEdge]>,
+    ) -> bool {
+        self.reserve_rear_cell(faction, cell, edges)
+            && broader.is_none_or(|whole| {
+                Self::rear_sector_affinity(
+                    cell,
+                    edges.iter().map(|edge| edge.friendly()),
+                    whole.iter().map(|edge| edge.friendly()),
+                )
+            })
+    }
+
+    /// Prefer the cheap sampled search on ordinary wide fronts. If every sample
+    /// is obstructed, examine the remaining owned contact before concluding
+    /// that no rear region exists. Failed regions retain local control watches.
+    pub(super) fn reserve_anchor_candidates(
+        &self,
+        faction: FactionId,
+        edges: &[crate::FrontLineEdge],
+        broader: Option<&[crate::FrontLineEdge]>,
+        sector_aware: bool,
+    ) -> (BTreeSet<MicroHexCoord>, BTreeSet<MicroHexCoord>) {
+        let radius = crate::CommandCohesionRules::default().staging_front_radius;
+        let candidates = |sampled: bool| {
+            edges
+                .iter()
+                .enumerate()
+                .filter(|(index, _)| {
+                    !sampled
+                        || *index == 0
+                        || *index + 1 == edges.len()
+                        || *index == edges.len() / 4
+                        || *index == edges.len() / 2
+                        || *index == edges.len() * 3 / 4
+                })
+                .flat_map(|(_, edge)| super::defensive::local_cells(edge.friendly(), radius))
+                .filter(|cell| self.reserve_sector_cell(faction, *cell, edges, broader))
+                .collect::<BTreeSet<_>>()
+        };
+        let sampled = candidates(sector_aware);
+        if !sector_aware || !sampled.is_empty() {
+            return (sampled, BTreeSet::new());
+        }
+        let full = candidates(false);
+        let watched = if full.is_empty() {
+            // A candidate's own cell and its adjacent control/occupancy affect
+            // rear eligibility. No anchor exists yet to provide normal watches.
+            edges
+                .iter()
+                .flat_map(|edge| super::defensive::local_cells(edge.friendly(), radius + 1))
+                .filter(|cell| self.map.get(*cell).is_some())
+                .collect()
+        } else {
+            BTreeSet::new()
+        };
+        (full, watched)
+    }
+
     pub(super) fn reserve_input_revisions(
         &self,
         units: impl Iterator<Item = UnitId>,
@@ -224,7 +475,11 @@ impl GameState {
             }
         }
     }
-    fn register_reserve_coordinates(&mut self, reserve: &ReserveFormation) {
+    fn register_reserve_coordinates(
+        &mut self,
+        reserve: &ReserveFormation,
+        missing_anchor_watch: BTreeSet<MicroHexCoord>,
+    ) {
         if let Some(previous) = self.command.reserve_coordinates.remove(&reserve.formation) {
             for cell in previous {
                 if let Some(ids) = self.command.reserve_watched.get_mut(&cell) {
@@ -241,6 +496,7 @@ impl GameState {
             .unwrap_or_default()
             .into_iter()
             .collect::<BTreeSet<_>>();
+        cells.extend(missing_anchor_watch);
         for unit in &reserve.participants {
             if let Some(u) = self.unit(*unit) {
                 cells.extend(super::defensive::local_cells(u.position(), 1));
@@ -498,12 +754,22 @@ impl GameState {
                 }
             }
         }
-        let staging = self
-            .oob
-            .command_node_formation(formation)
-            .and_then(|f| f.hq_unit())
-            .and_then(|id| self.unit(id))
-            .map(Unit::position);
+        let staging = if automatic_source.is_some_and(|source| {
+            self.oob
+                .formation(owner)
+                .is_some_and(|record| self.sector_rear_staging(record.faction(), source))
+                && self.coherent_sector_staging_enabled(source)
+        }) {
+            // A newly designated whole group must first find a responsible
+            // staging region, even if its original HQ is somewhere in the rear.
+            None
+        } else {
+            self.oob
+                .command_node_formation(formation)
+                .and_then(|f| f.hq_unit())
+                .and_then(|id| self.unit(id))
+                .map(Unit::position)
+        };
         let mut committed = BTreeSet::new();
         for &unit in &participants {
             if self.defensive_manual(unit)
@@ -694,10 +960,47 @@ impl GameState {
                 } else {
                     Phase::Staging
                 };
-                self.publish_reserve_formation(previous, r);
+                self.publish_reserve_formation(previous, r, BTreeSet::new());
                 continue;
             }
-            let edges = responsibility.map_or_else(Vec::new, |(_, edges)| edges);
+            let whole_edges = responsibility.map_or_else(Vec::new, |(_, edges)| edges);
+            let source = self
+                .sector_rear_staging_eligible(faction)
+                .then(|| {
+                    self.headquarters_responsibility_source(r.owner)
+                        .map(|(id, _)| id)
+                })
+                .flatten();
+            let sector_aware = source.is_some_and(|source| {
+                self.sector_rear_staging(faction, source)
+                    && self.coherent_sector_staging_enabled(source)
+            });
+            let sectors = if sector_aware {
+                source.map_or_else(Vec::new, |source| self.primary_rear_sectors(source))
+            } else {
+                Vec::new()
+            };
+            // Army reserves remain owned by the Army as mobile support across
+            // its delegated Corps. A nested coherent reserve can instead
+            // support the particular subordinate responsibility containing it.
+            let local_edges = (!self.is_army(r.owner))
+                .then(|| {
+                    sectors
+                        .iter()
+                        .find(|sector| r.participants.is_subset(&sector.units))
+                        .map(|sector| {
+                            whole_edges
+                                .iter()
+                                .copied()
+                                .filter(|edge| sector.positions.contains(&edge.friendly()))
+                                .collect::<Vec<_>>()
+                        })
+                })
+                .flatten()
+                .filter(|edges| !edges.is_empty());
+            let edges = local_edges.as_deref().unwrap_or(&whole_edges);
+            let broader = local_edges.as_ref().map(|_| whole_edges.as_slice());
+            let mut missing_anchor_watch = BTreeSet::new();
             if edges.is_empty() {
                 r.staging = self
                     .oob
@@ -707,35 +1010,54 @@ impl GameState {
                     .map(Unit::position);
             } else if r
                 .staging
-                .is_none_or(|cell| !self.reserve_rear_cell(faction, cell, &edges))
+                .is_none_or(|cell| !self.reserve_sector_cell(faction, cell, edges, broader))
             {
-                let candidates = edges
-                    .iter()
-                    .flat_map(|edge| {
-                        super::defensive::local_cells(
-                            edge.friendly(),
-                            crate::CommandCohesionRules::default().staging_front_radius,
-                        )
-                    })
-                    .filter(|cell| self.reserve_rear_cell(faction, *cell, &edges))
-                    .collect::<BTreeSet<_>>();
-                r.staging = candidates.into_iter().min_by_key(|cell| {
-                    let distance = edges
-                        .iter()
-                        .map(|edge| cell.distance_to(edge.friendly()))
-                        .min()
-                        .unwrap_or(0);
-                    (
-                        distance.abs_diff(
-                            crate::CommandCohesionRules::default().staging_desired_distance,
-                        ),
-                        edges
+                let (candidates, watched) =
+                    self.reserve_anchor_candidates(faction, edges, broader, sector_aware);
+                missing_anchor_watch = watched;
+                if sector_aware {
+                    let hq = self
+                        .rear_hq_position(r.formation)
+                        .or_else(|| self.rear_hq_position(r.owner));
+                    let center = edges[edges.len() / 2].friendly();
+                    let depth = if self.is_army(r.owner) {
+                        3
+                    } else {
+                        crate::CommandCohesionRules::default().staging_desired_distance
+                    };
+                    r.staging = candidates.into_iter().min_by_key(|cell| {
+                        let distance = edges
                             .iter()
                             .map(|edge| cell.distance_to(edge.friendly()))
-                            .sum::<u64>(),
-                        *cell,
-                    )
-                });
+                            .min()
+                            .unwrap_or(0);
+                        (
+                            distance.abs_diff(depth),
+                            cell.distance_to(center),
+                            hq.map_or(0, |hq| hq.distance_to(*cell)),
+                            self.rear_supply_distance(faction, *cell),
+                            *cell,
+                        )
+                    });
+                } else {
+                    r.staging = candidates.into_iter().min_by_key(|cell| {
+                        let distance = edges
+                            .iter()
+                            .map(|edge| cell.distance_to(edge.friendly()))
+                            .min()
+                            .unwrap_or(0);
+                        (
+                            distance.abs_diff(
+                                crate::CommandCohesionRules::default().staging_desired_distance,
+                            ),
+                            edges
+                                .iter()
+                                .map(|edge| cell.distance_to(edge.friendly()))
+                                .sum::<u64>(),
+                            *cell,
+                        )
+                    });
+                }
             }
             let mut all_staged = true;
             for unit in r.participants.iter().copied().collect::<Vec<_>>() {
@@ -834,17 +1156,12 @@ impl GameState {
                     continue;
                 };
                 let suitable = |cell| {
-                    self.reserve_rear_cell(faction, cell, &edges)
+                    self.reserve_sector_cell(faction, cell, edges, broader)
                         && cell.distance_to(anchor)
                             <= u64::from(crate::CommandCohesionRules::default().staging_radius)
                 };
-                if let Some(destination) = r
-                    .destinations
-                    .get(&unit)
-                    .copied()
-                    .filter(|cell| suitable(*cell))
-                {
-                    if position == destination {
+                if let Some(destination) = r.destinations.get(&unit).copied() {
+                    if position == destination && suitable(destination) {
                         continue;
                     }
                     if self.order(unit).is_some_and(|order| {
@@ -857,6 +1174,16 @@ impl GameState {
                             && order.source()
                                 == (MovementPlanSource::OperationalReserve { formation: id })
                             && order.destination() == Some(destination)
+                            && (suitable(destination)
+                                || (sector_aware
+                                    && self.reserve_rear_cell(faction, destination, &[])
+                                    && order
+                                        .active_route()
+                                        .and_then(|leg| leg.route().path().first())
+                                        .is_some_and(|origin| {
+                                            destination.distance_to(anchor)
+                                                < origin.distance_to(anchor)
+                                        })))
                     }) {
                         all_staged = false;
                         continue;
@@ -876,7 +1203,7 @@ impl GameState {
                 )
                 .into_iter()
                 .filter(|c| {
-                    self.reserve_rear_cell(faction, *c, &edges)
+                    self.reserve_sector_cell(faction, *c, edges, broader)
                         && self.blocking_occupant_for(unit, *c).is_none()
                         && self
                             .remaining_capacity(*c, faction)
@@ -893,18 +1220,74 @@ impl GameState {
                                 self.unit(unit).is_some_and(|unit| {
                                     capacity.value()
                                         >= unit.stack_cost().value().saturating_add(incoming)
+                                        && (!sector_aware
+                                            || self
+                                                .rear_inbound_load(unit.id(), *c)
+                                                .saturating_add(unit.stack_cost().value())
+                                                <= self.stack_capacity(*c).value())
                                 })
                             })
                 })
                 .collect::<Vec<_>>();
-                candidates.sort_by_key(|c| {
-                    (
-                        self.rear_inbound_load(unit, *c),
-                        c.distance_to(anchor),
-                        position.distance_to(*c),
-                        *c,
-                    )
-                });
+                if sector_aware {
+                    let Ok(reachable) = crate::movement::reachable_friendly_area_from(
+                        self,
+                        unit,
+                        position,
+                        TravelTicks::new(
+                            crate::CommandCohesionRules::default().staging_route_ticks,
+                        ),
+                    ) else {
+                        continue;
+                    };
+                    candidates.retain(|cell| reachable.arrival_at(*cell).is_some());
+                    candidates.sort_by_key(|c| {
+                        (
+                            self.rear_inbound_load(unit, *c),
+                            c.distance_to(anchor),
+                            reachable.arrival_at(*c),
+                            self.rear_supply_distance(faction, *c),
+                            *c,
+                        )
+                    });
+                    if candidates.is_empty() {
+                        let Some(stack_cost) = self.unit(unit).map(|u| u.stack_cost().value())
+                        else {
+                            continue;
+                        };
+                        let from = position.distance_to(anchor);
+                        let next = reachable
+                            .iter()
+                            .filter(|(cell, _)| {
+                                cell.distance_to(anchor) < from
+                                    && self.reserve_rear_cell(faction, *cell, &[])
+                                    && self
+                                        .rear_inbound_load(unit, *cell)
+                                        .saturating_add(stack_cost)
+                                        <= self.stack_capacity(*cell).value()
+                            })
+                            .min_by_key(|(cell, arrival)| {
+                                (
+                                    cell.distance_to(anchor),
+                                    self.rear_inbound_load(unit, *cell),
+                                    *arrival,
+                                    *cell,
+                                )
+                            });
+                        if let Some((cell, _)) = next {
+                            candidates.push(cell);
+                        }
+                    }
+                } else {
+                    candidates.sort_by_key(|c| {
+                        (
+                            self.rear_inbound_load(unit, *c),
+                            c.distance_to(anchor),
+                            position.distance_to(*c),
+                            *c,
+                        )
+                    });
+                }
                 for target in candidates
                     .into_iter()
                     .take(crate::CommandCohesionRules::default().staging_candidates)
@@ -953,16 +1336,21 @@ impl GameState {
             } else {
                 Phase::Staging
             };
-            self.publish_reserve_formation(previous, r);
+            self.publish_reserve_formation(previous, r, missing_anchor_watch);
         }
     }
 
-    fn publish_reserve_formation(&mut self, previous: ReserveFormation, mut r: ReserveFormation) {
+    fn publish_reserve_formation(
+        &mut self,
+        previous: ReserveFormation,
+        mut r: ReserveFormation,
+        missing_anchor_watch: BTreeSet<MicroHexCoord>,
+    ) {
         if r != previous {
             self.pending_headquarters_positioning.insert(r.formation);
             r.revision = previous.revision.saturating_add(1);
         }
-        self.register_reserve_coordinates(&r);
+        self.register_reserve_coordinates(&r, missing_anchor_watch);
         if r != previous {
             for unit in &r.participants {
                 if let Some(source) = self.front_line_assignment_by_unit.get(unit).copied() {

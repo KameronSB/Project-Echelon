@@ -70,7 +70,7 @@ fn destination(state: &GameState, action: HandoffAction) -> String {
         HandoffAction::LeaveOwned(source) => format!("End owned line {source}"),
         HandoffAction::ReportTo(id) => format!("Transfer to {}", name(state, id)),
         HandoffAction::ReportToArmy { army, .. } => format!("Assign to {}", name(state, army)),
-        HandoffAction::Independent => "Unassign to Independent Commands".into(),
+        HandoffAction::Independent => "Make independent".into(),
         HandoffAction::Organic => "Return to organic command".into(),
         HandoffAction::Join(source) | HandoffAction::Withdraw(source) => {
             let owner = state
@@ -247,7 +247,7 @@ pub(super) enum Duty {
 pub(super) fn setup(main: &mut ChildSpawnerCommands, theme: &OperationalUiTheme) {
     use Duty::*;
     let actions = [
-        (Detach, "Unassign Command [U]"),
+        (Detach, "Make independent [U]"),
         (Organic, "Return to organic command"),
         (Join, "Join operation"),
         (Withdraw, "Leave Frontline [V]"),
@@ -349,6 +349,8 @@ pub(super) fn options(sim: &SimulationResource, ui: &PersonnelUi) -> Options {
             matches!(
                 r.kind(),
                 FormationKind::ArmyCorps
+                    | FormationKind::Army
+                    | FormationKind::ArmyGroup
                     | FormationKind::Division
                     | FormationKind::Brigade
                     | FormationKind::Regiment
