@@ -801,8 +801,10 @@ pub(crate) fn apply_queued_commands(
             outcome.player_order_revision = outcome.player_order_revision.saturating_add(1);
             outcome.player_order_target = Some(*target);
             outcome.player_order = match &admission {
-                Ok(ech_sim::CommandResult::GroupAreaMove(group)
-                | ech_sim::CommandResult::GroupAreaAdvance(group)) => Some(group.clone()),
+                Ok(
+                    ech_sim::CommandResult::GroupAreaMove(group)
+                    | ech_sim::CommandResult::GroupAreaAdvance(group),
+                ) => Some(group.clone()),
                 _ => None,
             };
         }

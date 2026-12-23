@@ -559,11 +559,7 @@ fn verify(world: &mut World) {
                 .iter()
                 .any(|a| a.destination == target && members.contains(&a.unit_id))
         );
-        let mut admitted = group
-            .assigned
-            .iter()
-            .map(|a| a.unit_id)
-            .collect::<Vec<_>>();
+        let mut admitted = group.assigned.iter().map(|a| a.unit_id).collect::<Vec<_>>();
         admitted.sort_unstable();
         assert_eq!(admitted.len(), 10);
         assert_eq!(admitted, game(world).player_order_units(owner));

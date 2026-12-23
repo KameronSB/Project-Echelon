@@ -367,9 +367,9 @@ pub(super) fn point(world: &mut World, step: Step) -> Option<Vec2> {
             button_point(world, ToolbarAction::Relocate)
                 .expect("rendered Relocate command panel entry"),
         ),
-        Step::BeginPlan => Some(
-            button_point(world, RelocationAction::Begin).expect("rendered planning tool"),
-        ),
+        Step::BeginPlan => {
+            Some(button_point(world, RelocationAction::Begin).expect("rendered planning tool"))
+        }
         Step::Mode(mode) => Some(
             button_point(world, RelocationAction::AdvanceMode(mode))
                 .unwrap_or_else(|| panic!("missing advance mode {mode:?}")),
