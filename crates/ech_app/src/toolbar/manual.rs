@@ -71,12 +71,12 @@ pub(super) fn status(state: &GameState, ids: &[UnitId]) -> String {
             blocked += 1;
             warning.get_or_insert_with(|| match move_order.block_reason() {
                 Some(Block::OccupiedEdge { occupant, .. }) => {
-                    format!("{id} blocked by {occupant} ? wait or redirect")
+                    format!("{id} blocked by {occupant} · wait or redirect")
                 }
                 Some(Block::InvalidLaterWaypoint { .. }) => {
-                    format!("{id} invalid waypoint ? redirect")
+                    format!("{id} invalid waypoint · redirect")
                 }
-                None => format!("{id} blocked ? inspect route"),
+                None => format!("{id} blocked · inspect route"),
             });
         } else if order.is_some_and(|o| o.status().is_active())
             || intent.is_some_and(Intent::is_active)
@@ -89,9 +89,9 @@ pub(super) fn status(state: &GameState, ids: &[UnitId]) -> String {
     }
     let holding = ids.len() - executing - combat - blocked;
     let mut line =
-        format!("Manual ? {executing} executing ? {combat} in combat ? {holding} holding");
+        format!("Manual · {executing} executing · {combat} in combat · {holding} holding");
     if let Some(reason) = warning {
-        line.push_str(&format!(" ? {blocked} blocked ? {reason}"));
+        line.push_str(&format!(" · {blocked} blocked · {reason}"));
     }
     line
 }
@@ -99,14 +99,14 @@ pub(super) fn status(state: &GameState, ids: &[UnitId]) -> String {
 fn failure(reason: ech_sim::DestinationIntentFailureReason) -> &'static str {
     use ech_sim::DestinationIntentFailureReason::*;
     match reason {
-        InvalidDestination { .. } => "invalid destination ? choose passable ground",
-        NoRoute => "no route ? choose a nearer target",
-        UnitCannotManoeuvre => "unable to move ? check readiness",
-        UnitRouted => "routed ? wait for recovery",
-        UnitDefeated => "defeated ? select a fresh unit",
-        ContactAttackRejected => "attack rejected ? check combat readiness",
-        CombatFailed { .. } => "attack failed ? regroup and retry",
-        ContinuationBlocked => "route blocked ? redirect",
+        InvalidDestination { .. } => "invalid destination · choose passable ground",
+        NoRoute => "no route · choose a nearer target",
+        UnitCannotManoeuvre => "unable to move · check readiness",
+        UnitRouted => "routed · wait for recovery",
+        UnitDefeated => "defeated · select a fresh unit",
+        ContactAttackRejected => "attack rejected · check combat readiness",
+        CombatFailed { .. } => "attack failed · regroup and retry",
+        ContinuationBlocked => "route blocked · redirect",
     }
 }
 

@@ -2118,7 +2118,7 @@ fn update_toolbar_nodes(
                             })
                         });
                     if eligible {
-                        format!("{} commands · {} Bn | Right-click to assemble · Ctrl-right assign", formations.iter().len(), effective_battalions.unwrap_or(0))
+                        format!("{} commands · {} Bn | Right-click to move or attack · Ctrl-right assign", formations.iter().len(), effective_battalions.unwrap_or(0))
                     } else {
                         format!("Organise | {} formations · {} effective Bn · {} physical units selected", formations.iter().len(), effective_battalions.unwrap_or(0), units.units().len())
                     }
