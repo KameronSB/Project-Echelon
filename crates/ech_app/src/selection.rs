@@ -2622,25 +2622,10 @@ fn movement_order_resolution(
     append: bool,
     label: &str,
 ) -> ContextualOrderResolution {
-    let ids = selection.units.iter().collect::<Vec<_>>();
-    let command = if let Some(unit_id) = selection.single_selected_unit() {
-        if append {
-            GameCommand::AppendMovementWaypoint {
-                unit_id,
-                destination: target,
-            }
-        } else {
-            GameCommand::ReplaceMovementPlan {
-                unit_id,
-                destination: target,
-            }
-        }
-    } else {
-        GameCommand::IssueGroupAreaMove {
-            unit_ids: ids,
-            target,
-            append,
-        }
+    let command = GameCommand::PlayerMove {
+        unit_ids: selection.units.iter().collect(),
+        target,
+        append,
     };
     ContextualOrderResolution {
         command: Some(command),
@@ -2662,7 +2647,7 @@ fn attack_order_resolution(
     let eligibility = simulation.state().attack_eligibilities(&ids, target);
     if eligibility.iter().any(|(_, result)| result.is_ok()) {
         return ContextualOrderResolution {
-            command: Some(GameCommand::IssueAttackOrder {
+            command: Some(GameCommand::PlayerAttack {
                 attacker_ids: ids,
                 target,
             }),
@@ -2922,7 +2907,7 @@ fn queue_movement_commands(
                 }
                 crate::toolbar::ActiveMapTool::Move => {
                     let resolution =
-                        movement_order_resolution(&selection, destination, append, "Move");
+                        movement_order_resolution(&selection, destination, append, "Manual move");
                     feedback.set(resolution.feedback);
                     if let Some(command) = resolution.command {
                         queue.push(command);
@@ -2932,8 +2917,12 @@ fn queue_movement_commands(
                     let Some(simulation) = simulation.as_deref() else {
                         return;
                     };
-                    let resolution =
-                        attack_order_resolution(&selection, simulation, destination, "Attack");
+                    let resolution = attack_order_resolution(
+                        &selection,
+                        simulation,
+                        destination,
+                        "Manual attack",
+                    );
                     feedback.set(resolution.feedback);
                     if let Some(command) = resolution.command {
                         queue.push(command);
@@ -5146,18 +5135,46 @@ mod tests {
                 crate::toolbar::ActiveMapTool::Attack => {
                     assert!(matches!(
                         commands.as_slice(),
-                        [GameCommand::IssueAttackOrder { attacker_ids, target }]
+                        [GameCommand::PlayerAttack { attacker_ids, target }]
                             if attacker_ids == &vec![UnitId::new(1)]
                                 && *target == MicroHexCoord::new(2, 0)
                     ))
                 }
                 crate::toolbar::ActiveMapTool::Move => assert!(matches!(
                     commands.as_slice(),
-                    [GameCommand::ReplaceMovementPlan { unit_id, destination }]
-                        if *unit_id == UnitId::new(1)
-                            && *destination == MicroHexCoord::new(2, 0)
+                    [GameCommand::PlayerMove { unit_ids, target, append: false }]
+                        if unit_ids == &[UnitId::new(1)]
+                            && *target == MicroHexCoord::new(2, 0)
                 )),
             }
+        }
+    }
+
+    #[test]
+    fn move_only_preserves_the_sorted_explicit_unit_snapshot_and_append_flag() {
+        for append in [false, true] {
+            let target = MicroHexCoord::new(-1, 0);
+            let mut selection = MapSelection {
+                hovered: Some(target),
+                ..default()
+            };
+            selection.select_unit(UnitId::new(3), FactionId::SideA, false);
+            selection.select_unit(UnitId::new(1), FactionId::SideA, true);
+            let commands = queued_right_click_commands(
+                selection,
+                simulation(),
+                crate::toolbar::ActiveMapTool::Move,
+                append.then_some(KeyCode::ShiftLeft),
+                false,
+            );
+            assert_eq!(
+                commands,
+                vec![GameCommand::PlayerMove {
+                    unit_ids: vec![UnitId::new(1), UnitId::new(3)],
+                    target,
+                    append,
+                }]
+            );
         }
     }
 
@@ -5432,7 +5449,7 @@ mod tests {
         app.update();
         let queued = app.world_mut().resource_mut::<CommandQueue>().drain();
         assert!(
-            matches!(queued.as_slice(), [GameCommand::IssueAttackOrder { attacker_ids, target }] if attacker_ids == &vec![UnitId::new(1)] && *target == MicroHexCoord::new(2, 0))
+            matches!(queued.as_slice(), [GameCommand::PlayerAttack { attacker_ids, target }] if attacker_ids == &vec![UnitId::new(1)] && *target == MicroHexCoord::new(2, 0))
         );
     }
 
@@ -5663,9 +5680,10 @@ mod tests {
         app.update();
         assert_eq!(
             app.world_mut().resource_mut::<CommandQueue>().drain(),
-            vec![GameCommand::AppendMovementWaypoint {
-                unit_id: UnitId::new(3),
-                destination: MicroHexCoord::new(2, 0),
+            vec![GameCommand::PlayerMove {
+                unit_ids: vec![UnitId::new(3)],
+                target: MicroHexCoord::new(2, 0),
+                append: true,
             }]
         );
     }

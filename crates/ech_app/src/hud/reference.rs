@@ -70,6 +70,14 @@ const GROUPS: &[(&str, &[(&str, &str)])] = &[
             ),
             ("Shift + right", "Queue a leg. A plain order redirects."),
             (
+                "Move only",
+                "Preview movement and right-click to move without initiating an attack. Click the tool again to restore contextual orders.",
+            ),
+            (
+                "Attack only",
+                "Right-click an adjacent enemy to attack with eligible selected units. Click the tool again for contextual orders.",
+            ),
+            (
                 "Resume plan",
                 "Release selected manual orders and holds. Existing duties can resume. Combat continues.",
             ),

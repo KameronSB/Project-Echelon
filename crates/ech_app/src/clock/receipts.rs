@@ -90,7 +90,9 @@ pub(super) fn record(
             receipt.batch = true;
             receipt.accepted = group.assigned.len();
             receipt.rejected = group.unassigned.len();
-            receipt.progress = if let C::PlayerOrder { target, append, .. } = command {
+            receipt.progress = if let C::PlayerOrder { target, append, .. }
+            | C::PlayerMove { target, append, .. } = command
+            {
                 let action = match (*append, admission) {
                     (true, _) => "Manual waypoint",
                     (_, Ok(R::GroupAreaMove(_))) => "Manual move",
@@ -135,7 +137,17 @@ pub(super) fn record(
             receipt.batch = true;
             receipt.accepted = attack.accepted_active.len() + attack.accepted_reserve.len();
             receipt.rejected = attack.rejected_attackers.len();
-            receipt.progress = "Combat resolves on simulation ticks.";
+            receipt.progress = if matches!(command, C::PlayerAttack { .. }) {
+                if attack
+                    .accepted_attackers()
+                    .any(|id| state.unit_frontline_participation(id).is_some())
+                {
+                    receipt.subject.push_str(" | Front may have gaps");
+                }
+                "Combat resolves on simulation ticks. Choose Resume plan to release manual control."
+            } else {
+                "Combat resolves on simulation ticks."
+            };
             receipt.first_reason = attack.rejected_attackers.first().map(|failure| {
                 format!(
                     "{} (unit {})",
@@ -201,6 +213,16 @@ pub(super) fn record(
                 receipt.accepted = 1;
                 receipt.rejected = 0;
                 receipt.progress = progress(result, command);
+                if let C::PlayerMove { unit_ids, .. } = command {
+                    if unit_ids
+                        .iter()
+                        .any(|&id| state.unit_frontline_participation(id).is_some())
+                    {
+                        receipt.subject.push_str(" | Front may have gaps");
+                    }
+                    receipt.progress =
+                        "Units hold on arrival. Choose Resume plan to release manual control.";
+                }
                 receipt.idle_halts = usize::from(matches!(result, R::NoMovementPlan(_)));
                 if let R::DestinationIntentSet {
                     immediate_contact: Some(contact),
@@ -259,6 +281,17 @@ fn subject(command: &C, state: &ech_sim::GameState) -> String {
             target.q(),
             target.r()
         ),
+        C::PlayerMove { target, append, .. } => format!(
+            "{} ({}, {})",
+            if *append {
+                "Manual waypoint"
+            } else {
+                "Manual move"
+            },
+            target.q(),
+            target.r()
+        ),
+        C::PlayerAttack { target, .. } => format!("Manual attack ({}, {})", target.q(), target.r()),
         C::ResumePlan { .. } => "Resume plan".into(),
         C::IssueAdvanceTo { unit_id, .. } => format!("Advance unit {unit_id}"),
         C::ReplaceMovementPlan { unit_id, .. } | C::ReplaceLocalMovementPlan { unit_id, .. } => {

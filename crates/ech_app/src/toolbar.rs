@@ -547,8 +547,8 @@ impl ToolbarAction {
 
     const fn label(self) -> &'static str {
         match self {
-            Self::Move => "Move",
-            Self::Attack => "Attack",
+            Self::Move => "Move only",
+            Self::Attack => "Attack only",
             Self::Halt => "Halt",
             Self::SelectParent => "Parent",
             Self::ResumePlan => "Resume plan",
@@ -757,8 +757,12 @@ impl ToolbarAction {
             Self::AddObjective => {
                 "Attach a Hold or Capture and Hold objective to this formation frontline. Preview the exact target and explicitly confirm any ownership handoff."
             }
-            Self::Move => "Use explicit movement preview and move-only right-click orders.",
-            Self::Attack => "Use explicit attack preview and attack-only right-click orders.",
+            Self::Move => {
+                "Right-click for movement only. Shift queues a waypoint. The selected units hold on arrival until Resume plan. Click again to return to contextual orders."
+            }
+            Self::Attack => {
+                "Right-click an adjacent enemy to attack with eligible selected units. They stay under manual control until Resume plan. Click again for contextual orders."
+            }
             Self::Halt => {
                 "Clear active movement plans and advance destinations for the selected units."
             }
@@ -1954,6 +1958,12 @@ fn update_toolbar_nodes(
                     Some("No combat battalions are currently assigned to this formation.".into());
             }
         }
+        // A tool must remain dismissible if its last eligible attacker
+        // entered combat after the tool was selected.
+        if shown && *action == ToolbarAction::Attack && map_tool == ActiveMapTool::Attack {
+            enabled = true;
+            reason = None;
+        }
         *visibility = if shown {
             Visibility::Visible
         } else {
@@ -1966,6 +1976,8 @@ fn update_toolbar_nodes(
         }
         state.selected = shown
             && match action {
+                ToolbarAction::Move => map_tool == ActiveMapTool::Move,
+                ToolbarAction::Attack => map_tool == ActiveMapTool::Attack,
                 ToolbarAction::Draft(DraftAction::Mode(mode)) => {
                     front_line.authoring_mode() == *mode
                 }
@@ -2625,8 +2637,18 @@ fn handle_toolbar_buttons(
                 *input_mode = ActiveMapTool::None;
             }
 
-            ToolbarAction::Move => *input_mode = ActiveMapTool::Move,
-            ToolbarAction::Attack => *input_mode = ActiveMapTool::Attack,
+            ToolbarAction::Move | ToolbarAction::Attack => {
+                let requested = if *action == ToolbarAction::Move {
+                    ActiveMapTool::Move
+                } else {
+                    ActiveMapTool::Attack
+                };
+                *input_mode = if *input_mode == requested {
+                    ActiveMapTool::None
+                } else {
+                    requested
+                };
+            }
             ToolbarAction::Halt => queue_halt_commands(&simulation, &units, &mut queue),
             ToolbarAction::SelectParent => {
                 if let Some(ids) = manual::parents(simulation.state(), &units, &formations) {

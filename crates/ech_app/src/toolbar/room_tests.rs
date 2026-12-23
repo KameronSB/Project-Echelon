@@ -744,3 +744,24 @@ fn resume_plan_button_releases_only_the_selected_command() {
         Some(owner)
     );
 }
+
+#[test]
+fn explicit_move_and_attack_can_return_to_contextual_orders_without_escape() {
+    let mut app = room_fixture(simulation(), FormationId::new(110));
+    room_click(&mut app, ToolbarAction::SelectCombatUnits);
+    let selected = app.world().resource::<MapSelection>().units().clone();
+    for (button, mode) in [
+        (ToolbarAction::Move, ActiveMapTool::Move),
+        (ToolbarAction::Attack, ActiveMapTool::Attack),
+    ] {
+        room_click(&mut app, button);
+        assert_eq!(*app.world().resource::<ActiveMapTool>(), mode);
+        room_click(&mut app, button);
+        assert_eq!(
+            *app.world().resource::<ActiveMapTool>(),
+            ActiveMapTool::None
+        );
+        assert_eq!(app.world().resource::<MapSelection>().units(), &selected);
+        assert!(app.world().resource::<CommandQueue>().is_empty());
+    }
+}
