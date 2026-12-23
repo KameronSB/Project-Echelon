@@ -100,6 +100,19 @@ impl GameState {
         };
         let result = self.allocate_group_order(ids, target, append, kind, true);
         for assignment in &result.assigned {
+            // A peaceful march has no new contact intent. Supersede only
+            // terminal manual failure evidence, never an offensive latch or
+            // a live queue extended by Shift.
+            if friendly
+                && let Some(intent) = self.destination_intents.get_mut(&assignment.unit_id)
+                && matches!(
+                    intent.source(),
+                    DestinationIntentSource::Direct | DestinationIntentSource::GroupArea
+                )
+                && matches!(intent.status(), DestinationIntentStatus::Failed { .. })
+            {
+                intent.cancel(DestinationIntentCancellationReason::ReplacedByMovement);
+            }
             if self.player_orders.insert(assignment.unit_id) {
                 self.player_control_changed(assignment.unit_id);
             }

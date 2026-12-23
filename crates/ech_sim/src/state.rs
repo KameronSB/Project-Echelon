@@ -13460,6 +13460,86 @@ mod destination_intent_tests {
     }
 
     #[test]
+    fn player_order_only_an_admitted_march_supersedes_failed_manual_contact() {
+        let id = UnitId::new(1);
+        let origin = MicroHexCoord::new(1, 0);
+        let contact = MicroHexCoord::new(2, 0);
+        let home = MicroHexCoord::new(0, 0);
+        let direct = |target| GameCommand::PlayerOrder {
+            unit_ids: vec![id],
+            target,
+            append: false,
+        };
+        for legacy_direct in [false, true] {
+            let mut state = friendly_line(2);
+            state
+                .insert_unit(battalion(1, FactionId::SideA, origin))
+                .unwrap();
+            add_enemy(&mut state, 2, contact);
+            if legacy_direct {
+                issue_advance(&mut state, 1, contact);
+            } else {
+                state.apply_command(&direct(contact));
+            }
+            let combat_id = active_contact(&state, id).unwrap();
+            state.finish_combat(
+                combat_id,
+                CombatCompletionReason::AttackersLostCombatCapability,
+            );
+            state.advance_ticks(16);
+            let failed = state.destination_intent(id).unwrap().clone();
+            assert!(matches!(
+                failed.status(),
+                DestinationIntentStatus::Failed { .. }
+            ));
+            let before = state.clone();
+            state.apply_command(&direct(origin));
+            assert!(state == before);
+            state.apply_command(&direct(home));
+            state.advance_ticks(40);
+            assert_eq!(state.unit(id).unwrap().position(), home);
+            assert!(state.has_player_order(id));
+            let intent = state.destination_intent(id).unwrap();
+            assert_eq!(
+                intent.status(),
+                DestinationIntentStatus::Cancelled {
+                    reason: DestinationIntentCancellationReason::ReplacedByMovement,
+                }
+            );
+            assert_eq!(intent.revision(), failed.revision() + 1);
+            state.validate_destination_intent_index().unwrap();
+            state.validate_combat_indexes().unwrap();
+        }
+    }
+
+    #[test]
+    fn player_order_friendly_march_retains_failed_automatic_contact_evidence() {
+        let mut state = friendly_line(2);
+        let id = UnitId::new(1);
+        state
+            .insert_unit(battalion(1, FactionId::SideA, MicroHexCoord::new(1, 0)))
+            .unwrap();
+        let mut intent = crate::DestinationIntent::new(
+            id,
+            MicroHexCoord::new(2, 0),
+            state.clock().elapsed(),
+            1,
+            crate::DestinationIntentSource::OffensivePlan {
+                plan_id: crate::OffensivePlanId::new(1),
+            },
+        );
+        intent.fail(DestinationIntentFailureReason::ContactAttackRejected);
+        state.destination_intents.insert(id, intent.clone());
+        state.apply_command(&GameCommand::PlayerOrder {
+            unit_ids: vec![id],
+            target: MicroHexCoord::new(0, 0),
+            append: false,
+        });
+        assert!(state.has_player_order(id));
+        assert_eq!(state.destination_intent(id), Some(&intent));
+    }
+
+    #[test]
     fn failed_or_cancelled_contact_terminates_without_repath_or_repeat_attack() {
         let destination = MicroHexCoord::new(2, 0);
         let later = MicroHexCoord::new(3, 0);
