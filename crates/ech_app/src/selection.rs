@@ -427,8 +427,7 @@ pub(crate) fn direct_march_sources(
     ids.iter()
         .all(|&formation| {
             state.oob().formation(formation).is_some_and(|record| {
-                simulation.can_command_faction(record.faction())
-                    && crate::relocation::begin_unavailable(Some(record), state).is_none()
+                record.is_active() && simulation.can_command_faction(record.faction())
             })
         })
         .then(|| {
@@ -2377,9 +2376,25 @@ struct ContextualOrderResolution {
     feedback: String,
 }
 
+/// Snapshot operational membership on the completed gesture. A multi-command
+/// selection can include an HQ as well as the tree that owns it.
+pub(crate) fn player_order_recipients(
+    state: &ech_sim::GameState,
+    formations: impl IntoIterator<Item = FormationId>,
+    physical: impl IntoIterator<Item = UnitId>,
+) -> Vec<UnitId> {
+    let mut ids: Vec<_> = formations
+        .into_iter()
+        .flat_map(|id| state.player_order_units(id))
+        .chain(physical)
+        .collect();
+    ids.sort_unstable();
+    ids.dedup();
+    ids
+}
+
 fn contextual_order_resolution(
     selection: &MapSelection,
-    simulation: &SimulationResource,
     target: MicroHexCoord,
     append: bool,
 ) -> ContextualOrderResolution {
@@ -2389,45 +2404,13 @@ fn contextual_order_resolution(
             feedback: "Select a unit before issuing a direct map order.".to_owned(),
         };
     }
-
-    let headquarters_only = selection.units.iter().all(|unit_id| {
-        simulation
-            .unit(unit_id)
-            .is_some_and(|unit| unit.role() == UnitRole::Headquarters)
-    });
-    if headquarters_only {
-        return movement_order_resolution(selection, target, append, "Contextual Move");
-    }
-
-    advance_order_resolution(selection, target, append)
-}
-
-fn advance_order_resolution(
-    selection: &MapSelection,
-    target: MicroHexCoord,
-    append: bool,
-) -> ContextualOrderResolution {
-    let ids = selection.units.iter().collect::<Vec<_>>();
-    let command = if let Some(unit_id) = selection.single_selected_unit() {
-        GameCommand::IssueAdvanceTo {
-            unit_id,
-            destination: target,
-            append,
-        }
-    } else {
-        GameCommand::IssueGroupAreaAdvance {
-            unit_ids: ids,
+    ContextualOrderResolution {
+        command: Some(GameCommand::PlayerOrder {
+            unit_ids: selection.units.iter().collect(),
             target,
             append,
-        }
-    };
-    ContextualOrderResolution {
-        command: Some(command),
-        feedback: format!(
-            "Advance queued for destination ({}, {}).",
-            target.q(),
-            target.r()
-        ),
+        }),
+        feedback: format!("Manual order queued for ({}, {}).", target.q(), target.r()),
     }
 }
 
@@ -2630,6 +2613,17 @@ fn queue_movement_commands(
             })
         })();
         if mouse.just_pressed(MouseButton::Right) {
+            // A complete click can arrive in a single rendered frame. It is
+            // still subject to the same focus, tool and recipient checks.
+            if mouse.just_released(MouseButton::Right)
+                && let Some(end) = candidate
+            {
+                *pending = None;
+                if let Some(request) = formations.direct.as_deref_mut() {
+                    request.0 = Some(end.click);
+                }
+                return;
+            }
             *pending = candidate;
             if pending.is_none() && !blocked && !hierarchy_gesture {
                 match mode {
@@ -2699,11 +2693,7 @@ fn queue_movement_commands(
                 | crate::toolbar::ActiveMapTool::FrontLineDraw
                 | crate::toolbar::ActiveMapTool::FrontLineEdit => {}
                 crate::toolbar::ActiveMapTool::None => {
-                    let Some(simulation) = simulation.as_deref() else {
-                        return;
-                    };
-                    let resolution =
-                        contextual_order_resolution(&selection, simulation, destination, append);
+                    let resolution = contextual_order_resolution(&selection, destination, append);
                     feedback.set(resolution.feedback);
                     if let Some(command) = resolution.command {
                         queue.push(command);
@@ -3230,13 +3220,13 @@ mod tests {
         let mut selection = MapSelection::default();
         selection.select_unit(UnitId::new(3), FactionId::SideA, false);
 
-        let contextual = contextual_order_resolution(&selection, &simulation, target, false);
+        let contextual = contextual_order_resolution(&selection, target, false);
         let explicit_move = movement_order_resolution(&selection, target, false, "Move");
         let explicit_attack = attack_order_resolution(&selection, &simulation, target, "Attack");
         assert!(matches!(
             contextual.command,
-            Some(GameCommand::IssueAdvanceTo { unit_id, destination, append: false })
-                if unit_id == UnitId::new(3) && destination == target
+            Some(GameCommand::PlayerOrder { ref unit_ids, target: destination, append: false })
+                if unit_ids == &[UnitId::new(3)] && destination == target
         ));
         assert_ne!(contextual.command, explicit_move.command);
         assert!(explicit_attack.command.is_none());
@@ -3244,7 +3234,6 @@ mod tests {
 
     #[test]
     fn contextual_advance_does_not_classify_empty_hostile_or_beyond_contact_targets() {
-        let simulation = simulation();
         let mut selection = MapSelection::default();
         selection.select_unit(UnitId::new(1), FactionId::SideA, false);
 
@@ -3253,21 +3242,20 @@ mod tests {
             MicroHexCoord::new(2, 0),
             MicroHexCoord::new(3, 0),
         ] {
-            let resolution =
-                contextual_order_resolution(&selection, &simulation, destination, false);
+            let resolution = contextual_order_resolution(&selection, destination, false);
             assert!(matches!(
                 resolution.command,
-                Some(GameCommand::IssueAdvanceTo {
-                    unit_id,
-                    destination: queued,
+                Some(GameCommand::PlayerOrder {
+                    unit_ids,
+                    target: queued,
                     append: false,
-                }) if unit_id == UnitId::new(1) && queued == destination
+                }) if unit_ids == [UnitId::new(1)] && queued == destination
             ));
         }
     }
 
     #[test]
-    fn headquarters_contextual_hostile_target_remains_move_only() {
+    fn headquarters_contextual_hostile_target_never_expands_recipients() {
         let simulation = SimulationResource::provisional();
         let target = simulation
             .unit(UnitId::new(2001))
@@ -3276,13 +3264,13 @@ mod tests {
         let mut selection = MapSelection::default();
         selection.select_unit(UnitId::new(1090), FactionId::SideA, false);
 
-        let resolution = contextual_order_resolution(&selection, &simulation, target, false);
+        let resolution = contextual_order_resolution(&selection, target, false);
         assert!(matches!(
             resolution.command,
-            Some(GameCommand::ReplaceMovementPlan { unit_id, destination })
-                if unit_id == UnitId::new(1090) && destination == target
+            Some(GameCommand::PlayerOrder { unit_ids, target: destination, append: false })
+                if unit_ids == [UnitId::new(1090)] && destination == target
         ));
-        assert!(resolution.feedback.contains("Contextual Move"));
+        assert!(resolution.feedback.contains("Manual order"));
     }
 
     fn queued_right_click_commands(
@@ -3831,6 +3819,7 @@ mod tests {
         #[derive(Clone, Copy, PartialEq, Eq)]
         enum Gesture {
             Plain,
+            SameFrame,
             Append,
             Multi,
             SelectOnly,
@@ -3846,6 +3835,7 @@ mod tests {
         use Gesture::*;
         for gesture in [
             Plain,
+            SameFrame,
             Append,
             Multi,
             SelectOnly,
@@ -3932,6 +3922,21 @@ mod tests {
             app.world_mut()
                 .resource_mut::<ButtonInput<MouseButton>>()
                 .press(button);
+            if gesture == SameFrame {
+                app.world_mut()
+                    .resource_mut::<ButtonInput<MouseButton>>()
+                    .release(button);
+                app.update();
+                assert_eq!(
+                    app.world().resource::<DirectFormationMove>().0,
+                    Some(FormationMoveClick {
+                        formations: vec![formation],
+                        destination: target,
+                        append: false,
+                    })
+                );
+                continue;
+            }
             app.update();
             assert!(app.world().resource::<DirectFormationMove>().0.is_none());
             if gesture == Ui {
@@ -4698,11 +4703,11 @@ mod tests {
                 | crate::toolbar::ActiveMapTool::FrontLineEdit => assert!(commands.is_empty()),
                 crate::toolbar::ActiveMapTool::None => assert!(matches!(
                     commands.as_slice(),
-                    [GameCommand::IssueAdvanceTo {
-                        unit_id,
-                        destination,
+                    [GameCommand::PlayerOrder {
+                        unit_ids,
+                        target: destination,
                         append: false,
-                    }] if *unit_id == UnitId::new(1)
+                    }] if unit_ids == &[UnitId::new(1)]
                         && *destination == MicroHexCoord::new(2, 0)
                 )),
                 crate::toolbar::ActiveMapTool::Attack => {
@@ -4747,11 +4752,11 @@ mod tests {
 
             assert!(matches!(
                 commands.as_slice(),
-                [GameCommand::IssueAdvanceTo {
-                    unit_id,
-                    destination: queued,
+                [GameCommand::PlayerOrder {
+                    unit_ids,
+                    target: queued,
                     append,
-                }] if *unit_id == UnitId::new(3)
+                }] if unit_ids == &[UnitId::new(3)]
                     && *queued == destination
                     && *append == expected_append
             ));
@@ -4777,10 +4782,11 @@ mod tests {
 
         assert!(matches!(
             commands.as_slice(),
-            [GameCommand::AppendMovementWaypoint {
-                unit_id,
-                destination: queued,
-            }] if *unit_id == UnitId::new(1090) && *queued == destination
+            [GameCommand::PlayerOrder {
+                unit_ids,
+                target: queued,
+                append: true,
+            }] if unit_ids == &[UnitId::new(1090)] && *queued == destination
         ));
     }
 
@@ -4812,7 +4818,7 @@ mod tests {
         app.update();
         let queued = app.world_mut().resource_mut::<CommandQueue>().drain();
         assert!(
-            matches!(queued.as_slice(), [GameCommand::IssueGroupAreaAdvance { unit_ids, append: false, .. }] if unit_ids == &vec![UnitId::new(1), UnitId::new(3)])
+            matches!(queued.as_slice(), [GameCommand::PlayerOrder { unit_ids, append: false, .. }] if unit_ids == &vec![UnitId::new(1), UnitId::new(3)])
         );
     }
 
@@ -4836,7 +4842,7 @@ mod tests {
 
         assert!(matches!(
             commands.as_slice(),
-            [GameCommand::IssueGroupAreaAdvance {
+            [GameCommand::PlayerOrder {
                 unit_ids,
                 target,
                 append: true,

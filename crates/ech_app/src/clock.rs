@@ -664,6 +664,7 @@ fn mark_command_result_invalidations(
                 mark_attack_result_invalidations(contact, invalidations);
             }
         }
+        ech_sim::CommandResult::PlanResumed { unit_ids } => invalidations.mark_units(unit_ids),
         ech_sim::CommandResult::GroupAreaMove(result)
         | ech_sim::CommandResult::GroupAreaAdvance(result) => {
             for assignment in &result.assigned {

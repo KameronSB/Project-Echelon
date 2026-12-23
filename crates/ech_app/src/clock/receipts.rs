@@ -90,7 +90,11 @@ pub(super) fn record(
             receipt.batch = true;
             receipt.accepted = group.assigned.len();
             receipt.rejected = group.unassigned.len();
-            receipt.progress = "Travel uses simulation ticks.";
+            receipt.progress = if matches!(command, C::PlayerOrder { .. }) {
+                "Manual orders override assigned duties. Units hold on arrival."
+            } else {
+                "Travel uses simulation ticks."
+            };
             receipt.first_reason = group.unassigned.first().map(|failure| {
                 format!(
                     "{} (unit {})",
@@ -220,6 +224,17 @@ fn subject(command: &C, state: &ech_sim::GameState) -> String {
             .map_or("unavailable command", |record| record.technical_label())
     };
     match command {
+        C::PlayerOrder { target, append, .. } => format!(
+            "{} ({}, {})",
+            if *append {
+                "Manual waypoint"
+            } else {
+                "Manual order"
+            },
+            target.q(),
+            target.r()
+        ),
+        C::ResumePlan { .. } => "Resume plan".into(),
         C::IssueAdvanceTo { unit_id, .. } => format!("Advance unit {unit_id}"),
         C::ReplaceMovementPlan { unit_id, .. } | C::ReplaceLocalMovementPlan { unit_id, .. } => {
             format!("Move unit {unit_id}")
@@ -463,6 +478,7 @@ pub(super) fn rejection_reason(result: &R, state: &ech_sim::GameState) -> Option
             crate::personnel_ui::assignment_reason(state, reason)
         }
         R::NoMovementPlan(_)
+        | R::PlanResumed { .. }
         | R::ArmyResponsibility { .. }
         | R::CombatCancelled { .. }
         | R::DestinationIntentSet { .. }

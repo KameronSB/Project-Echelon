@@ -417,73 +417,6 @@ impl RelocationUi {
         self.rebuild(sim);
     }
 
-    fn direct_move(
-        &mut self,
-        click: crate::selection::FormationMoveClick,
-        simulation: &SimulationResource,
-        queue: &mut CommandQueue,
-        outcome: &CommandOutcome,
-    ) {
-        if self.drafting || self.queued || self.pending_advance.is_some() {
-            self.feedback = "Finish the current movement request first.".into();
-            return;
-        }
-        if self.formation != click.formations.first().copied() {
-            self.advance_mode = TacticalAdvanceMode::Auto;
-        }
-        self.formation = click.formations.first().copied();
-        self.batch_targets = click.formations;
-        self.destination = Some(click.destination);
-        self.facing = None;
-        self.append = click.append;
-        self.hover_anchor = None;
-        self.pointer_start = None;
-        self.rebuild(simulation);
-        if let Some(review) = &self.advance {
-            if review.requires_review() {
-                self.drafting = true;
-            } else {
-                queue.push(review.command());
-                self.pending_advance = Some(outcome.advance_revision);
-                self.advance = None;
-                self.feedback =
-                    "Hostile tactical advance queued for authoritative validation.".into();
-            }
-            return;
-        }
-        if self.advance_target {
-            // A full refusal remains visible in the ordinary movement review.
-            // The player can cancel, change mode or choose another objective.
-            self.drafting = true;
-            return;
-        }
-        if let Some(batch) = &self.player_batch {
-            if batch.requires_review() {
-                self.drafting = true;
-            } else {
-                queue.push(batch.command());
-                self.player_batch = None;
-                self.queued = true;
-                self.outcome_revision = outcome.relocation_revision;
-                self.feedback = "Friendly march batch queued for authoritative validation.".into();
-            }
-            return;
-        }
-        let Some(review) = self.player.as_ref() else {
-            self.restore_tracked(simulation.state());
-            return;
-        };
-        if review.requires_review() || !review.march.excluded.is_empty() {
-            self.drafting = true;
-            return;
-        }
-        queue.push(review.command());
-        self.queued = true;
-        self.outcome_revision = outcome.relocation_revision;
-        self.feedback =
-            "Friendly march queued for authoritative validation, including while paused.".into();
-    }
-
     fn cancel_review(&mut self, state: &ech_sim::GameState) {
         self.drafting = false;
         self.destination = None;
@@ -1106,23 +1039,29 @@ fn buttons(
     }
 }
 
-/// Only completed terrain clicks enter this one-shot planning boundary.
+/// An ordinary terrain click submits a manual order directly. Relocation and
+/// planning reviews only own clicks after an explicit tool activation.
 fn direct_destination_input(
     mut click: ResMut<crate::selection::DirectFormationMove>,
     simulation: Res<SimulationResource>,
-    outcome: Res<CommandOutcome>,
-    mut ui: ResMut<RelocationUi>,
     mut queue: ResMut<CommandQueue>,
     mut feedback: ResMut<crate::selection::ContextualOrderFeedback>,
 ) {
-    if let Some(click) = click.0.take() {
-        ui.direct_move(click, &simulation, &mut queue, &outcome);
-        feedback.set(if ui.drafting {
-            ui.review_notice().into()
-        } else {
-            ui.feedback.clone()
-        });
+    let Some(click) = click.0.take() else {
+        return;
+    };
+    let unit_ids =
+        crate::selection::player_order_recipients(simulation.state(), click.formations, []);
+    if unit_ids.is_empty() {
+        feedback.set("No active units on the map. Select another command.");
+        return;
     }
+    feedback.set(format!("Manual order queued for {} units.", unit_ids.len()));
+    queue.push(GameCommand::PlayerOrder {
+        unit_ids,
+        target: click.destination,
+        append: click.append,
+    });
 }
 
 /// An inexpensive candidate anchor marker; full route/participant planning is
@@ -1352,7 +1291,7 @@ fn update_panel(
     let mode_supported =
         record.is_some_and(|record| supports_advance_mode(record, simulation.state()));
     if !ui.drafting && mode_supported {
-        content.push_str("Advance mode applies to the next hostile right-click.\n");
+        content.push_str("Advance mode applies only to a reviewed advance.\n");
     }
     if ui.drafting && !ui.advance_target {
         content.push_str(&format!(
@@ -1784,86 +1723,52 @@ mod tests {
     }
 
     #[test]
-    fn direct_move_queues_a_routine_march_and_requires_review_for_protected_members() {
-        let (mut simulation, preview) = fixture();
-        let before = simulation.state().clone();
-        let click = crate::selection::FormationMoveClick {
-            formations: vec![preview.request.formation],
-            destination: preview.request.hq_destination,
-            append: false,
-        };
-        let mut ui = RelocationUi::default();
-        let mut queue = CommandQueue::default();
-        ui.direct_move(
-            click.clone(),
-            &simulation,
-            &mut queue,
-            &CommandOutcome::default(),
-        );
-        assert!(ui.queued && !ui.drafting);
-        assert!(matches!(
-            queue.drain().as_slice(),
-            [GameCommand::PlayerFormationMarch { .. }]
-        ));
-        assert_eq!(simulation.state(), &before);
-        let member = preview
-            .participants
-            .iter()
-            .find(|member| member.role == ech_sim::UnitRole::Battalion)
-            .unwrap();
-        let target = member
-            .origin
-            .checked_neighbours()
-            .unwrap()
-            .into_iter()
-            .find(|&cell| {
-                simulation.state().control_at(cell)
-                    == Some(ech_sim::TerritorialControl::Controlled(
-                        ech_sim::FactionId::SideA,
-                    ))
-                    && simulation.state().occupants_at(cell).is_empty()
-            })
-            .unwrap();
-        simulation.apply_command(&GameCommand::ReplaceMovementPlan {
-            unit_id: member.unit_id,
-            destination: target,
-        });
-        let before = simulation.state().clone();
-        let mut ui = RelocationUi::default();
-        ui.direct_move(click, &simulation, &mut queue, &CommandOutcome::default());
-        assert!(ui.drafting && !ui.queued);
-        assert!(queue.is_empty());
-        assert!(
-            ui.march
-                .as_ref()
-                .unwrap()
-                .excluded
-                .iter()
-                .any(|row| row.unit_id == member.unit_id)
-        );
-        assert_eq!(simulation.state(), &before);
-    }
-
-    #[test]
-    fn shift_right_uses_the_formation_append_command() {
+    fn ordinary_clicks_snapshot_whole_command_without_opening_a_review() {
+        use crate::selection::{ContextualOrderFeedback, DirectFormationMove, FormationMoveClick};
         let (simulation, preview) = fixture();
-        let mut ui = RelocationUi::default();
-        let mut queue = CommandQueue::default();
-        ui.direct_move(
-            crate::selection::FormationMoveClick {
-                formations: vec![preview.request.formation],
-                destination: preview.request.hq_destination,
-                append: true,
-            },
-            &simulation,
-            &mut queue,
-            &CommandOutcome::default(),
-        );
-        assert!(ui.queued);
-        assert!(matches!(
-            queue.drain().as_slice(),
-            [GameCommand::PlayerFormationMarch { .. }]
-        ));
+        let formation = preview.request.formation;
+        let headquarters = preview.headquarters.unwrap();
+        let before = simulation.state().clone();
+        let hostile = simulation
+            .unit(ech_sim::UnitId::new(2001))
+            .unwrap()
+            .position();
+        let mut app = App::new();
+        app.insert_resource(simulation)
+            .init_resource::<CommandQueue>()
+            .init_resource::<DirectFormationMove>()
+            .init_resource::<ContextualOrderFeedback>()
+            .init_resource::<RelocationUi>()
+            .add_systems(Update, direct_destination_input);
+        for (destination, append) in [
+            (preview.request.hq_destination, false),
+            (hostile, true),
+            (hostile, false),
+        ] {
+            app.world_mut().resource_mut::<DirectFormationMove>().0 = Some(FormationMoveClick {
+                formations: vec![formation],
+                destination,
+                append,
+            });
+            app.update();
+            let commands = app.world_mut().resource_mut::<CommandQueue>().drain();
+            assert_eq!(
+                commands,
+                vec![GameCommand::PlayerOrder {
+                    unit_ids: before.player_order_units(formation),
+                    target: destination,
+                    append,
+                }]
+            );
+            assert!(before.player_order_units(formation).contains(&headquarters));
+            let ui = app.world().resource::<RelocationUi>();
+            assert!(!ui.blocks_map_orders() && !ui.queued);
+            assert_eq!(ui.preview_runs, 0);
+            assert_eq!(
+                app.world().resource::<SimulationResource>().state(),
+                &before
+            );
+        }
     }
 
     #[test]
