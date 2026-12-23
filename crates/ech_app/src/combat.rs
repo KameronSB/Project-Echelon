@@ -31,6 +31,40 @@ const DETAIL_PANEL_TOP: f32 = 144.0;
 
 pub(crate) struct CombatPresentationPlugin;
 
+pub(crate) fn control_help(
+    target: &bevy::ecs::world::EntityRef,
+) -> Option<crate::context_help::Help> {
+    use crate::context_help::tip;
+    use inspector::{BattleAction as A, BattleWidget};
+    let action = match target.get::<BattleWidget>()? {
+        BattleWidget::Row(..) => return Some(crate::context_help::Help::Dedicated),
+        BattleWidget::Button(a) => a,
+        _ => return None,
+    };
+    Some(tip(
+        match action {
+            A::Close => "Close battle details. The engagement continues.",
+            A::Pin => {
+                "Keep the battle report open while inspecting other units. Toggle again to release it."
+            }
+            A::Centre => "Locate the contested hex without changing orders.",
+            A::SelectSide(_) => {
+                "Select the displayed side's participants. Orders still require command authority."
+            }
+            A::BrowseSide(_) => "Inspect the participants and reserves of this side.",
+            A::Unit(_) | A::Formation(_) => "Inspect this participant's current unit or command.",
+            A::Previous | A::Next => "Browse another page of combat participants.",
+            A::None => return None,
+        },
+        match action {
+            A::Previous | A::Next => {
+                "No more participants in this direction. Use the opposite page control."
+            }
+            _ => "Select a visible battle with participants still on the map.",
+        },
+    ))
+}
+
 impl Plugin for CombatPresentationPlugin {
     fn build(&self, app: &mut App) {
         app.session_asset::<CombatArrowMaterial>();

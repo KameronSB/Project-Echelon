@@ -233,6 +233,14 @@ impl HudLayout {
 mod tests;
 
 pub(crate) struct PlayerHudPlugin;
+pub(crate) fn control_help(
+    target: &bevy::ecs::world::EntityRef,
+) -> Option<crate::context_help::Help> {
+    target
+        .contains::<strategic::StrategicControl>()
+        .then_some(crate::context_help::Help::Dedicated)
+}
+
 impl Plugin for PlayerHudPlugin {
     fn build(&self, app: &mut App) {
         strategic::install(app);

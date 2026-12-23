@@ -9,7 +9,7 @@ pub(crate) struct PersonnelTarget;
 pub(super) struct Tooltip;
 #[derive(Default)]
 pub(super) struct Delay {
-    target: Option<(Entity, Option<UnitId>)>,
+    target: Option<(Entity, UnitId)>,
     elapsed: std::time::Duration,
 }
 pub(super) fn setup(mut commands: Commands, theme: Res<OperationalUiTheme>) {
@@ -44,16 +44,10 @@ pub(super) fn update(
     time: Res<Time>,
     scale: Res<UiScale>,
     windows: Query<&Window, With<PrimaryWindow>>,
-    targets: Query<
-        (
-            Entity,
-            &Interaction,
-            &InheritedVisibility,
-            Option<&Action>,
-            Option<&PersonnelTarget>,
-        ),
-        Without<Tooltip>,
-    >,
+    // Action buttons use the shared renderer, including keyboard focus and
+    // disabled reasons. This rich readout belongs only to the staffing text.
+    focus: Option<Res<UiInputCapture>>,
+    targets: Query<(Entity, &Interaction, &InheritedVisibility), With<PersonnelTarget>>,
     mut tooltip: Query<(&mut Text, &mut Node, &mut Visibility), With<Tooltip>>,
     mut delay: Local<Delay>,
     session: Option<Res<crate::session::Session>>,
@@ -66,56 +60,56 @@ pub(super) fn update(
     if !crate::session::base_session_playing(session)
         || saves.is_some_and(|saves| saves.blocks_gameplay())
         || simulation.strategic_country().is_none()
+        || focus
+            .as_deref()
+            .and_then(UiInputCapture::focused_button)
+            .is_some()
     {
-        text.0.clear();
-        *visibility = Visibility::Hidden;
+        if !text.0.is_empty() {
+            text.0.clear();
+        }
+        visibility.set_if_neq(Visibility::Hidden);
         *delay = Delay::default();
         return;
     }
-    let target = targets
-        .iter()
-        .find_map(|(entity, interaction, visible, action, target)| {
-            if !visible.get() || *interaction != Interaction::Hovered {
-                return None;
-            }
-            if matches!(
-                action,
-                Some(Action::Convert(_) | Action::Auto | Action::Replacements)
-            ) && hud.visible(HudPanel::Personnel)
-            {
-                return Some((entity, None));
-            }
-            if target.is_none() || !hud.visible(HudPanel::Inspector) {
-                return None;
-            }
-            let id = selection.selected_unit()?;
-            (simulation.can_inspect_unit_personnel(id)
-                && simulation.unit(id).is_some_and(|unit| {
-                    policy
-                        .as_deref()
-                        .is_none_or(|policy| policy.permits(unit.faction()))
-                }))
-            .then_some((entity, Some(id)))
-        });
-    if delay.target != target {
+    let target = targets.iter().find_map(|(entity, interaction, visible)| {
+        if !visible.get()
+            || *interaction != Interaction::Hovered
+            || !hud.visible(HudPanel::Inspector)
+        {
+            return None;
+        }
+        let id = selection.selected_unit()?;
+        (simulation.can_inspect_unit_personnel(id)
+            && simulation.unit(id).is_some_and(|unit| {
+                policy
+                    .as_deref()
+                    .is_none_or(|policy| policy.permits(unit.faction()))
+            }))
+        .then_some((entity, id))
+    });
+    let target_changed = delay.target != target;
+    if target_changed {
         delay.target = target;
         delay.elapsed = std::time::Duration::ZERO;
     } else if target.is_some() {
         delay.elapsed = delay.elapsed.saturating_add(time.delta());
     }
-    let Some((_, unit)) = target.filter(|_| delay.elapsed >= theme.tooltip_delay) else {
-        text.0.clear();
-        *visibility = Visibility::Hidden;
+    let Some((_, id)) = target.filter(|_| delay.elapsed >= theme.tooltip_delay) else {
+        if !text.0.is_empty() {
+            text.0.clear();
+        }
+        visibility.set_if_neq(Visibility::Hidden);
         return;
     };
-    let message = if let Some(id) = unit {
+    if target_changed || simulation.is_changed() || text.0.is_empty() {
         let state = simulation.state();
         let Some(s) = state.unit_personnel_status(id) else {
             text.0.clear();
             *visibility = Visibility::Hidden;
             return;
         };
-        format!(
+        let message = format!(
             "Regular {}/{} | NCO {}/{} | Officer {}/{}\nApplied attack/defence factor {:.0}%.\n{}\nDelivery: {}",
             s.actual.regular,
             s.authorised.regular,
@@ -126,10 +120,11 @@ pub(super) fn update(
             f64::from(s.combat_factor_basis_points) / 100.,
             staffing_explanation(state),
             replacement_status_text(state, id, s.reason),
-        )
-    } else {
-        "Conversion transfers one raw person into one trained category. Automatic conversion consumes only eligible rate-limited delivery demand. Typed categories do not substitute for one another. Replacements cannot heal equipment, supply or organisation.".into()
-    };
+        );
+        if text.0 != message {
+            text.0 = message;
+        }
+    }
     let Ok(window) = windows.single() else {
         *visibility = Visibility::Hidden;
         return;
@@ -140,8 +135,15 @@ pub(super) fn update(
         return;
     };
     let size = ui.logical_size();
-    text.0 = message;
-    node.left = px((cursor.x + 16.).clamp(4., (size.x - 324.).max(4.)));
-    node.top = px((cursor.y + 16.).clamp(4., (size.y - 264.).max(4.)));
-    *visibility = Visibility::Visible;
+    let width = (size.x - 8.).clamp(1., 320.);
+    let height = (size.y - 8.).clamp(1., 260.);
+    let left = px((cursor.x + 16.).clamp(4., (size.x - width - 4.).max(4.)));
+    let top = px((cursor.y + 16.).clamp(4., (size.y - height - 4.).max(4.)));
+    if (node.left, node.top, node.width, node.max_height) != (left, top, px(width), px(height)) {
+        node.left = left;
+        node.top = top;
+        node.width = px(width);
+        node.max_height = px(height);
+    }
+    visibility.set_if_neq(Visibility::Visible);
 }

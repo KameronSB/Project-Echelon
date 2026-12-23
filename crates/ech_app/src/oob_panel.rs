@@ -106,6 +106,10 @@ pub(crate) struct OobPanelState {
     last_click: Option<(Key, f64)>,
     hover_start: Option<(Key, f64)>,
     details: Option<Key>,
+    help: Option<(Rect, &'static str)>,
+    keyboard_help: bool,
+    last_pointer: Option<Vec2>,
+    help_allowed: bool,
     focus: Focus,
     focused_row: Option<Key>,
     range_anchor: Option<Key>,
@@ -138,6 +142,10 @@ impl Default for OobPanelState {
             last_click: None,
             hover_start: None,
             details: None,
+            help: None,
+            keyboard_help: false,
+            last_pointer: None,
+            help_allowed: false,
             focus: Focus::None,
             focused_row: None,
             range_anchor: None,
@@ -251,7 +259,7 @@ struct Paint {
     marked: [bool; MAX_ROWS],
     details: Option<Key>,
     selected: Option<Key>,
-    local: Option<Vec2>,
+    hovered: Option<Widget>,
     pressed: bool,
     screen: Vec2,
     shown: bool,
@@ -439,6 +447,7 @@ fn setup(mut commands: Commands, theme: Res<OperationalUiTheme>, mut fonts: ResM
         });
     commands.spawn((
         Widget::Tooltip,
+        bevy::ui::FocusPolicy::Pass,
         GlobalZIndex(45),
         Text::default(),
         TextFont {
@@ -523,6 +532,28 @@ fn spawn_text(
     ));
 }
 
+const CONTROLS: [Widget; 19] = [
+    Widget::Hide,
+    Widget::Scope,
+    Widget::Narrow,
+    Widget::Widen,
+    Widget::Search,
+    Widget::All,
+    Widget::Echelon,
+    Widget::Kind,
+    Widget::Status,
+    Widget::Link,
+    Widget::Tab(View::Hierarchy),
+    Widget::Tab(View::Formations),
+    Widget::Tab(View::Units),
+    Widget::Tab(View::Independent),
+    Widget::Follow,
+    Widget::Notice,
+    Widget::Locate,
+    Widget::Previous,
+    Widget::Next,
+];
+
 fn control_rect(widget: Widget, l: Layout) -> (f32, f32, f32, f32) {
     let w = l.width;
     let extra = ((w - 320.) * 0.25).max(0.);
@@ -576,6 +607,8 @@ fn browser_input(
     mut scroll_roots: Query<(&crate::hud::HudPanel, &mut ScrollPosition)>,
     group: Option<Res<crate::battle_groups::BattleGroupUi>>,
 ) {
+    state.help_allowed = false;
+    state.help = None;
     let Ok(window) = windows.single() else {
         text.clear();
         return;
@@ -596,6 +629,14 @@ fn browser_input(
         capture.set_browser_keyboard(false);
         text.clear();
         return;
+    }
+    state.help_allowed = true;
+    if state.last_pointer != cursor
+        || mouse.get_just_pressed().next().is_some()
+        || scroll.delta != Vec2::ZERO
+    {
+        state.keyboard_help = false;
+        state.last_pointer = cursor;
     }
     state.hud_scroll = scroll_roots
         .iter_mut()
@@ -632,29 +673,9 @@ fn browser_input(
         }
         if over && let Some(point) = cursor {
             let local = point - Vec2::new(l.left, l.top);
-            let control = [
-                Widget::Hide,
-                Widget::Scope,
-                Widget::Narrow,
-                Widget::Widen,
-                Widget::Search,
-                Widget::All,
-                Widget::Echelon,
-                Widget::Kind,
-                Widget::Status,
-                Widget::Link,
-                Widget::Tab(View::Hierarchy),
-                Widget::Tab(View::Formations),
-                Widget::Tab(View::Units),
-                Widget::Tab(View::Independent),
-                Widget::Follow,
-                Widget::Notice,
-                Widget::Locate,
-                Widget::Previous,
-                Widget::Next,
-            ]
-            .into_iter()
-            .find(|w| in_rect(local, control_rect(*w, l)));
+            let control = CONTROLS
+                .into_iter()
+                .find(|w| in_rect(local, control_rect(*w, l)));
             match control {
                 Some(Widget::Hide) => {
                     state.visible = false;
@@ -944,6 +965,17 @@ fn browser_input(
     }
     if !shown {
         state.focus = Focus::None;
+    }
+    if state.focus == Focus::None {
+        state.keyboard_help = false;
+    } else if keys.get_just_pressed().next().is_some() {
+        state.keyboard_help = true;
+    }
+    if state.keyboard_help {
+        state.details = (state.focus == Focus::Tree)
+            .then_some(state.focused_row)
+            .flatten();
+        state.hover_start = None;
     }
     let owns_keyboard = was_focused || state.focus != Focus::None;
     capture.set_browser_keyboard(owns_keyboard);
@@ -1352,6 +1384,7 @@ fn update_browser(
         .as_deref()
         .map_or(state.visible, |hud| hud.visible(crate::hud::HudPanel::Oob));
     if !shown && state.pending.is_empty() {
+        state.help = None;
         cache.hidden_dirty |= sim.is_changed();
         cache.painted = None;
         for (_, _, _, _, mut visibility, _, _, _) in &mut widgets {
@@ -1552,7 +1585,49 @@ fn update_browser(
     {
         state.details = None;
         state.hover_start = None;
+        state.help_allowed = false;
     }
+    let hovered_row = cursor
+        .filter(|p| l.contains(*p))
+        .and_then(|p| l.row(p))
+        .and_then(|i| cache.rows.get(state.scroll + i))
+        .map(|row| row.key);
+    let locate = selected
+        .and_then(|k| cache.catalog.entries.get(&k))
+        .and_then(|e| e.unit.or(e.host))
+        .and_then(|id| sim.unit(id))
+        .is_some_and(|u| u.is_on_map());
+    let hovered = local.and_then(|point| {
+        CONTROLS
+            .into_iter()
+            .find(|w| in_rect(point, control_rect(*w, l)))
+            .or_else(|| {
+                let slot = l.row(point + Vec2::new(l.left, l.top))?;
+                let entry = cache.catalog.entries.get(&hovered_row?)?;
+                Some(
+                    if state.view == View::Hierarchy
+                        && point.x < 32. + indent(entry)
+                        && !entry.children.is_empty()
+                    {
+                        Widget::Chevron(slot)
+                    } else {
+                        Widget::Row(slot)
+                    },
+                )
+            })
+    });
+    let help_target = if state.keyboard_help {
+        (state.focus == Focus::Search).then_some(Widget::Search)
+    } else {
+        hovered
+    };
+    state.help = if shown && state.help_allowed {
+        help_target.and_then(|widget| {
+            state.control_help(widget, l, locate, cache.rows.len(), hud.is_some())
+        })
+    } else {
+        None
+    };
     if widgets.is_empty() {
         cache.painted = None;
         return;
@@ -1580,7 +1655,7 @@ fn update_browser(
         marked,
         details: state.details,
         selected,
-        local,
+        hovered,
         pressed: mouse.pressed(MouseButton::Left),
         screen: ui.logical_size(),
         shown,
@@ -1617,15 +1692,6 @@ fn update_browser(
         let value = (summary.readiness.maximum_personnel > 0).then_some(f32::from(bps) / 10_000.);
         crate::ui_theme::widgets::fill(&mut node, value);
     }
-    let hovered_row = cursor
-        .filter(|p| l.contains(*p))
-        .and_then(|p| l.row(p))
-        .and_then(|i| cache.rows.get(state.scroll + i));
-    let locate = selected
-        .and_then(|k| cache.catalog.entries.get(&k))
-        .and_then(|e| e.unit.or(e.host))
-        .and_then(|id| sim.unit(id))
-        .is_some_and(|u| u.is_on_map());
     for (widget, computed, mut node, text, mut visibility, mut background, mut border, color) in
         &mut widgets
     {
@@ -1655,23 +1721,25 @@ fn update_browser(
         }
         if *widget == Widget::Tooltip {
             if shown
-                && let Some(point) = cursor
-                && let Some(tip) = tooltip(
-                    hovered_row.filter(|row| state.details == Some(row.key)),
-                    local,
-                    l,
-                    &cache,
-                    locate,
-                )
+                && let Some((slot, row)) = cache
+                    .rows
+                    .iter()
+                    .skip(state.scroll)
+                    .take(l.rows)
+                    .enumerate()
+                    .find(|(_, row)| state.details == Some(row.key))
+                && let Some(tip) = tooltip(row, &cache)
             {
                 label = tip;
                 node.left =
                     px((l.left + l.width + 8.0).min((ui.logical_size().x - 460.0).max(0.0)));
                 let measured_height =
                     (computed.size.y * computed.inverse_scale_factor()).max(190.0);
-                node.top = px(point
-                    .y
-                    .min((ui.logical_size().y - measured_height - 12.0).max(12.0)));
+                let top = l.top + LIST_TOP + slot as f32 * ROW_HEIGHT;
+                node.top = px(top.clamp(
+                    12.,
+                    (ui.logical_size().y - measured_height - 12.0).max(12.0),
+                ));
                 node.max_height = px((ui.logical_size().y - 24.0).max(0.0));
                 node.overflow = Overflow::clip();
                 node.width = px(460.0_f32.min(ui.logical_size().x));
@@ -1704,7 +1772,7 @@ fn update_browser(
             } else {
                 None
             };
-            let hovered = hovered_row.is_some_and(|r| r.key == row.key);
+            let hovered = hovered_row == Some(row.key);
             let focused = state.focus == Focus::Tree && state.focused_row == Some(row.key);
             let badge_left = l.width - 127.0;
             let condition_left = 24.0 + x.min((badge_left - 196.).max(0.));
@@ -2200,191 +2268,259 @@ fn duty_label(role: ech_sim::UnitDutyRole) -> &'static str {
     }
 }
 
-fn tooltip(
-    row: Option<&VisibleRow>,
-    local: Option<Vec2>,
-    l: Layout,
-    cache: &BrowserCache,
-    locate: bool,
-) -> Option<String> {
-    if let Some(row) = row {
-        let entry = cache.catalog.entries.get(&row.key)?;
-        let s = cache.summaries.get(&row.key)?;
-        let mut full_name = entry.unit_name.as_ref().map_or_else(
-            || entry.name.clone(),
-            |designation| format!("{designation} | {}", entry.name),
-        );
-        let name = |key: Key| {
-            cache
-                .catalog
-                .entries
-                .get(&key)
-                .map_or("Unavailable", |e| e.name.as_str())
-        };
-        full_name.push_str(&format!("  {}\n{}", entry.identity(), entry.relationship()));
-        let ancestors = cache.catalog.ancestors(row.key);
-        if !ancestors.is_empty() {
-            let path = ancestors
-                .iter()
-                .rev()
-                .copied()
-                .map(name)
-                .collect::<Vec<_>>()
-                .join(" › ");
-            full_name.push_str(&format!("  ·  {path}"));
-        }
-        if entry.organic != entry.parent {
-            full_name.push_str(&format!(
-                "\nOrganic command  {}",
-                entry.organic.map_or("None", name)
-            ));
-        }
-        if let Some(host) = entry
-            .host
-            .and_then(|unit| cache.catalog.unit_keys.get(&unit))
-            .and_then(|key| cache.catalog.entries.get(key))
-        {
-            let ownership = if host.parent == Some(entry.key) {
-                "Own HQ"
-            } else {
-                "Shared HQ host"
-            };
-            full_name.push_str(&format!("\n{ownership}  {}", host.name));
-        }
-        if s.supply {
-            full_name.push_str("\n!S  Supply stock below capacity");
-        }
-        if s.personnel {
-            full_name.push_str("\n!P  Personnel below establishment");
-        }
-        if s.pending {
-            full_name.push_str("\nHandoff pending · current duties continue. Check Organise.");
-        }
-        if let Some(duty) = &s.duty {
-            let formation_name = |id: Option<ech_sim::FormationId>| {
-                id.and_then(|id| cache.catalog.entries.get(&Key::Formation(id)))
-                    .map_or("None assigned", |entry| entry.name.as_str())
-            };
-            let destination = duty.destination.map_or_else(
-                || "No destination assigned".into(),
-                |cell| format!("({}, {})", cell.q(), cell.r()),
-            );
-            let supported = if duty.role == ech_sim::UnitDutyRole::Headquarters {
-                format!(
-                    "\nSupports: {}\nPhysical HQ excluded from battalion and reserve totals.",
-                    duty.headquarters_formations
-                        .iter()
-                        .map(|id| formation_name(Some(*id)))
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                )
-            } else {
-                String::new()
-            };
-            return Some(format!(
-                "{full_name}\n{}   ·   {}\n{}\nController    {}\nReserve owner    {}\n{}   ·   {}\nDestination    {destination}\n{}{supported}\nM  Protected orders    C  Retained commitment",
-                duty_label(duty.role),
-                duty.execution.label(),
-                s.condition(),
-                formation_name(duty.controller),
-                formation_name(duty.reserve_owner),
-                if duty.manual_protected {
-                    "Manual protection"
-                } else {
-                    "Automatic authority"
-                },
-                if duty.committed {
-                    "Committed"
-                } else {
-                    "No current commitment"
-                },
-                duty.reason,
-            ));
-        }
-        return Some(format!(
-            "{}\n{}   ·   {}\n{} effective battalions  ·  HQs excluded\nEngaged {}   Moving {}   Blocked {}   Routed {}   Defeated {}\nStationary {}   Protected {}\nReserves    {} uncommitted   {} committed\nOwners    {} direct   {} subordinate   {} other\nClick for whole command · Double-click to locate HQ\nCtrl toggles · Shift+click or Shift+Space selects range\nShift+Enter proposes transfer · V reviews frontline release",
-            full_name,
-            s.condition(),
-            if row.context {
-                "Parent of match"
-            } else {
-                "Full roster"
-            },
-            s.battalions,
-            s.readiness.engaged_count,
-            s.readiness.moving_count,
-            s.readiness.blocked_count,
-            s.readiness.routed_count,
-            s.readiness.defeated_count,
-            s.holding,
-            s.manual,
-            s.reserve_uncommitted,
-            s.reserve_committed,
-            s.reserve_direct,
-            s.reserve_descendant,
-            s.reserve_other_owner,
+fn tooltip(row: &VisibleRow, cache: &BrowserCache) -> Option<String> {
+    let entry = cache.catalog.entries.get(&row.key)?;
+    let s = cache.summaries.get(&row.key)?;
+    let mut full_name = entry.unit_name.as_ref().map_or_else(
+        || entry.name.clone(),
+        |designation| format!("{designation} | {}", entry.name),
+    );
+    let name = |key: Key| {
+        cache
+            .catalog
+            .entries
+            .get(&key)
+            .map_or("Unavailable", |e| e.name.as_str())
+    };
+    full_name.push_str(&format!("  {}\n{}", entry.identity(), entry.relationship()));
+    let ancestors = cache.catalog.ancestors(row.key);
+    if !ancestors.is_empty() {
+        let path = ancestors
+            .iter()
+            .rev()
+            .copied()
+            .map(name)
+            .collect::<Vec<_>>()
+            .join(" › ");
+        full_name.push_str(&format!("  ·  {path}"));
+    }
+    if entry.organic != entry.parent {
+        full_name.push_str(&format!(
+            "\nOrganic command  {}",
+            entry.organic.map_or("None", name)
         ));
     }
-    let p = local?;
-    if in_rect(p, control_rect(Widget::Locate, l)) {
-        return Some(
-            if locate {
-                "Centre the map on the selected unit or its command HQ."
-            } else {
-                "No on-map HQ/command host or unit is available for this selection."
-            }
-            .into(),
+    if let Some(host) = entry
+        .host
+        .and_then(|unit| cache.catalog.unit_keys.get(&unit))
+        .and_then(|key| cache.catalog.entries.get(key))
+    {
+        let ownership = if host.parent == Some(entry.key) {
+            "Own HQ"
+        } else {
+            "Shared HQ host"
+        };
+        full_name.push_str(&format!("\n{ownership}  {}", host.name));
+    }
+    if s.supply {
+        full_name.push_str("\n!S  Supply stock below capacity");
+    }
+    if s.personnel {
+        full_name.push_str("\n!P  Personnel below establishment");
+    }
+    if s.pending {
+        full_name.push_str("\nHandoff pending · current duties continue. Check Organise.");
+    }
+    if let Some(duty) = &s.duty {
+        let formation_name = |id: Option<ech_sim::FormationId>| {
+            id.and_then(|id| cache.catalog.entries.get(&Key::Formation(id)))
+                .map_or("None assigned", |entry| entry.name.as_str())
+        };
+        let destination = duty.destination.map_or_else(
+            || "No destination assigned".into(),
+            |cell| format!("({}, {})", cell.q(), cell.r()),
         );
-    }
-    if in_rect(p, control_rect(Widget::Scope, l)) {
-        return Some("Cycle Side A, Side B and all visible sides. Command authority stays with the controlled country.".into());
-    }
-    if in_rect(p, control_rect(Widget::Search, l)) {
-        return Some("Search names, designations, #F110 or #U1001. Ctrl+Backspace clears.\nTab enters the list. Arrows navigate, Enter selects, Space locates.\nCtrl+Tab switches views. Escape releases focus.".into());
-    }
-    for (widget, tip) in [
-        (
-            Widget::Echelon,
-            "Echelon  ·  Ctrl+E\nAll, Division, Brigade, Regiment, Battalion, Corps, Army, Army Group, Force, Group.",
-        ),
-        (
-            Widget::Kind,
-            "Unit type  ·  Ctrl+T\nAll, infantry [X] or HQ. Formations match if their roster contains that unit type.",
-        ),
-        (
-            Widget::Status,
-            "Status  ·  Ctrl+S\nCombat, movement, frontline, reserve, committed reserve, supply below capacity, staffing shortage, attention and pending handoff.",
-        ),
-        (
-            Widget::Link,
-            "Command relationship  ·  Ctrl+L\nIndependent, reporting, attached away from organic command or on temporary loan.",
-        ),
-        (
-            Widget::All,
-            "Clear search and all filters  ·  Ctrl+Backspace",
-        ),
-    ] {
-        if in_rect(p, control_rect(widget, l)) {
-            return Some(if widget == Widget::All {
-                tip.into()
+        let supported = if duty.role == ech_sim::UnitDutyRole::Headquarters {
+            format!(
+                "\nSupports: {}\nPhysical HQ excluded from battalion and reserve totals.",
+                duty.headquarters_formations
+                    .iter()
+                    .map(|id| formation_name(Some(*id)))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )
+        } else {
+            String::new()
+        };
+        return Some(format!(
+            "{full_name}\n{}   ·   {}\n{}\nController    {}\nReserve owner    {}\n{}   ·   {}\nDestination    {destination}\n{}{supported}\nM  Protected orders    C  Retained commitment\nClick or Enter selects this unit. Ctrl toggles and Shift selects a range.\nDouble-click to locate. Esc releases keyboard focus.",
+            duty_label(duty.role),
+            duty.execution.label(),
+            s.condition(),
+            formation_name(duty.controller),
+            formation_name(duty.reserve_owner),
+            if duty.manual_protected {
+                "Manual protection"
             } else {
-                format!("{tip}\nClick to cycle. Hold Shift to reverse.")
-            });
+                "Automatic authority"
+            },
+            if duty.committed {
+                "Committed"
+            } else {
+                "No current commitment"
+            },
+            duty.reason,
+        ));
+    }
+    Some(format!(
+        "{}\n{}   ·   {}\n{} effective battalions  ·  HQs excluded\nEngaged {}   Moving {}   Blocked {}   Routed {}   Defeated {}\nStationary {}   Protected {}\nReserves    {} uncommitted   {} committed\nOwners    {} direct   {} subordinate   {} other\nClick or Enter for whole command · Double-click to locate HQ\nCtrl toggles · Shift+click or Shift+Space selects range\nShift+Enter proposes transfer · V reviews frontline release",
+        full_name,
+        s.condition(),
+        if row.context {
+            "Parent of match"
+        } else {
+            "Full roster"
+        },
+        s.battalions,
+        s.readiness.engaged_count,
+        s.readiness.moving_count,
+        s.readiness.blocked_count,
+        s.readiness.routed_count,
+        s.readiness.defeated_count,
+        s.holding,
+        s.manual,
+        s.reserve_uncommitted,
+        s.reserve_committed,
+        s.reserve_direct,
+        s.reserve_descendant,
+        s.reserve_other_owner,
+    ))
+}
+
+impl OobPanelState {
+    /// Controls use the shared delayed renderer. Roster rows retain their detailed dossier.
+    pub(crate) fn contextual_help(&self) -> Option<(Rect, &'static str)> {
+        self.help
+    }
+
+    fn control_help(
+        &self,
+        widget: Widget,
+        layout: Layout,
+        locate: bool,
+        total: usize,
+        docked: bool,
+    ) -> Option<(Rect, &'static str)> {
+        let (x, y, w, h) = match widget {
+            Widget::Chevron(slot) => (8., LIST_TOP + slot as f32 * ROW_HEIGHT, 32., ROW_HEIGHT),
+            _ => control_rect(widget, layout),
+        };
+        let anchor = Rect::new(
+            layout.left + x,
+            layout.top + y,
+            layout.left + x + w,
+            layout.top + y + h,
+        );
+        if anchor.max.y <= layout.viewport_top
+            || anchor.min.y >= layout.viewport_top + layout.viewport_height
+        {
+            return None;
+        }
+        let (minimum, maximum) = if docked { (320., 440.) } else { (340., 380.) };
+        let help = match widget {
+            Widget::Hide => "Hide the Order of Battle. Press O to reopen it.",
+            Widget::Scope => {
+                "Cycle Side A, Side B and both visible sides. This does not change who you can command."
+            }
+            Widget::Narrow if layout.width <= minimum => {
+                "Minimum width reached. Use the wider layout for longer names."
+            }
+            Widget::Narrow => "Narrow the browser by 20 pixels to show more map.",
+            Widget::Widen if layout.width >= maximum => {
+                "Maximum browser width reached. Hover a row for the full name."
+            }
+            Widget::Widen => "Widen the browser by 20 pixels to show longer names.",
+            Widget::Search => {
+                "Ctrl+F searches names, designations or IDs such as #F110 and #U1001. Ctrl+Backspace clears the search. Tab enters the list and Esc releases focus."
+            }
+            Widget::Tab(View::Hierarchy) => {
+                "Browse reporting relationships. Left and Right collapse or expand the tree. Ctrl+Tab switches views."
+            }
+            Widget::Tab(View::Formations) => {
+                "Browse formations without expanding the tree. Ctrl+Tab switches views."
+            }
+            Widget::Tab(View::Units) => {
+                "Browse physical units including HQs. Ctrl+Tab switches views."
+            }
+            Widget::Tab(View::Independent) => {
+                "Browse independent commands. Ctrl+Tab switches views. Hold Shift to reverse."
+            }
+            Widget::Echelon => {
+                "Filter by echelon with Ctrl+E. Click to cycle or Shift-click to reverse."
+            }
+            Widget::Kind => {
+                "Filter infantry or HQs with Ctrl+T. A formation matches if it contains that type. Shift reverses."
+            }
+            Widget::Status => {
+                "Cycle readiness, duty, combat and supply filters with Ctrl+S. Shift reverses."
+            }
+            Widget::Link => {
+                "Filter by command relationship with Ctrl+L, including attachments and temporary loans. Shift reverses."
+            }
+            Widget::All => {
+                "Clear search and all filters. Ctrl+Backspace does this while the tree has focus."
+            }
+            Widget::Follow => {
+                "Follow the selection in this list while preserving filters and camera position."
+            }
+            Widget::Notice if self.revealed.is_some() => {
+                "Restore the filtered list after revealing the selection."
+            }
+            Widget::Notice if self.last_selection.is_none() => {
+                "Select a visible unit or formation to reveal its superiors here."
+            }
+            Widget::Notice => {
+                "Reveal the selection and its superiors even when filtered out. Click again to restore the list."
+            }
+            Widget::Locate if !locate => {
+                "Select one on-map unit or a formation with a physical HQ to centre the map."
+            }
+            Widget::Locate => {
+                "Centre the map on the selected unit or command HQ. Press Space while the list has focus."
+            }
+            Widget::Previous if self.scroll == 0 => {
+                "Already on the first page. Use Next or Page Down to see more."
+            }
+            Widget::Previous => "Show the previous page. Page Up moves keyboard focus up a page.",
+            Widget::Next if self.scroll + layout.rows >= total => {
+                "End of the list. Clear filters with All to show more entries."
+            }
+            Widget::Next => "Show the next page. Page Down moves keyboard focus down a page.",
+            Widget::Chevron(_) => {
+                "Expand or collapse this branch without selecting it. Use Left and Right in the tree."
+            }
+            _ => return None,
+        };
+        Some((anchor, help))
+    }
+}
+
+#[test]
+fn contextual_help_covers_every_browser_control_and_installed_shortcuts() {
+    let browser = OobPanelState::default();
+    for width in [320., 380., 440.] {
+        let mut layout = Layout::new(&browser, UiScaleContext::new(Vec2::new(1920., 1080.), 1.));
+        layout.width = width;
+        for widget in CONTROLS.into_iter().chain([Widget::Chevron(0)]) {
+            let (bounds, help) = browser
+                .control_help(widget, layout, false, 0, true)
+                .unwrap();
+            assert!(layout.contains(bounds.center()) && !help.is_empty());
+            if widget == Widget::Locate {
+                assert!(help.contains("Select"));
+                assert!(
+                    browser
+                        .control_help(widget, layout, true, 1, true)
+                        .unwrap()
+                        .1
+                        .contains("Space")
+                );
+            }
+            if widget == Widget::Search {
+                assert!(help.contains("Ctrl+F") && help.contains("Tab"));
+            }
         }
     }
-    if in_rect(p, control_rect(Widget::Follow, l)) {
-        return Some("Follow the selected command through the tree. Search, filters and map position stay unchanged.".into());
-    }
-    if in_rect(p, control_rect(Widget::Notice, l)) {
-        return Some("Reveal the selected entry and its superiors even when filtered out. Click again to restore the filter.".into());
-    }
-    if View::ALL
-        .iter()
-        .any(|view| in_rect(p, control_rect(Widget::Tab(*view), l)))
-    {
-        return Some("Ctrl+Tab cycles views from the list. Shift reverses. Physical units and commands share the same hierarchy.".into());
-    }
-    None
 }
 
 impl OobPanelState {

@@ -161,8 +161,9 @@ pub(super) fn update(
     let pointer = buttons
         .iter()
         .find(|(_, _, i, e)| **i != Interaction::None && e.0);
-    let hovered = pointer.map(|(_, k, ..)| *k);
-    let on_tip = *over_tip != Interaction::None && state.shown;
+    let unfocused = capture.focused_button().is_none();
+    let hovered = pointer.filter(|_| unfocused).map(|(_, k, ..)| *k);
+    let on_tip = unfocused && *over_tip != Interaction::None && state.shown;
     let focus = capture
         .focused_button()
         .and_then(|id| buttons.get(id).ok())

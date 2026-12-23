@@ -102,7 +102,7 @@ pub(crate) const REVIEWS: &[Review] = &[
     ),
     Review::march(
         "v12-loan",
-        "Lend Battalions and return them",
+        "Lend Battalions and return them (Auto, stacks and Parent)",
         MarchReview::V12Loan,
     ),
     Review::march(
@@ -438,7 +438,7 @@ impl Review {
             "v12-loan" => (
                 Tactical12,
                 "Tactical Formation AI V1.2",
-                "A 2nd Infantry Division is selected. A 1st Infantry Division is the host.",
+                "A 2nd Infantry Division is selected. A 1st Infantry Division is the host. Guided play starts with Auto zoom, the shared HQ stack and Parent.",
                 "Select 1020 at (-8, -2) and Ctrl-select 1021 at (-8, -1). Ctrl-right-click (-5, -1), choose F110 and confirm the loan. Choose Dissolve and confirm the return.",
                 "The loan receipt changes effective command only. Check that both Battalions return to the 2nd Division and each keeps one counter.",
                 3,

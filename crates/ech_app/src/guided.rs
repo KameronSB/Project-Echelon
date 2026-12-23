@@ -4,9 +4,11 @@ use super::{Button, Interaction, Review, SimulationResource};
 use crate::{
     battle_groups::Action as GroupAction,
     clock::{ClockButtonAction, ClockControl},
+    counter_access::{AccessAction, CounterAccess},
     frontline::FrontLineToolState,
     hud::{HudLayout, HudPanel},
-    operational_ui::FormationSelection,
+    operational_ui::{FormationSelection, LocalInspection},
+    overview::{Overview, ViewOverride, ZoomTier},
     relocation::{RelocationAction, RelocationUi},
     selection::MapSelection,
     simulation::CommandOutcome,
@@ -14,7 +16,7 @@ use crate::{
     ui_theme::{OperationalUiTheme, UiButtonEnabled, UiPointerSurface, widgets::label},
     units::micro_stacks::MicroCounterRegions,
 };
-use bevy::{prelude::*, ui::FocusPolicy};
+use bevy::{input::mouse::AccumulatedMouseScroll, prelude::*, ui::FocusPolicy};
 use ech_core::MicroHexCoord as Cell;
 use ech_sim::{FactionId, FormationId, GameState, TacticalAdvanceMode, TerritorialControl, UnitId};
 
@@ -30,6 +32,10 @@ const LOAN: UnitId = UnitId::new(1020);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Goal {
+    Zoom(ZoomTier),
+    Stack,
+    NamedHq,
+    Parent,
     Select(UnitId),
     Box,
     Command(FormationId),
@@ -163,6 +169,31 @@ fn lesson(key: &str) -> &'static [Step] {
         )],
         "v12-loan" => &[
             Step(
+                Zoom(ZoomTier::Regional),
+                "Zoom out in Auto",
+                "Keep Auto on. Scroll down over open terrain through Regiment, Division and Corps to Regional. Each region counts the units present there.",
+            ),
+            Step(
+                Zoom(ZoomTier::Tactical),
+                "Zoom back to Tactical",
+                "Scroll up over open terrain until you see Battalion and HQ counters. Your selected Division stays selected as the view changes.",
+            ),
+            Step(
+                Stack,
+                "Open a shared hex",
+                "Click the stack at (-5, -1). Two headquarters share this hex. If several groups overlap, choose the local HQ list.",
+            ),
+            Step(
+                NamedHq,
+                "Select one HQ",
+                "Click the 1st Infantry Division HQ row once. Only the physical HQ 1090 should be selected.",
+            ),
+            Step(
+                Parent,
+                "Select the parent",
+                "Choose Parent on the toolbar. This selects the whole 1st Division, including members elsewhere. Double-clicking an HQ also selects its command.",
+            ),
+            Step(
                 Select(LOAN),
                 "Choose a Battalion",
                 "Click Battalion 1020 at (-8, -2). It currently reports to 2nd Division.",
@@ -190,7 +221,7 @@ pub(crate) fn supports(review: Review) -> bool {
 pub(super) struct Requested(pub(super) Review);
 
 #[derive(Clone, Copy, Component, PartialEq, Eq)]
-enum Control {
+pub(crate) enum Control {
     Locate,
     Back,
     Skip,
@@ -240,14 +271,37 @@ impl Guide {
         }
         self.box_revision = box_revision;
     }
-    fn advance(&mut self, world: &World) {
+    fn advance(&mut self, world: &mut World) {
         if self.paused {
             return;
         }
         let Some(goal) = self.current() else {
             return;
         };
-        let reached = self.reached(world, goal);
+        let reached = self.reached(world, goal)
+            && match goal {
+                // Only a real row release and a parent-button press teach these
+                // gestures. An equivalent pre-existing selection is insufficient.
+                Goal::NamedHq => {
+                    world
+                        .query::<(&AccessAction, &Interaction)>()
+                        .iter(world)
+                        .any(|(action, interaction)| {
+                            *action == AccessAction::Unit(HQ) && *interaction != Interaction::None
+                        })
+                        && world
+                            .get_resource::<ButtonInput<MouseButton>>()
+                            .is_some_and(|mouse| mouse.just_released(MouseButton::Left))
+                }
+                Goal::Parent => world
+                    .query::<(&ToolbarAction, &Interaction)>()
+                    .iter(world)
+                    .any(|(action, interaction)| {
+                        *action == ToolbarAction::SelectParent
+                            && *interaction == Interaction::Pressed
+                    }),
+                _ => true,
+            };
         let outcome = world.resource::<CommandOutcome>();
         if reached {
             if let Goal::Order(..) = goal
@@ -270,6 +324,28 @@ impl Guide {
         let ui = || world.resource::<RelocationUi>();
         let tool = || world.resource::<FrontLineToolState>();
         match goal {
+            Zoom(tier) => {
+                let overview = world.resource::<Overview>();
+                overview.view_override == ViewOverride::Auto
+                    && overview.tier() == tier
+                    && world
+                        .get_resource::<AccumulatedMouseScroll>()
+                        .is_some_and(|scroll| {
+                            if tier == ZoomTier::Regional {
+                                scroll.delta.y < 0.
+                            } else {
+                                scroll.delta.y > 0.
+                            }
+                        })
+            }
+            Stack => world.get_resource::<CounterAccess>().is_some_and(|access| {
+                matches!(access.open, Some(LocalInspection::Micro(filter))
+                    if filter.faction() == FactionId::SideA
+                        && state.occupants_at(filter.coordinate).contains(&HQ)
+                        && state.occupants_at(filter.coordinate).len() >= 2)
+            }),
+            NamedHq => map.single_selected_unit() == Some(HQ) && formations.is_empty(),
+            Parent => formations.iter().eq([FIRST]) && map.units().is_empty(),
             Select(id) => map.single_selected_unit() == Some(id) && formations.is_empty(),
             Box => map.box_revision() != self.box_revision && map.units().len() >= 2,
             Command(id) => formations.iter().eq([id]) && map.units().is_empty(),
@@ -329,7 +405,10 @@ impl Guide {
                 .battle_group_for_host(FIRST)
                 .is_some_and(|g| g.loans.iter().any(|l| l.unit_id == LOAN)),
             Return => {
-                self.observed.get(1) == Some(&true)
+                self.steps
+                    .iter()
+                    .zip(&self.observed)
+                    .any(|(step, seen)| step.0 == Lend && *seen)
                     && state.battle_group_for_host(FIRST).is_none()
                     && state
                         .effective_operational_manoeuvre_battalion_ids(SECOND)
@@ -476,9 +555,11 @@ pub(super) fn start(world: &mut World, review: Review) {
             Visibility::Hidden,
         ))
         .id();
-    world
-        .resource_mut::<crate::overview::Overview>()
-        .force_micro();
+    if review.key == "v12-loan" {
+        world.resource_mut::<Overview>().view_override = ViewOverride::Auto;
+    } else {
+        world.resource_mut::<Overview>().force_micro();
+    }
     // A reversed transfer or a replacement march must not pass this lesson.
     let state = world.resource::<SimulationResource>().state();
     let transfer = parent(state, SECOND).zip(state.formation_relocation(FIRST).map(|p| p.id));
@@ -580,7 +661,12 @@ fn refresh(world: &mut World, guide: &mut Guide, action: Option<Control>) {
                     .and_then(hq)
                     .and_then(|id| state.unit(id))
                     .map(|u| u.position()),
-                Goal::Lend | Goal::Return => state.unit(HQ).map(|u| u.position()),
+                Goal::Zoom(_)
+                | Goal::Stack
+                | Goal::NamedHq
+                | Goal::Parent
+                | Goal::Lend
+                | Goal::Return => state.unit(HQ).map(|u| u.position()),
                 _ => Some(BROAD),
             };
             if let Some(anchor) = cell.and_then(|cell| crate::offensive::world_cell(state, cell)) {
@@ -724,6 +810,10 @@ fn cell_rect(world: &mut World, cell: Cell) -> Option<Rect> {
 fn highlight(world: &mut World, goal: Goal, transfer_parent: Option<FormationId>) -> Option<Rect> {
     use Goal::*;
     match goal {
+        Zoom(_) => button_rect(world, super::Action::Overview),
+        Stack => unit_rect(world, HQ),
+        NamedHq => button_rect(world, AccessAction::Unit(HQ)).or_else(|| unit_rect(world, HQ)),
+        Parent => button_rect(world, ToolbarAction::SelectParent),
         Select(id) => unit_rect(world, id),
         Box => {
             Some(unit_rect(world, UnitId::new(1002))?.union(unit_rect(world, UnitId::new(1003))?))
@@ -882,6 +972,138 @@ fn check_fronts(world: &World) {
     );
 }
 
+#[derive(Resource)]
+struct LessonEvidence(GameState, u8);
+
+/// Exercise the ordinary camera, the published stack face and actual UI
+/// controls. The probe stops before the existing loan exercise issues orders.
+fn stack_input(world: &mut World, step: u8, directory: &std::path::Path) -> bool {
+    use super::ReviewBrowserProbe;
+    use crate::hud_probe::save_screenshot;
+    use ZoomTier::*;
+    let state = world.resource::<SimulationResource>().state();
+    let formations = world.resource::<FormationSelection>();
+    let units = world.resource::<MapSelection>().units();
+    let recipients =
+        crate::selection::player_order_recipients(state, formations.iter(), units.iter());
+    assert!(world.resource::<ClockControl>().is_paused());
+    assert!(
+        world
+            .resource::<crate::simulation::CommandQueue>()
+            .is_empty()
+    );
+    if step == 9 {
+        assert!(formations.iter().eq([SECOND]) && units.is_empty());
+        assert_eq!(
+            world.resource::<Guide>().current(),
+            Some(Goal::Zoom(Regional))
+        );
+        world.insert_resource(LessonEvidence(state.clone(), 0));
+        return true;
+    }
+    let before = &world.resource::<LessonEvidence>().0;
+    if (10..=17).contains(&step) {
+        assert!(formations.iter().eq([SECOND]) && units.is_empty());
+        assert_eq!(
+            recipients,
+            crate::selection::player_order_recipients(before, [SECOND], [])
+        );
+        let target = match step {
+            10 | 16 => Regiment,
+            11 | 15 => Division,
+            12 | 14 => Corps,
+            13 => Regional,
+            _ => Tactical,
+        };
+        let overview = world.resource::<Overview>();
+        assert_eq!(overview.view_override, ViewOverride::Auto);
+        if overview.tier() != target {
+            let window = world.query::<&Window>().single(world).unwrap();
+            let cursor = Vec2::new(
+                window.physical_width() as f32 * 0.6,
+                window.physical_height() as f32 * 0.59,
+            );
+            let mut probe = world.resource_mut::<ReviewBrowserProbe>();
+            probe.pointer = Some(cursor);
+            probe.wheel = if step <= 13 { -1. } else { 1. };
+            return false;
+        }
+        // Wait for UI layout and presentation asset events after the tier changes.
+        if world.resource::<LessonEvidence>().1 != step {
+            world.resource_mut::<LessonEvidence>().1 = step;
+            world.resource_mut::<ReviewBrowserProbe>().settle = 4;
+            return false;
+        }
+        eprintln!("Project Echelon guided {step} {target:?} recipients={recipients:?}");
+        save_screenshot(world, directory.join(format!("{step}-{target:?}.ppm")));
+        return true;
+    }
+
+    let click = |world: &mut World, rect: Rect| {
+        let edge = if step.is_multiple_of(2) {
+            Edge::Down
+        } else {
+            Edge::Up
+        };
+        probe_point(world, rect.center(), Some((MouseButton::Left, edge)));
+    };
+    match step {
+        18 | 19 => {
+            assert_eq!(world.resource::<Guide>().current(), Some(Goal::Stack));
+            let face = unit_rect(world, HQ).expect("shared HQ face");
+            click(world, face);
+        }
+        20 | 21 => {
+            assert_eq!(world.resource::<Guide>().current(), Some(Goal::NamedHq));
+            if button_rect(world, AccessAction::Unit(HQ)).is_none() {
+                let key = world
+                    .resource::<CounterAccess>()
+                    .open
+                    .expect("open HQ stack");
+                let rect = button_rect(world, AccessAction::Group(key)).expect("choose local HQs");
+                click(world, rect);
+            }
+        }
+        22 | 23 => {
+            if step == 22 {
+                save_screenshot(world, directory.join("22-stack.ppm"));
+            }
+            let rect = button_rect(world, AccessAction::Unit(HQ)).expect("named HQ row");
+            click(world, rect);
+        }
+        24 => {
+            assert_eq!(world.resource::<Guide>().current(), Some(Goal::Parent));
+            assert_eq!(recipients, [HQ]);
+            save_screenshot(world, directory.join("24-unit.ppm"));
+            let rect = button_rect(world, ToolbarAction::SelectParent).expect("Parent");
+            probe_point(world, rect.center(), None);
+        }
+        25 => {
+            let guide = world.resource::<Guide>();
+            assert_eq!(guide.current(), Some(Goal::Select(LOAN)));
+            assert!(guide.observed.iter().take(5).all(|&v| v));
+            assert_eq!(
+                recipients,
+                crate::selection::player_order_recipients(before, [FIRST], [])
+            );
+            assert_eq!(state, before);
+            save_screenshot(world, directory.join("25-parent.ppm"));
+        }
+        26 => {
+            let exit = button_rect(world, Control::Exit).expect("guide exit");
+            probe_point(world, exit.center(), None);
+        }
+        27 => {
+            assert!(!world.contains_resource::<Guide>());
+            assert_eq!(state, before);
+            eprintln!("Project Echelon guided Auto, stack and Parent smoke PASS");
+            world.write_message(bevy::app::AppExit::Success);
+        }
+        _ => unreachable!(),
+    }
+    true
+}
+
 /// This smoke path drives the rendered browser and map. It never advances
 /// the guide, applies commands or sets the simulation clock.
 pub(super) fn smoke(world: &mut World, step: u8, directory: &std::path::Path) -> bool {
@@ -890,6 +1112,7 @@ pub(super) fn smoke(world: &mut World, step: u8, directory: &std::path::Path) ->
     let key = std::env::var("ECH_GUIDED_LESSON").unwrap_or_else(|_| "v12-defended".into());
     let (owner, target) = match key.as_str() {
         "march-direct" => (FIRST, MARCH),
+        "v12-loan" => (SECOND, Cell::new(-5, -1)),
         "v12-defended" => (FIRST, DEFENDED),
         "v12-piacenza" => (THIRD, ASSIGNED),
         _ => panic!("Unsupported guided smoke lesson {key}"),
@@ -899,6 +1122,9 @@ pub(super) fn smoke(world: &mut World, step: u8, directory: &std::path::Path) ->
     let shot = |world: &mut World, stage: &str| {
         crate::hud_probe::save_screenshot(world, directory.join(format!("{stage}.ppm")))
     };
+    if key == "v12-loan" && step >= 10 {
+        return stack_input(world, step, directory);
+    }
     if march && (10..=24).contains(&step) {
         march_input(world, step, directory);
         return true;
@@ -922,6 +1148,9 @@ pub(super) fn smoke(world: &mut World, step: u8, directory: &std::path::Path) ->
             probe.guided_frames += 1;
             if probe.guided_frames <= 70 {
                 return false;
+            }
+            if key == "v12-loan" {
+                return stack_input(world, step, directory);
             }
             let guide = world.resource::<Guide>();
             assert_eq!(
@@ -1186,11 +1415,72 @@ mod tests {
     }
 
     #[test]
+    fn guided_zoom_requires_auto_and_wheel_and_keeps_recipient_state() {
+        let mut world = open("v12-loan");
+        world.init_resource::<AccumulatedMouseScroll>();
+        world.resource_mut::<FormationSelection>().select(SECOND);
+        let before = world.resource::<SimulationResource>().state().clone();
+        let mut view = world.resource_mut::<Overview>();
+        assert_eq!(view.view_override, ViewOverride::Auto);
+        view.zoom_tier = ZoomTier::Regional;
+        observe(&mut world);
+        assert_eq!(world.resource::<Guide>().index, 0);
+        world.resource_mut::<AccumulatedMouseScroll>().delta.y = -1.;
+        world.resource_mut::<Overview>().view_override = ViewOverride::Macro;
+        observe(&mut world);
+        assert_eq!(world.resource::<Guide>().index, 0);
+        world.resource_mut::<Overview>().view_override = ViewOverride::Auto;
+        observe(&mut world);
+        assert_eq!(world.resource::<Guide>().index, 1);
+        world.resource_mut::<Overview>().zoom_tier = ZoomTier::Tactical;
+        observe(&mut world);
+        assert_eq!(world.resource::<Guide>().index, 1);
+        world.resource_mut::<AccumulatedMouseScroll>().delta.y = 1.;
+        observe(&mut world);
+        assert_eq!(world.resource::<Guide>().current(), Some(Goal::Stack));
+        assert_eq!(
+            world.resource::<FormationSelection>().selected(),
+            Some(SECOND)
+        );
+        assert!(world.resource::<CommandQueue>().is_empty());
+        assert_eq!(world.resource::<SimulationResource>().state(), &before);
+    }
+
+    #[test]
+    fn guided_row_and_parent_require_their_own_gestures() {
+        let mut world = open("v12-loan");
+        world.resource_mut::<Guide>().index = 3;
+        world
+            .resource_mut::<MapSelection>()
+            .select_unit(HQ, FactionId::SideA, false);
+        observe(&mut world);
+        assert_eq!(world.resource::<Guide>().current(), Some(Goal::NamedHq));
+        world.spawn((AccessAction::Unit(HQ), Interaction::Hovered));
+        world.init_resource::<ButtonInput<MouseButton>>();
+        let mut mouse = world.resource_mut::<ButtonInput<MouseButton>>();
+        mouse.press(MouseButton::Left);
+        mouse.release(MouseButton::Left);
+        observe(&mut world);
+        world.resource_mut::<MapSelection>().clear_units();
+        world.resource_mut::<FormationSelection>().select(FIRST);
+        observe(&mut world);
+        assert_eq!(world.resource::<Guide>().current(), Some(Goal::Parent));
+        world.spawn((ToolbarAction::SelectParent, Interaction::Pressed));
+        observe(&mut world);
+        assert_eq!(
+            world.resource::<Guide>().current(),
+            Some(Goal::Select(LOAN))
+        );
+        assert!(world.resource::<CommandQueue>().is_empty());
+    }
+
+    #[test]
     fn guided_loan_cannot_be_returned_before_lending() {
         let mut world = open("v12-loan");
         let mut guide = world.resource_mut::<Guide>();
-        guide.navigate(Control::Skip, 0);
-        guide.navigate(Control::Skip, 0);
+        for _ in 1..guide.steps.len() {
+            guide.navigate(Control::Skip, 0);
+        }
         observe(&mut world);
         assert_eq!(world.resource::<Guide>().current(), Some(Goal::Return));
     }

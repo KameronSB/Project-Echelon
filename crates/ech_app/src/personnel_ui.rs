@@ -56,6 +56,293 @@ mod tests;
 pub(crate) const OFFICER_PORTRAIT_ASSET: &str = ech_sim::OFFICER_PORTRAIT_PLACEHOLDER;
 
 pub(crate) struct PersonnelCommandUiPlugin;
+pub(crate) fn control_help(
+    target: &bevy::ecs::world::EntityRef,
+) -> Option<crate::context_help::Help> {
+    use crate::context_help::tip;
+    use crate::hierarchy_input::HierarchyAction;
+    use Action as A;
+    use handoff::Duty;
+    use manager::Control as C;
+    use reinforcement::Choice;
+    if let Some(choice) = target.get::<TransferChoice>() {
+        return Some(tip(
+            match choice {
+                TransferChoice::Target(_) => {
+                    "Choose the exact receiving command at this shared HQ. Inspect the transfer or temporary loan before confirming."
+                }
+                TransferChoice::Previous | TransferChoice::Next => {
+                    "Browse another page of possible hosts at this location."
+                }
+                TransferChoice::Cancel => {
+                    "Close the chooser and leave the current chain of command intact."
+                }
+            },
+            match choice {
+                TransferChoice::Previous | TransferChoice::Next => {
+                    "No more hosts in this direction. Use the opposite page control."
+                }
+                _ => "Select a valid sending unit and a friendly HQ that can receive it.",
+            },
+        ));
+    }
+    let action = target.get::<Action>()?;
+    Some(tip(
+        match action {
+            A::Manage(control) => match control {
+                C::Open => {
+                    "Review reporting lines, assignment changes and eligible command structures."
+                }
+                C::Expand | C::Compact => {
+                    "Switch between the compact and expanded organisation panels."
+                }
+                C::All => "Mark eligible candidates for this command review across the list.",
+                C::Clear => {
+                    "Clear the selection and leave assignment mode. Current reporting lines stay in place."
+                }
+                C::Create(HierarchyAction::CreateCorps) => {
+                    "Review forming a Corps from the marked lower commands. Confirm to submit the new hierarchy."
+                }
+                C::Create(HierarchyAction::FormArmy) => {
+                    "Review forming an Army. Selected Corps stay together and lower commands can receive a new Corps."
+                }
+                C::Create(HierarchyAction::FormArmyGroup) => {
+                    "Review grouping the selected Armies under a new Army Group. Confirm to submit the change."
+                }
+                C::Choose(Choice::Corps(_)) => {
+                    "Review transferring the marked commands to this Corps under the receiving Army."
+                }
+                C::Choose(Choice::Create) => {
+                    "Review creating a new Corps under the receiving Army for the marked commands."
+                }
+                C::Choose(Choice::Previous | Choice::Next) => {
+                    "Browse the other Corps reporting to this Army."
+                }
+                C::Duty(duty) => match duty {
+                    Duty::Detach => {
+                        "Review making the selection independent of its operational parent. U also requests independence."
+                    }
+                    Duty::Organic => {
+                        "Review returning the selection to its original reporting command."
+                    }
+                    Duty::Join => {
+                        "Review joining the current superior's operation and taking a share of its frontline."
+                    }
+                    Duty::Withdraw => {
+                        "Review withdrawal from the operation or ending a line you own. V also opens this review."
+                    }
+                    Duty::Designate => {
+                        "Request reserve duty for this formation under its current operational parent."
+                    }
+                    Duty::ReleaseReserve => {
+                        "Request release of this formation from its current reserve duty."
+                    }
+                    Duty::Commit => {
+                        "Request commitment of the selected reserve to its superior's operation."
+                    }
+                    Duty::ReleaseLoan => {
+                        "Review ending this Battalion's temporary attachment and returning it to its original command."
+                    }
+                    Duty::CancelPending => {
+                        "Queue cancellation of the pending handoff. Current duties continue."
+                    }
+                    Duty::ResumeFrontage => {
+                        "Review returning this formation to its retained frontline assignment."
+                    }
+                    Duty::ReviewMarch => {
+                        "Inspect the formation march blocking the handoff. Choose Cancel move in Relocate to stop that march."
+                    }
+                },
+                C::Assign => {
+                    "Choose a compatible parent for the marked commands. Right-click a commander portrait to review assignment."
+                }
+                C::CancelAssign => {
+                    "Leave destination selection without changing who reports to whom."
+                }
+                C::Pick(manager::Source::Detach) => {
+                    "Drop the marked commands here to review making them independent."
+                }
+                C::Pick(_) => {
+                    "Select a command for review. Ctrl-click toggles it and Shift-click selects a range."
+                }
+                C::Branch(_) => "Expand or collapse the reporting branch. Selections stay marked.",
+                C::Earlier | C::Later => "Browse additional reporting entries.",
+                C::Inspect => {
+                    "Inspect the highlighted command's current strength, parent and duties."
+                }
+                C::Locate => "Locate the selected command's HQ on the map.",
+                C::Confirm => "Apply the reviewed hierarchy and duty changes after revalidation.",
+                C::Cancel => "Discard the proposal. Existing reporting lines continue.",
+                C::NextChange | C::PreviousChange => {
+                    "Read the next or previous change in the proposal."
+                }
+            },
+            A::SupplyFactory(true) => {
+                "Queue one additional factory for supply production. This uses one unassigned factory."
+            }
+            A::SupplyFactory(false) => {
+                "Queue the release of one supply factory. This reduces assigned production capacity."
+            }
+            A::Auto => {
+                "Toggle automatic conversion for your country. It uses raw manpower only for eligible, rate-limited replacement demand."
+            }
+            A::Replacements => {
+                "Toggle personnel replacements for the selected unit. Deliveries can restore staffing. Equipment, supply and organisation are unaffected."
+            }
+            A::Convert(PersonnelCategory::Regular) => {
+                "Queue conversion of the chosen amount of raw manpower into regular personnel, one for one."
+            }
+            A::Convert(PersonnelCategory::Nco) => {
+                "Queue conversion of the chosen amount of raw manpower into NCOs, one for one. Regulars cannot fill NCO slots."
+            }
+            A::Convert(PersonnelCategory::Officer) => {
+                "Queue conversion of the chosen amount of raw manpower into officers, one for one. NCOs cannot fill officer slots."
+            }
+            A::Quantity(_) => {
+                "Choose the amount for the next conversion. Clicking a personnel category queues the order."
+            }
+            A::Search => {
+                "Type a name or identifier to filter the command list. Backspace edits the text. Enter or Esc ends text entry."
+            }
+            A::Previous
+            | A::Next
+            | A::ParentPrevious
+            | A::ParentNext
+            | A::ChildrenPrevious
+            | A::ChildrenNext => "Page through the current command list.",
+            A::Echelon | A::Status => {
+                "Cycle the list filter. Marked commands keep their assignments."
+            }
+            A::UseMarked => {
+                "Use the currently marked commands as sources for an assignment review."
+            }
+            A::Inspect(_) | A::Child(_) => {
+                "Inspect this command and its effective reporting relationships."
+            }
+            A::Locate(_) => "Centre the map on the indicated command's HQ.",
+            A::Choose(_) => {
+                "Choose this command for reassignment. Then select a superior to review the transfer."
+            }
+            A::Parent(_) => {
+                "Choose this receiving command and review the proposed transfer before confirming."
+            }
+            A::Keep => {
+                "Queue an order to keep this formation independent. It will remain outside a superior command."
+            }
+            A::CancelParent | A::Back | A::BackInspector => {
+                "Go back without approving a new assignment."
+            }
+            A::Superior => "Inspect the current operational superior.",
+            A::Organisation | A::OpenCommand => {
+                "Open the current command's organisation and duty details."
+            }
+            A::Switch(_) => {
+                "Switch the controlled side in the manual sandbox. Existing orders continue."
+            }
+            A::TakeOver(_) => {
+                "Take control of this country while paused. Its national opponent will stop issuing new orders."
+            }
+        },
+        match action {
+            A::TakeOver(_) => "Pause the game before taking over the computer-controlled country.",
+            A::Switch(_) => {
+                "Use a manual sandbox or take over the opposing country while paused before switching sides."
+            }
+            A::Manage(C::Confirm) => {
+                "Prepare a proposal and review the listed conflicts and duty handoffs before confirming."
+            }
+            A::Manage(C::Create(HierarchyAction::CreateCorps)) => {
+                "Mark at least two eligible lower commands on your side. Check the review for duty conflicts."
+            }
+            A::Manage(C::Create(HierarchyAction::FormArmy)) => {
+                "Mark eligible Corps or lower commands with manoeuvre Battalions. Check for current duty conflicts."
+            }
+            A::Manage(C::Create(HierarchyAction::FormArmyGroup)) => {
+                "Mark eligible Armies from the same country. Remove lower echelons from this selection."
+            }
+            A::Manage(C::Inspect | C::Locate | C::Clear | C::Assign) => {
+                "Mark a friendly formation in the roster first."
+            }
+            A::Manage(C::Branch(_)) => {
+                "This entry has no further reporting commands. Choose an expandable branch."
+            }
+            A::Manage(
+                C::Choose(Choice::Previous | Choice::Next)
+                | C::Earlier
+                | C::Later
+                | C::PreviousChange
+                | C::NextChange,
+            ) => "No further entries in this direction. Try the other page control.",
+            A::Manage(C::Choose(_)) => {
+                "Check the listed assignment conflict or choose another eligible Corps under this Army."
+            }
+            A::Auto | A::Convert(_) | A::Quantity(_) => {
+                "Choose a controlled country in a scenario with personnel reserves."
+            }
+            A::Replacements => {
+                "Select a unit belonging to your controlled country with a personnel record."
+            }
+            A::SupplyFactory(true) => {
+                "No unassigned factory is available. Release capacity before adding another."
+            }
+            A::SupplyFactory(false) => "No factory is currently assigned to supply production.",
+            A::Keep => "Choose an eligible independent command in the assignment list first.",
+            A::Superior => {
+                "This command has no available operational superior. Inspect the reporting chain in the OOB."
+            }
+            A::OpenCommand => "Select a formation to open its command details.",
+            A::Previous
+            | A::Next
+            | A::ParentPrevious
+            | A::ParentNext
+            | A::ChildrenPrevious
+            | A::ChildrenNext => "No entries in this direction. Try the other page control.",
+            _ => {
+                "Mark friendly commands with compatible echelons. Check reporting conflicts in Organise."
+            }
+        },
+    ))
+}
+
+#[test]
+fn personnel_control_help_distinguishes_queued_orders_and_disabled_actions() {
+    let mut world = World::new();
+    for (action, consequence, remedy) in [
+        (Action::Keep, "independent", "independent command"),
+        (Action::SupplyFactory(true), "Queue one", "unassigned"),
+        (
+            Action::SupplyFactory(false),
+            "release",
+            "currently assigned",
+        ),
+        (Action::Auto, "automatic conversion", "personnel reserves"),
+        (Action::Replacements, "selected unit", "personnel record"),
+        (
+            Action::Convert(PersonnelCategory::Nco),
+            "NCOs",
+            "personnel reserves",
+        ),
+        (
+            Action::Manage(manager::Control::Duty(handoff::Duty::Withdraw)),
+            "withdrawal",
+            "friendly",
+        ),
+    ] {
+        let id = world.spawn((action, UiButtonEnabled(false))).id();
+        let Some(crate::context_help::Help::Text {
+            effect,
+            remedy: detail,
+        }) = control_help(&world.entity(id))
+        else {
+            panic!("no shared help for {action:?}")
+        };
+        assert!(
+            effect.contains(consequence) && detail.contains(remedy),
+            "{action:?}: {effect} / {detail}"
+        );
+    }
+}
+
 impl Plugin for PersonnelCommandUiPlugin {
     fn build(&self, app: &mut App) {
         probe::install(app);

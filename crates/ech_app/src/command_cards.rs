@@ -74,6 +74,73 @@ pub(crate) fn selection_entity(world: &mut World, target: FormationId) -> Option
     })
 }
 
+pub(crate) fn control_help(
+    target: &bevy::ecs::world::EntityRef,
+) -> Option<crate::context_help::Help> {
+    use crate::context_help::tip;
+    use Action::*;
+    let action = target.get::<Action>()?;
+    Some(tip(
+        match action {
+            Select(_) if target.contains::<CardLabel>() => {
+                return Some(crate::context_help::Help::Dedicated);
+            }
+            Select(_) => {
+                "Select this command in the reporting chain. Ctrl-click toggles it. Double-click to locate its HQ. Shift+Enter proposes assignment."
+            }
+            All => {
+                "Return to the top of the command shelf and collapse expanded branches. Your selection is preserved."
+            }
+            Independent => "Browse independent commands available for reassignment.",
+            Reports(_) => {
+                "Browse this command's direct reports without changing the selected formation."
+            }
+            ToggleChildren(_) => {
+                "Expand or collapse the command's reports. Its parent remains accessible."
+            }
+            Open(None) => {
+                "Open Organise to review reporting lines, assignment options and current duties."
+            }
+            Open(Some(HierarchyAction::CreateCorps)) => {
+                "Review forming a Corps from at least two eligible lower commands. Confirm the proposal to submit the hierarchy change."
+            }
+            Open(Some(HierarchyAction::FormArmy)) => {
+                "Review forming an Army from Corps or lower commands. Check any proposed new Corps before confirming."
+            }
+            Open(Some(HierarchyAction::FormArmyGroup)) => {
+                "Review placing selected Armies under an Army Group. Confirm the proposal to submit the hierarchy change."
+            }
+            Previous | Next => {
+                "Page through the current command's children. The selection stays unchanged."
+            }
+            Collapse => {
+                "Collapse or restore the command shelf. Collapsing also closes the roster and preserves the selection."
+            }
+        },
+        match action {
+            Previous | Next => {
+                "At the end of this group. Browse the opposite direction or open a parent."
+            }
+            Open(_) => {
+                "Select friendly formations of compatible echelons. Use Organise to review current assignments."
+            }
+            _ => "Choose a command with eligible direct reports.",
+        },
+    ))
+}
+
+#[test]
+fn shelf_ancestor_has_help_even_without_a_physical_card() {
+    let mut world = World::new();
+    let ancestor = world.spawn(Action::Select(FormationId::new(110))).id();
+    let Some(crate::context_help::Help::Text { effect, remedy }) =
+        control_help(&world.entity(ancestor))
+    else {
+        panic!("ancestor must not rely on a card tooltip")
+    };
+    assert!(effect.contains("Ctrl") && effect.contains("Shift+Enter") && !remedy.is_empty());
+}
+
 impl Plugin for CorpsCommandCardsPlugin {
     fn build(&self, app: &mut App) {
         app.init_session_resource::<CorpsCommandCardCache>()
@@ -1562,7 +1629,7 @@ fn show_card_tip(
     theme: Res<OperationalUiTheme>,
     time: Option<Res<Time>>,
     mut hover: Local<(Option<FormationId>, std::time::Duration)>,
-    cards: Query<(Entity, &CardLabel, &Interaction)>,
+    cards: Query<(Entity, Ref<CardLabel>, &Interaction)>,
     focus: Option<Res<crate::ui_theme::UiInputCapture>>,
     mut tip: Query<(&mut Text, &mut Visibility, &mut Node), With<CardTip>>,
     sim: Res<SimulationResource>,
@@ -1581,17 +1648,19 @@ fn show_card_tip(
         return;
     }
     let shelf = hud.rect(HudPanel::CommandCards);
-    let card = focus
+    let focused = focus
         .as_deref()
-        .and_then(|focus| focus.focused_button())
-        .and_then(|entity| cards.get(entity).ok().map(|(_, card, _)| card))
-        .or_else(|| {
-            cards.iter().find_map(|(_, card, interaction)| {
-                (*interaction == Interaction::Hovered).then_some(card)
-            })
-        });
+        .and_then(|capture| capture.focused_button());
+    let target = match focused {
+        Some(entity) => cards.get(entity).ok(),
+        None => cards
+            .iter()
+            .find(|(_, _, interaction)| **interaction == Interaction::Hovered),
+    };
+    let card = target.as_ref().map(|(_, card, _)| card);
     let current = card.map(|c| c.id);
-    if current != hover.0 {
+    let changed = current != hover.0;
+    if changed {
         *hover = (current, default());
     }
     hover.1 += time
@@ -1599,81 +1668,87 @@ fn show_card_tip(
         .map_or(theme.tooltip_delay, |time| time.delta());
     let Some((rect, condition)) = shelf
         .zip(card.and_then(|c| c.condition))
-        .filter(|_| hover.1 >= theme.tooltip_delay)
+        .filter(|_| focused.is_some() || hover.1 >= theme.tooltip_delay)
     else {
         visibility.set_if_neq(Visibility::Hidden);
         return;
     };
-    let mut message = String::from("Sub  Direct reports     Bn  On-map battalions");
-    if condition.staffing {
-        message.push_str("\n!P   Personnel below establishment");
-    }
-    if condition.stock {
-        message.push_str("\n!S   Unit supply stock below capacity");
-    }
-    let physical_unit = current.is_some_and(|id| {
-        sim.state()
-            .oob()
-            .formation(id)
-            .is_some_and(|r| r.unit().is_some())
-    });
-    let gesture = if physical_unit {
-        "\nClick for this unit · Double-click to locate\nCtrl-click to toggle"
-    } else {
-        "\nClick for the whole command · Double-click to locate HQ\nCtrl-click to toggle · Shift-click for a range"
-    };
-    message.push_str(gesture);
-    if let Some(hint) = card.and_then(|card| card.assignment.as_ref()) {
-        message = match hint {
-            Ok((summary, _)) => format!(
-                "{}{summary}\nRight-click this card to review a transfer. Ctrl-right for quick assignment or a Battalion loan.",
-                Availability::of(hint).mark()
-            ),
-            Err(reason) => format!("×  {reason}\nChoose another command or use Organise."),
-        };
-    }
-    if let Some(id) = current
-        && let Some(record) = sim.state().oob().formation(id)
+    if changed
+        || *visibility != Visibility::Visible
+        || sim.is_changed()
+        || card.is_some_and(|card| card.is_changed())
     {
-        let mark = crate::military::symbol(record.kind());
-        let name = record.technical_label();
-        let officer = sim
-            .state()
-            .commander_for_formation(id)
-            .map_or_else(String::new, |officer| {
-                format!("\n{} {}", officer.rank.label(), officer.name)
-            });
-        let policy = crate::military::policy(sim.state(), id);
-        let review = if policy.ends_with('!') {
-            " · Review available"
-        } else {
-            ""
-        };
-        let state = sim.state();
-        let parent = state.oob().effective_parent(id, state.clock().elapsed());
-        let reporting = parent.map_or("Independent", |r| r.technical_label());
-        let organic = record
-            .administrative_parent()
-            .and_then(|id| state.oob().formation(id));
-        let relationship = if parent.map(|r| r.id()) != record.administrative_parent() {
-            format!(
-                "Reports to {reporting} · Organic command {}",
-                organic.map_or("Independent", |r| r.technical_label())
-            )
-        } else {
-            format!("Reports to {reporting}")
-        };
-        message =
-            format!("{mark}  {name}  ·  {policy}{review}{officer}\n{relationship}\n{message}");
-        if let Some(ratio) = card.and_then(|c| c.facts.as_ref()?.ratio) {
-            message.push_str(&format!(
-                "\n{} · {}\nGreen left = our attack   ·   Red right = estimated defence",
-                ratio.caption(),
-                operation_status(sim.state(), id),
-            ));
+        let mut message = String::from("Sub  Direct reports     Bn  On-map battalions");
+        if condition.staffing {
+            message.push_str("\n!P   Personnel below establishment");
         }
+        if condition.stock {
+            message.push_str("\n!S   Unit supply stock below capacity");
+        }
+        let physical_unit = current.is_some_and(|id| {
+            sim.state()
+                .oob()
+                .formation(id)
+                .is_some_and(|r| r.unit().is_some())
+        });
+        let gesture = if physical_unit {
+            "\nClick for this unit · Double-click to locate\nCtrl-click to toggle"
+        } else {
+            "\nClick for the whole command · Double-click to locate HQ\nCtrl-click to toggle · Shift-click for a range"
+        };
+        message.push_str(gesture);
+        if let Some(hint) = card.and_then(|card| card.assignment.as_ref()) {
+            message = match hint {
+                Ok((summary, _)) => format!(
+                    "{}{summary}\nRight-click or Shift+Enter to review a transfer. Ctrl-right-click for quick assignment or a Battalion loan.",
+                    Availability::of(hint).mark()
+                ),
+                Err(reason) => format!("×  {reason}\nChoose another command or use Organise."),
+            };
+        }
+        if let Some(id) = current
+            && let Some(record) = sim.state().oob().formation(id)
+        {
+            let mark = crate::military::symbol(record.kind());
+            let name = record.technical_label();
+            let officer = sim
+                .state()
+                .commander_for_formation(id)
+                .map_or_else(String::new, |officer| {
+                    format!("\n{} {}", officer.rank.label(), officer.name)
+                });
+            let policy = crate::military::policy(sim.state(), id);
+            let review = if policy.ends_with('!') {
+                " · Review available"
+            } else {
+                ""
+            };
+            let state = sim.state();
+            let parent = state.oob().effective_parent(id, state.clock().elapsed());
+            let reporting = parent.map_or("Independent", |r| r.technical_label());
+            let organic = record
+                .administrative_parent()
+                .and_then(|id| state.oob().formation(id));
+            let relationship = if parent.map(|r| r.id()) != record.administrative_parent() {
+                format!(
+                    "Reports to {reporting} · Organic command {}",
+                    organic.map_or("Independent", |r| r.technical_label())
+                )
+            } else {
+                format!("Reports to {reporting}")
+            };
+            message =
+                format!("{mark}  {name}  ·  {policy}{review}{officer}\n{relationship}\n{message}");
+            if let Some(ratio) = card.and_then(|c| c.facts.as_ref()?.ratio) {
+                message.push_str(&format!(
+                    "\n{} · {}\nGreen left = our attack   ·   Red right = estimated defence",
+                    ratio.caption(),
+                    operation_status(sim.state(), id),
+                ));
+            }
+        }
+        text.set_if_neq(Text::new(message));
     }
-    text.set_if_neq(Text::new(message));
     let top = hud
         .rect(HudPanel::Toolbar)
         .map_or(rect.min.y, |bar| bar.min.y.min(rect.min.y));
@@ -1683,7 +1758,13 @@ fn show_card_tip(
     {
         left = tray.max.x + 6.;
     }
-    node.left = px(left);
-    node.top = px((top - 170.).max(0.));
+    let width = rect.width().min(390.);
+    let left = px(left.clamp(rect.min.x, (rect.max.x - width).max(rect.min.x)));
+    let top = px((top - 170.).max(0.));
+    if (node.left, node.top, node.width) != (left, top, px(width)) {
+        node.left = left;
+        node.top = top;
+        node.width = px(width);
+    }
     visibility.set_if_neq(Visibility::Visible);
 }
