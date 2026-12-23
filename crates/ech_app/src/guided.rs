@@ -497,6 +497,9 @@ pub(super) fn start(world: &mut World, review: Review) {
 fn update(world: &mut World) {
     let visible = !super::menu_visible(world)
         && !world
+            .get_resource::<HudLayout>()
+            .is_some_and(|hud| hud.visible(HudPanel::Menu))
+        && !world
             .get_resource::<crate::save_load::SaveLoad>()
             .is_some_and(|s| s.blocks_gameplay());
     let theme = world.resource::<OperationalUiTheme>().clone();
@@ -538,6 +541,21 @@ fn set_visible(world: &mut World, entity: Entity, visible: bool) {
     }
 }
 
+// The strategic strip wraps at compact widths. Keep every row accessible
+// and switch sides when the lesson would intercept its own target.
+fn guide_position(strip: Rect, size: Vec2, marker: Option<Rect>) -> (Val, Val) {
+    let top = strip.max.y + 6.;
+    let inset = ((strip.width() - size.x) * 0.5).clamp(0., 16.);
+    let west = strip.width() - size.x - inset;
+    let normal = Rect::new(west, top, west + size.x, top + size.y);
+    let right = if marker.is_some_and(|r| !normal.intersect(r.inflate(6.)).is_empty()) {
+        west.max(0.)
+    } else {
+        inset
+    };
+    (px(top), px(right))
+}
+
 fn refresh(world: &mut World, guide: &mut Guide, action: Option<Control>) {
     if action == Some(Control::Locate) {
         if let Some(goal) = guide.current() {
@@ -572,6 +590,17 @@ fn refresh(world: &mut World, guide: &mut Guide, action: Option<Control>) {
         update_text(world, guide);
     }
     let rect = guide.current().and_then(|goal| highlight(world, goal));
+    if let Some(strip) = world.resource::<HudLayout>().rect(HudPanel::Strip)
+        && let Some(panel) = world.get::<ComputedNode>(guide.root)
+    {
+        let size = panel.size() * panel.inverse_scale_factor();
+        let position = guide_position(strip, size, rect);
+        if let Some(mut node) = world.get_mut::<Node>(guide.root)
+            && (node.top, node.right) != position
+        {
+            (node.top, node.right) = position;
+        }
+    }
     if let Some(rect) = rect
         && let Some(mut node) = world.get_mut::<Node>(guide.marker)
     {
@@ -992,6 +1021,18 @@ mod tests {
 
     fn observe(world: &mut World) {
         world.resource_scope(|world, mut guide: Mut<Guide>| guide.advance(world));
+    }
+
+    #[test]
+    fn guided_panel_clears_wrapped_strip_and_highlight_on_compact_displays() {
+        let strip = Rect::new(0., 0., 854., 151.);
+        let size = Vec2::new(350., 134.);
+        assert_eq!(guide_position(strip, size, None), (px(157.), px(16.)));
+        let target = Rect::new(550., 180., 632., 220.);
+        assert_eq!(
+            guide_position(strip, size, Some(target)),
+            (px(157.), px(488.))
+        );
     }
 
     #[test]
