@@ -175,7 +175,7 @@ fn lesson(key: &str) -> &'static [Step] {
             Step(
                 Return,
                 "Return to organic command",
-                "Choose Dissolve and confirm. Verify that Battalion 1020 returns to 2nd Division.",
+                "Choose Preview dissolve, then Confirm dissolve. Verify that Battalion 1020 returns to 2nd Division.",
             ),
         ],
         _ => &[],
@@ -210,6 +210,7 @@ pub(super) struct Guide {
     order_revision: u64,
     admitted: Vec<UnitId>,
     owner: Option<FormationId>,
+    transfer: Option<(FormationId, ech_sim::RelocationPlanId)>,
     root: Entity,
     heading: Entity,
     copy: Entity,
@@ -318,10 +319,12 @@ impl Guide {
             Draft => ui().formation == Some(FIRST) && ui().drafting,
             Aim => ui().drafting && ui().destination == Some(BROAD),
             Approve | Gain => broad_progress(state, goal == Gain),
-            Transfer => {
-                parent(state, SECOND).is_some_and(|corps| parent(state, FIRST) == Some(corps))
-                    && state.formation_relocation(FIRST).is_some()
-            }
+            Transfer => self.transfer.is_some_and(|(corps, march)| {
+                parent(state, FIRST) == Some(corps)
+                    && state
+                        .formation_relocation(FIRST)
+                        .is_some_and(|p| p.id == march)
+            }),
             Lend => state
                 .battle_group_for_host(FIRST)
                 .is_some_and(|g| g.loans.iter().any(|l| l.unit_id == LOAN)),
@@ -476,6 +479,9 @@ pub(super) fn start(world: &mut World, review: Review) {
     world
         .resource_mut::<crate::overview::Overview>()
         .force_micro();
+    // A reversed transfer or a replacement march must not pass this lesson.
+    let state = world.resource::<SimulationResource>().state();
+    let transfer = parent(state, SECOND).zip(state.formation_relocation(FIRST).map(|p| p.id));
     world.insert_resource(Guide {
         steps,
         index: 0,
@@ -483,6 +489,7 @@ pub(super) fn start(world: &mut World, review: Review) {
         paused: false,
         shown: None,
         owner: world.resource::<FormationSelection>().selected(),
+        transfer,
         box_revision: world.resource::<MapSelection>().box_revision(),
         order_revision: world.resource::<CommandOutcome>().player_order_revision,
         admitted: vec![],
@@ -567,7 +574,9 @@ fn refresh(world: &mut World, guide: &mut Guide, action: Option<Control>) {
                 Goal::Command(id) => hq(id).and_then(|id| state.unit(id)).map(|u| u.position()),
                 Goal::Order(_, cell) | Goal::Occupy(_, cell) => Some(cell),
                 Goal::Draw | Goal::Stroke | Goal::Commit => Some(Cell::new(0, -1)),
-                Goal::Transfer => parent(state, SECOND)
+                Goal::Transfer => guide
+                    .transfer
+                    .map(|(corps, _)| corps)
                     .and_then(hq)
                     .and_then(|id| state.unit(id))
                     .map(|u| u.position()),
@@ -589,7 +598,9 @@ fn refresh(world: &mut World, guide: &mut Guide, action: Option<Control>) {
         guide.shown = Some(next);
         update_text(world, guide);
     }
-    let rect = guide.current().and_then(|goal| highlight(world, goal));
+    let rect = guide
+        .current()
+        .and_then(|goal| highlight(world, goal, guide.transfer.map(|(corps, _)| corps)));
     if let Some(strip) = world.resource::<HudLayout>().rect(HudPanel::Strip)
         && let Some(panel) = world.get::<ComputedNode>(guide.root)
     {
@@ -664,6 +675,12 @@ fn button_rect<T: Component + PartialEq>(world: &mut World, wanted: T) -> Option
 }
 
 fn entity_rect(world: &mut World, id: Entity) -> Option<Rect> {
+    if world
+        .get::<UiButtonEnabled>(id)
+        .is_some_and(|enabled| !enabled.0)
+    {
+        return None;
+    }
     let window = world.query::<&Window>().single(world).ok()?;
     let scale = window.scale_factor() * world.resource::<bevy::ui::UiScale>().0;
     let view = Vec2::new(
@@ -704,7 +721,7 @@ fn cell_rect(world: &mut World, cell: Cell) -> Option<Rect> {
     Some(Rect::from_center_size(center, Vec2::splat(size)))
 }
 
-fn highlight(world: &mut World, goal: Goal) -> Option<Rect> {
+fn highlight(world: &mut World, goal: Goal, transfer_parent: Option<FormationId>) -> Option<Rect> {
     use Goal::*;
     match goal {
         Select(id) => unit_rect(world, id),
@@ -750,7 +767,7 @@ fn highlight(world: &mut World, goal: Goal) -> Option<Rect> {
         }
         Transfer => {
             let state = world.resource::<SimulationResource>().state();
-            let corps = parent(state, SECOND)?;
+            let corps = transfer_parent?;
             let hq = state.oob().formation(corps)?.hq_unit()?;
             button_rect(world, crate::personnel_ui::TransferChoice::Target(corps))
                 .or_else(|| {
@@ -766,8 +783,8 @@ fn highlight(world: &mut World, goal: Goal) -> Option<Rect> {
         Lend => button_rect(world, crate::personnel_ui::TransferChoice::Target(FIRST))
             .or_else(|| button_rect(world, GroupAction::Confirm))
             .or_else(|| unit_rect(world, HQ)),
-        Return => button_rect(world, GroupAction::Dissolve)
-            .or_else(|| button_rect(world, GroupAction::Confirm)),
+        Return => button_rect(world, GroupAction::Confirm)
+            .or_else(|| button_rect(world, GroupAction::Dissolve)),
     }
 }
 
@@ -832,7 +849,7 @@ fn march_input(world: &mut World, step: u8, directory: &std::path::Path) {
         }
         16..=18 => {
             assert_eq!(guide.current(), Some(Goal::Box));
-            let area = highlight(world, Goal::Box).expect("visible demonstration Battalions");
+            let area = highlight(world, Goal::Box, None).expect("visible demonstration Battalions");
             let (point, edge) = match step {
                 16 => (area.min - Vec2::splat(10.), Down),
                 17 => (area.max + Vec2::splat(10.), Held),
@@ -1004,9 +1021,16 @@ mod tests {
     use ech_sim::GameCommand;
 
     fn open(key: &str) -> World {
-        let mut world = World::new();
         let mut sim = SimulationResource::provisional();
         sim.set_player_faction(FactionId::SideA);
+        open_lesson(
+            Review::from_launch(key, FactionId::SideA, false).unwrap(),
+            sim,
+        )
+    }
+
+    fn open_lesson(review: Review, sim: SimulationResource) -> World {
+        let mut world = World::new();
         world.insert_resource(sim);
         world.init_resource::<CommandQueue>();
         world.init_resource::<CommandOutcome>();
@@ -1014,7 +1038,6 @@ mod tests {
         world.init_resource::<FormationSelection>();
         world.init_resource::<OperationalUiTheme>();
         world.init_resource::<crate::overview::Overview>();
-        let review = Review::from_launch(key, FactionId::SideA, false).unwrap();
         start(&mut world, review);
         world
     }
@@ -1130,6 +1153,36 @@ mod tests {
         assert!(world.resource::<Guide>().observed.iter().all(|v| *v));
         assert_eq!(state.front_line_orders().count(), 0);
         assert!(world.resource::<CommandQueue>().is_empty());
+    }
+
+    #[test]
+    #[ignore = "installed Northern Italy V3"]
+    fn guided_transfer_checks_the_original_march_and_receiving_corps() {
+        let (mut sim, _) =
+            crate::session::load_scenario(crate::session::Scenario::ItalyFreePlay).unwrap();
+        sim.set_player_faction(FactionId::SideA);
+        let review = Review::from_launch("v12-transfer", FactionId::SideA, false).unwrap();
+        assert_eq!(sim.prepare_frontage_review(review).unwrap(), Some(FIRST));
+        let actor = sim
+            .state()
+            .unique_country_for_faction(FactionId::SideA)
+            .unwrap();
+        let receiver = parent(sim.state(), SECOND).unwrap();
+        let march = sim.state().formation_relocation(FIRST).unwrap().id;
+        let assignment = sim
+            .state()
+            .preview_rapid_assignment(actor, &[FIRST], Some(receiver))
+            .unwrap();
+        let mut world = open_lesson(review, sim);
+        observe(&mut world);
+        assert_eq!(world.resource::<Guide>().current(), Some(Goal::Transfer));
+        assert_eq!(world.resource::<Guide>().transfer, Some((receiver, march)));
+        world
+            .resource_mut::<SimulationResource>()
+            .apply_player_command(&assignment.command)
+            .unwrap();
+        observe(&mut world);
+        assert_eq!(world.resource::<Guide>().observed, [true]);
     }
 
     #[test]
