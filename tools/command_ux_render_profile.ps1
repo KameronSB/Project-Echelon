@@ -6,12 +6,16 @@ param(
     [ValidateSet('manual','milan','dual','battle')] [string[]] $Cases = @('manual','milan','dual','battle'),
     [ValidateSet(0,1000,5000,10000,20000)] [int] $PhysicalUnits = 0,
     [switch] $ScaleViews,
+    [switch] $Scalability,
+    [switch] $ScaleScreenshots,
     [switch] $AllowOtherGame,
     [int[]] $IdleLauncherIds = @(),
     [switch] $RenderDiagnostics,
     [switch] $SampleTimeline
 )
 $ErrorActionPreference = 'Stop'
+if ($ScaleScreenshots) { $Scalability = $true }
+if ($Scalability) { $ScaleViews = $true }
 if ($ScaleViews -and !$PhysicalUnits) { throw '-ScaleViews requires -PhysicalUnits.' }
 if ($ScaleViews) { $SampleTimeline = $true }
 if ($PhysicalUnits -and ($Cases.Count -ne 1 -or $Cases[0] -ne 'manual')) {
@@ -33,18 +37,22 @@ $outputPath = (New-Item -ItemType Directory -Path $OutputDirectory -Force).FullN
     processor = $env:PROCESSOR_IDENTIFIER
     physicalUnits = $PhysicalUnits
     scaleViews = [bool]$ScaleViews
+    scalability = [bool]$Scalability
+    screenshots = [bool]$ScaleScreenshots
     coResidentGames = @(Get-Process -Name ech_app -ErrorAction SilentlyContinue | Select-Object Id,CPU,WorkingSet64,Responding)
     idleLaunchers = @(Get-Process -Name cargo -ErrorAction SilentlyContinue | Where-Object Id -in $IdleLauncherIds | Select-Object Id,CPU)
     logicalProcessors = $env:NUMBER_OF_PROCESSORS
 } | ConvertTo-Json | Set-Content -Encoding UTF8 -LiteralPath (Join-Path $outputPath 'run.json')
 $memoryRows = [System.Collections.Generic.List[object]]::new()
 $environment = @{}
-$keys = @('ECH_TACTICAL_SCALE', 'ECH_SCALE_VIEWS', 'ECH_V3_ASSET_DIR', 'ECH_TIMING_CAPTURE', 'ECH_TIMING_AUTOSTART', 'ECH_ROOM_FIXED_BENCH',
+$keys = @('ECH_TACTICAL_SCALE', 'ECH_SCALE_VIEWS', 'ECH_SCALABILITY', 'ECH_SCALABILITY_SCREENSHOTS', 'ECH_V3_ASSET_DIR', 'ECH_TIMING_CAPTURE', 'ECH_TIMING_AUTOSTART', 'ECH_ROOM_FIXED_BENCH',
     'ECH_TIMING_RENDER_DIAGNOSTICS', 'ECH_STACK_BATTLE_PROBE', 'ECH_FRONTAGE_REVIEW',
     'ECH_SAVE_DIRECTORY', 'ECH_HUD_PREFS_DIRECTORY', 'ECH_FREE_PLAY_OPPONENT', 'ECH_FREE_PLAY_SIDE', 'ECH_STRATEGIC_WIDTH')
 foreach ($key in $keys) { $environment[$key] = [Environment]::GetEnvironmentVariable($key, 'Process') }
 try {
     $env:ECH_V3_ASSET_DIR = $mapPath
+    $env:ECH_SCALABILITY_SCREENSHOTS = if ($ScaleScreenshots) { '1' } else { $null }
+    $env:ECH_SCALABILITY = if ($Scalability) { '1' } else { $null }
     $env:ECH_SCALE_VIEWS = if ($ScaleViews) { '1' } else { $null }
     $env:ECH_TACTICAL_SCALE = if ($PhysicalUnits) { "$PhysicalUnits" } else { $null }
     $env:ECH_FREE_PLAY_OPPONENT = $null
@@ -108,8 +116,14 @@ try {
                 if ($capture.Count -ne 1 -or !(Select-String -LiteralPath $capture[0].FullName -Pattern "^units=$PhysicalUnits$")) {
                     throw "Timing capture does not contain the requested roster of $PhysicalUnits units."
                 }
+                if ($ScaleScreenshots) {
+                    $proof = @(Get-ChildItem -LiteralPath $casePath -Filter 'proof-*.ppm' | Where-Object { $_.LastWriteTimeUtc -ge $startUtc -and $_.Length -gt 0 })
+                    if ($proof.Count -ne 8) { throw "Expected eight native proof images. See $casePath." }
+                }
                 $frames = Import-Csv -LiteralPath ([IO.Path]::ChangeExtension($capture[0].FullName, '.csv'))
-                if ($frames.Count -ne 600 -or ($frames | Measure-Object -Property ticks -Sum).Sum -ne 240) {
+                $expectedFrames = if ($Scalability) { 900 } else { 600 }
+                $expectedTicks = if ($Scalability) { 368 } else { 240 }
+                if ($frames.Count -ne $expectedFrames -or ($frames | Measure-Object -Property ticks -Sum).Sum -ne $expectedTicks) {
                     throw "Incomplete fixed-frame capture for $PhysicalUnits units."
                 }
             }
