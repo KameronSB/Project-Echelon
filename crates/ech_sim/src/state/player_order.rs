@@ -1,6 +1,53 @@
 //! Direct unit orders, independent of formation plans and command hierarchy.
 use super::*;
 
+/// Approach from the selected cohort's queue origins to the click. Unnormalised
+/// axial dot and cross products avoid rounding an axis on a hex boundary.
+pub(super) struct Approach {
+    target: MicroHexCoord,
+    q: i128,
+    r: i128,
+}
+
+impl Approach {
+    pub(super) fn new(target: MicroHexCoord) -> Self {
+        Self { target, q: 0, r: 0 }
+    }
+
+    fn offset(&self, cell: MicroHexCoord) -> (i128, i128) {
+        (
+            i128::from(cell.q()) - i128::from(self.target.q()),
+            i128::from(cell.r()) - i128::from(self.target.r()),
+        )
+    }
+
+    pub(super) fn include(&mut self, origin: MicroHexCoord) {
+        let (q, r) = self.offset(origin);
+        self.q -= q;
+        self.r -= r;
+    }
+
+    /// Prefer a compact line on the near side, keeping each wing on its
+    /// original side of the advance. HQs stay behind the manoeuvre units.
+    pub(super) fn rank(
+        &self,
+        origin: MicroHexCoord,
+        hq: bool,
+        slot: &GroupDestinationSlot,
+    ) -> (bool, u64, bool, i128) {
+        let (q, r) = self.offset(slot.coordinate);
+        let (from_q, from_r) = self.offset(origin);
+        let depth = (2 * self.q + self.r) * q + (2 * self.r + self.q) * r;
+        let flank = (self.q * r - self.r * q).signum();
+        let from_flank = (self.q * from_r - self.r * from_q).signum();
+        if hq {
+            (depth >= 0, slot.ring, false, depth)
+        } else {
+            (depth > 0, slot.ring, flank * from_flank < 0, depth.abs())
+        }
+    }
+}
+
 impl GameState {
     /// Live operational snapshot including physically owned HQs, never shared hosts.
     #[must_use]
@@ -95,9 +142,12 @@ impl GameState {
             plan.execution.reserves.last_inputs = None;
         }
         self.mark_assigned_front_line_pending(unit);
+        // A designated reserve may stage without an assigned frontline.
+        if let Some(id) = self.command.reserve_by_unit.get(&unit) {
+            self.command.reserve_pending.insert(*id);
+        }
         if let Some(source) = self.front_line_assignment_by_unit.get(&unit).copied() {
             self.wake_defensive_source(source);
-            self.schedule_reserves_for_responsibility(source);
         }
     }
 }

@@ -6821,6 +6821,7 @@ impl GameState {
             return result;
         }
         let mut feasible = Vec::new();
+        let mut approach = player_order::Approach::new(target);
         for (unit_id, _, _) in known {
             let Some(unit) = self.units.get(&unit_id) else {
                 result.unassigned.push(GroupUnitFailure {
@@ -6930,7 +6931,10 @@ impl GameState {
                     reason: GroupUnitFailureReason::NoRoute,
                 });
             } else {
-                feasible.push((unit_id, choices));
+                if kind.player() && !is_headquarters {
+                    approach.include(planning_origin);
+                }
+                feasible.push((unit_id, choices, planning_origin, is_headquarters));
             }
         }
         // An area order may end on the near edge of the target. A tactical
@@ -6939,24 +6943,24 @@ impl GameState {
         let lead = if require_point {
             feasible
                 .iter()
-                .filter_map(|(id, choices)| {
+                .filter_map(|(id, choices, _, hq)| {
                     let cost = self.units.get(id)?.stack_cost().value();
                     choices
                         .iter()
                         .find(|(slot, _)| {
                             slot.coordinate == target && slot.available.value() >= cost
                         })
-                        .map(|(_, arrival)| (*arrival, *id))
+                        .map(|(_, arrival)| (kind.player() && *hq, *arrival, *id))
                 })
                 .min()
-                .map(|(_, id)| id)
+                .map(|(_, _, id)| id)
         } else {
             None
         };
         if kind == GroupOrderKind::PlayerAdvance && lead.is_none() {
             result
                 .unassigned
-                .extend(feasible.into_iter().map(|(unit_id, _)| GroupUnitFailure {
+                .extend(feasible.into_iter().map(|(unit_id, ..)| GroupUnitFailure {
                     unit_id,
                     reason: GroupUnitFailureReason::NoRoute,
                 }));
@@ -6965,12 +6969,12 @@ impl GameState {
                 .sort_unstable_by_key(|failure| failure.unit_id);
             return result;
         }
-        feasible.sort_unstable_by_key(|(unit_id, choices)| {
+        feasible.sort_unstable_by_key(|(unit_id, choices, ..)| {
             (Some(*unit_id) != lead, choices.len(), *unit_id)
         });
         let mut reserved: BTreeMap<MicroHexCoord, StackLoad> = BTreeMap::new();
         let mut accepted = Vec::new();
-        for (unit_id, choices) in feasible {
+        for (unit_id, choices, origin, hq) in feasible {
             let cost = self
                 .units
                 .get(&unit_id)
@@ -6989,7 +6993,7 @@ impl GameState {
                 .min_by_key(|(slot, arrival)| {
                     (
                         Some(unit_id) == lead && slot.coordinate != target,
-                        if kind.player() { slot.ring } else { 0 },
+                        kind.player().then(|| approach.rank(origin, hq, slot)),
                         *arrival,
                         slot.ring,
                         slot.coordinate,
@@ -14332,6 +14336,55 @@ mod combat_tests {
             panic!("attack result expected");
         };
         result
+    }
+
+    #[test]
+    fn player_order_immediate_contact_admission_is_transactional() {
+        let mut state = basic_state();
+        let id = UnitId::new(1);
+        let point = MicroHexCoord::new(0, 0);
+        let enemy_hq = MicroHexCoord::new(-1, 1);
+        state
+            .insert_unit(hq(3, FactionId::SideB, enemy_hq))
+            .unwrap();
+        let direct = |target| GameCommand::PlayerOrder {
+            unit_ids: vec![id],
+            target,
+            append: false,
+        };
+        state.apply_command(&direct(MicroHexCoord::new(0, -1)));
+        assert!(state.has_player_order(id));
+        let before = state.clone();
+        let CommandResult::GroupAreaAdvance(rejected) = state.apply_command(&direct(enemy_hq))
+        else {
+            panic!("contact")
+        };
+        assert!(rejected.assigned.is_empty());
+        assert_eq!(
+            rejected.unassigned[0].reason,
+            crate::GroupUnitFailureReason::ContactRejected(
+                AttackUnitFailureReason::NoHostileCombatParticipant
+            )
+        );
+        assert!(state == before);
+        let CommandResult::GroupAreaAdvance(result) = state.apply_command(&direct(point)) else {
+            panic!("attack")
+        };
+        assert_eq!(result.assigned.len(), 1);
+        let combat = state.engagement_for_unit(id).unwrap();
+        let before = state.clone();
+        let CommandResult::GroupAreaAdvance(rejected) = state.apply_command(&direct(enemy_hq))
+        else {
+            panic!("engaged")
+        };
+        assert_eq!(
+            rejected.unassigned[0].reason,
+            crate::GroupUnitFailureReason::AlreadyEngaged
+        );
+        assert!(before == state);
+        state.apply_command(&GameCommand::ResumePlan { unit_ids: vec![id] });
+        assert_eq!(state.engagement_for_unit(id), Some(combat));
+        state.validate_combat_indexes().unwrap();
     }
 
     #[test]
