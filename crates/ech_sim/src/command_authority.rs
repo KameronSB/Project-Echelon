@@ -50,6 +50,8 @@ impl GameCommand {
                     | Self::OrderFormationAdvance { .. }
                     | Self::PlayerFormationMarch { .. }
                     | Self::PlayerOrder { .. }
+                    | Self::PlayerMove { .. }
+                    | Self::PlayerAttack { .. }
                     | Self::ResumePlan { .. }
                     | Self::MarchFormations { .. }
             )
@@ -137,7 +139,13 @@ impl GameState {
                 };
         }
         match command {
-            GameCommand::PlayerOrder { unit_ids, .. } | GameCommand::ResumePlan { unit_ids } => {
+            GameCommand::PlayerOrder { unit_ids, .. }
+            | GameCommand::PlayerMove { unit_ids, .. }
+            | GameCommand::PlayerAttack {
+                attacker_ids: unit_ids,
+                ..
+            }
+            | GameCommand::ResumePlan { unit_ids } => {
                 return controller == Controller::Human
                     && !unit_ids.is_empty()
                     && unit_ids
@@ -455,10 +463,13 @@ impl GameState {
             | AppendMovementWaypoint { unit_id, .. }
             | ClearMovementPlan { unit_id } => owns(*unit_id),
             PlayerOrder { unit_ids, .. }
+            | PlayerMove { unit_ids, .. }
             | ResumePlan { unit_ids }
             | IssueGroupAreaAdvance { unit_ids, .. }
             | IssueGroupAreaMove { unit_ids, .. } => unit_ids.iter().all(|id| owns(*id)),
-            IssueAttackOrder { attacker_ids, .. } => attacker_ids.iter().all(|id| owns(*id)),
+            IssueAttackOrder { attacker_ids, .. } | PlayerAttack { attacker_ids, .. } => {
+                attacker_ids.iter().all(|id| owns(*id))
+            }
             // CancelCombat cancels the attack, not just one defending member.
             CancelCombat { combat_id } => self
                 .combat(*combat_id)

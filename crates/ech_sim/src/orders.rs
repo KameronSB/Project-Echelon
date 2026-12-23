@@ -319,6 +319,17 @@ pub enum GameCommand {
     ResumePlan {
         unit_ids: Vec<UnitId>,
     },
+    /// Move tool. Preserve singleton waypoints and group slots without initiating combat.
+    PlayerMove {
+        unit_ids: Vec<UnitId>,
+        target: MicroHexCoord,
+        append: bool,
+    },
+    /// Attack tool. Only admitted adjacent attackers acquire or renew a hold.
+    PlayerAttack {
+        attacker_ids: Vec<UnitId>,
+        target: MicroHexCoord,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -1101,6 +1112,21 @@ mod tests {
                 60,
                 GameCommand::ResumePlan {
                     unit_ids: ids.clone(),
+                },
+            ),
+            (
+                61,
+                GameCommand::PlayerMove {
+                    unit_ids: ids.clone(),
+                    target: MicroHexCoord::new(-2, 1),
+                    append: true,
+                },
+            ),
+            (
+                62,
+                GameCommand::PlayerAttack {
+                    attacker_ids: ids.clone(),
+                    target: MicroHexCoord::new(-1, 1),
                 },
             ),
         ];

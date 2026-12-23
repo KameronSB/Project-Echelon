@@ -148,6 +148,7 @@ impl GroupAreaMoveConfig {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum AttackOrderProvenance {
     Explicit,
+    Player,
     DestinationContact { unit_id: UnitId },
     CoordinatedOffensive { primary: UnitId },
 }
@@ -1996,7 +1997,10 @@ impl GameState {
                         crate::CommandHierarchyRejection::CountryAuthorityRequired,
                     ));
                 }
-                GameCommand::PlayerOrder { .. } | GameCommand::ResumePlan { .. } => {
+                GameCommand::PlayerOrder { .. }
+                | GameCommand::PlayerMove { .. }
+                | GameCommand::PlayerAttack { .. }
+                | GameCommand::ResumePlan { .. } => {
                     return CommandResult::HierarchyRejected(
                         crate::CommandHierarchyRejection::CountryAuthorityRequired,
                     );
@@ -2070,11 +2074,20 @@ impl GameState {
         }
         let result = self.apply_local_command(actor, command);
         self.relocation_manual_result(command, &result);
+        let direct = matches!(
+            command,
+            GameCommand::PlayerOrder { .. }
+                | GameCommand::PlayerMove { .. }
+                | GameCommand::PlayerAttack { .. }
+        );
+        if direct {
+            self.retain_player_orders(&result);
+        }
         self.note_mission_player_override(&result);
         self.encounter_manual_result(&result);
         // A direct order temporarily masks the existing participant snapshot.
         // Permanent removal here would prevent Resume plan from rejoining it.
-        if !matches!(command, GameCommand::PlayerOrder { .. }) {
+        if !direct {
             self.frontline_objective_manual_result(&result);
         }
         self.frontline_objective_operation_result(command, &result);
@@ -2466,6 +2479,27 @@ impl GameState {
                 append,
             } => self.player_order(unit_ids, *target, *append),
             GameCommand::ResumePlan { unit_ids } => self.resume_plan(unit_ids),
+            GameCommand::PlayerMove {
+                unit_ids,
+                target,
+                append,
+            } => match unit_ids.as_slice() {
+                [id] => self.direct_movement(*id, *target, *append),
+                _ => CommandResult::GroupAreaMove(self.issue_group_area_order(
+                    unit_ids,
+                    *target,
+                    *append,
+                    GroupOrderKind::Move,
+                )),
+            },
+            GameCommand::PlayerAttack {
+                attacker_ids,
+                target,
+            } => CommandResult::AttackOrder(self.issue_attack_order(
+                attacker_ids,
+                *target,
+                AttackOrderProvenance::Player,
+            )),
             GameCommand::IssueGroupAreaAdvance {
                 unit_ids,
                 target,
@@ -2479,18 +2513,7 @@ impl GameState {
             GameCommand::ReplaceMovementPlan {
                 unit_id,
                 destination,
-            } => {
-                let result = self.replace_movement_plan(
-                    *unit_id,
-                    *destination,
-                    UnitEntryCause::OrdinaryMovement,
-                    MovementPlanSource::Direct,
-                );
-                if matches!(result, CommandResult::MovementPlanReplaced { .. }) {
-                    self.note_manual_headquarters_destination(*unit_id, *destination);
-                }
-                result
-            }
+            } => self.direct_movement(*unit_id, *destination, false),
             GameCommand::ReplaceLocalMovementPlan {
                 unit_id,
                 destination,
@@ -2510,18 +2533,7 @@ impl GameState {
             GameCommand::AppendMovementWaypoint {
                 unit_id,
                 destination,
-            } => {
-                let result = self.append_movement_waypoint(
-                    *unit_id,
-                    *destination,
-                    UnitEntryCause::OrdinaryMovement,
-                    MovementPlanSource::Direct,
-                );
-                if matches!(result, CommandResult::MovementWaypointAppended { .. }) {
-                    self.note_manual_headquarters_destination(*unit_id, *destination);
-                }
-                result
-            }
+            } => self.direct_movement(*unit_id, *destination, true),
             GameCommand::ClearMovementPlan { unit_id } => self.clear_movement_plan(*unit_id),
             GameCommand::IssueGroupAreaMove {
                 unit_ids,
@@ -5936,7 +5948,6 @@ impl GameState {
         provenance: AttackOrderProvenance,
     ) -> AttackOrderResult {
         let command_sequence = self.next_combat_command_sequence;
-        self.next_combat_command_sequence = self.next_combat_command_sequence.saturating_add(1);
         let mut attacker_ids = submitted.to_vec();
         attacker_ids.sort_unstable();
         attacker_ids.dedup();
@@ -6055,7 +6066,13 @@ impl GameState {
                 .map(CombatParticipant::unit_id)
                 .collect();
         }
-        if new_attackers.is_empty() || defenders.is_empty() {
+        let rejected = new_attackers.is_empty() || defenders.is_empty();
+        // Preserve legacy replay sequencing. A rejected player tool gesture
+        // must leave the paused simulation unchanged.
+        if !rejected || provenance != AttackOrderProvenance::Player {
+            self.next_combat_command_sequence = command_sequence.saturating_add(1);
+        }
+        if rejected {
             if defenders.is_empty() {
                 rejected_attackers.extend(new_attackers.drain(..).map(|participant| {
                     AttackUnitFailure {
@@ -7305,6 +7322,29 @@ impl GameState {
                 }
             }
         }
+    }
+
+    fn direct_movement(
+        &mut self,
+        unit_id: UnitId,
+        destination: MicroHexCoord,
+        append: bool,
+    ) -> CommandResult {
+        let cause = UnitEntryCause::OrdinaryMovement;
+        let source = MovementPlanSource::Direct;
+        let result = if append {
+            self.append_movement_waypoint(unit_id, destination, cause, source)
+        } else {
+            self.replace_movement_plan(unit_id, destination, cause, source)
+        };
+        if matches!(
+            result,
+            CommandResult::MovementPlanReplaced { .. }
+                | CommandResult::MovementWaypointAppended { .. }
+        ) {
+            self.note_manual_headquarters_destination(unit_id, destination);
+        }
+        result
     }
 
     fn append_movement_waypoint(
@@ -13460,6 +13500,52 @@ mod destination_intent_tests {
     }
 
     #[test]
+    fn player_order_move_tool_keeps_singleton_waypoints_and_cannot_attack() {
+        let mut state = friendly_line(4);
+        let id = UnitId::new(1);
+        state
+            .insert_unit(battalion(1, FactionId::SideA, MicroHexCoord::new(0, 0)))
+            .unwrap();
+        add_enemy(&mut state, 2, MicroHexCoord::new(1, 0));
+        let move_to = |q, append| GameCommand::PlayerMove {
+            unit_ids: vec![id],
+            target: MicroHexCoord::new(q, 0),
+            append,
+        };
+        let before = state.clone();
+        state.apply_command(&move_to(1, false));
+        assert!(state == before);
+        assert!(!state.has_player_order(id));
+        assert!(state.combats().next().is_none());
+        let mut state = friendly_line(4);
+        state
+            .insert_unit(battalion(1, FactionId::SideA, MicroHexCoord::new(0, 0)))
+            .unwrap();
+        assert!(matches!(
+            state.apply_command(&move_to(1, false)),
+            CommandResult::MovementPlanReplaced { .. }
+        ));
+        assert!(state.has_player_order(id));
+        assert!(matches!(
+            state.apply_command(&move_to(3, true)),
+            CommandResult::MovementWaypointAppended {
+                waypoint_count: 2,
+                ..
+            }
+        ));
+        let before = state.clone();
+        state.apply_command(&move_to(3, true));
+        state.apply_command(&move_to(-10, false));
+        assert!(state == before);
+        state.advance_ticks(100);
+        assert_eq!(state.unit(id).unwrap().position(), MicroHexCoord::new(3, 0));
+        assert!(state.has_player_order(id));
+        assert!(state.destination_intent(id).is_none());
+        state.apply_command(&GameCommand::ResumePlan { unit_ids: vec![id] });
+        assert!(!state.has_player_order(id));
+    }
+
+    #[test]
     fn player_order_only_an_admitted_march_supersedes_failed_manual_contact() {
         let id = UnitId::new(1);
         let origin = MicroHexCoord::new(1, 0);
@@ -14416,6 +14502,57 @@ mod combat_tests {
             panic!("attack result expected");
         };
         result
+    }
+
+    #[test]
+    fn player_order_attack_tool_holds_active_and_reserve_only_after_admission() {
+        let mut state = basic_state();
+        state.combat_rules.maximum_active_attackers_per_axis = crate::ParticipationCapacity::new(1);
+        state
+            .insert_unit(unit(3, FactionId::SideA, MicroHexCoord::new(-1, 0)))
+            .unwrap();
+        state
+            .insert_unit(unit(4, FactionId::SideA, MicroHexCoord::new(2, -1)))
+            .unwrap();
+        let distant = UnitId::new(4);
+        assert!(matches!(
+            state.apply_command(&GameCommand::ReplaceMovementPlan {
+                unit_id: distant,
+                destination: MicroHexCoord::new(1, 0),
+            }),
+            CommandResult::MovementPlanReplaced { .. }
+        ));
+        let before = state.clone();
+        let target = MicroHexCoord::new(0, 0);
+        let attack = |attacker_ids| GameCommand::PlayerAttack {
+            attacker_ids,
+            target,
+        };
+        state.apply_command(&attack(vec![distant]));
+        assert!(state == before);
+        let active = UnitId::new(1);
+        let reserve = UnitId::new(3);
+        let CommandResult::AttackOrder(result) =
+            state.apply_command(&attack(vec![reserve, distant, active]))
+        else {
+            panic!("attack result expected")
+        };
+        assert_eq!(result.status, AttackOrderStatus::PartiallyCreated);
+        assert_eq!(result.accepted_active, [active]);
+        assert_eq!(result.accepted_reserve, [reserve]);
+        assert_eq!(state.order(distant), before.order(distant));
+        assert!(!state.has_player_order(distant));
+        assert!(!state.has_player_order(UnitId::new(2)));
+        assert!(state.has_player_order(active) && state.has_player_order(reserve));
+        let combat_id = result.combat_id.unwrap();
+        state.apply_command(&GameCommand::CancelCombat { combat_id });
+        state.advance_one_tick();
+        assert!(state.has_player_order(active) && state.has_player_order(reserve));
+        state.apply_command(&GameCommand::ResumePlan {
+            unit_ids: vec![active],
+        });
+        assert!(!state.has_player_order(active) && state.has_player_order(reserve));
+        state.validate_combat_indexes().unwrap();
     }
 
     #[test]

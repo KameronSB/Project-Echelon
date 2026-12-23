@@ -99,28 +99,57 @@ impl GameState {
             GroupOrderKind::PlayerAdvance
         };
         let result = self.allocate_group_order(ids, target, append, kind, true);
-        for assignment in &result.assigned {
-            // A peaceful march has no new contact intent. Supersede only
-            // terminal manual failure evidence, never an offensive latch or
-            // a live queue extended by Shift.
-            if friendly
-                && let Some(intent) = self.destination_intents.get_mut(&assignment.unit_id)
-                && matches!(
-                    intent.source(),
-                    DestinationIntentSource::Direct | DestinationIntentSource::GroupArea
-                )
-                && matches!(intent.status(), DestinationIntentStatus::Failed { .. })
-            {
-                intent.cancel(DestinationIntentCancellationReason::ReplacedByMovement);
-            }
-            if self.player_orders.insert(assignment.unit_id) {
-                self.player_control_changed(assignment.unit_id);
-            }
-        }
         if friendly {
             CommandResult::GroupAreaMove(result)
         } else {
             CommandResult::GroupAreaAdvance(result)
+        }
+    }
+
+    /// Use the published admission, never the submitted selection. In particular,
+    /// defenders and rejected attackers do not acquire a player hold.
+    pub(super) fn retain_player_orders(&mut self, result: &CommandResult) {
+        use DestinationIntentCancellationReason::{ReplacedByAttack, ReplacedByMovement};
+        match result {
+            CommandResult::MovementPlanReplaced { unit_id, .. }
+            | CommandResult::MovementWaypointAppended { unit_id, .. } => {
+                self.retain_player_order(*unit_id, Some(ReplacedByMovement));
+            }
+            CommandResult::GroupAreaMove(group) | CommandResult::GroupAreaAdvance(group) => {
+                let replaced =
+                    matches!(result, CommandResult::GroupAreaMove(_)).then_some(ReplacedByMovement);
+                for assignment in &group.assigned {
+                    self.retain_player_order(assignment.unit_id, replaced);
+                }
+            }
+            CommandResult::AttackOrder(attack) => {
+                for id in attack.accepted_attackers() {
+                    self.retain_player_order(id, Some(ReplacedByAttack));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn retain_player_order(
+        &mut self,
+        id: UnitId,
+        replacement: Option<DestinationIntentCancellationReason>,
+    ) {
+        // Supersede only a previous manual failure. Preserve offensive latches,
+        // live waypoint queues and the outcome of a new contact attempt.
+        if let Some(reason) = replacement
+            && let Some(intent) = self.destination_intents.get_mut(&id)
+            && matches!(
+                intent.source(),
+                DestinationIntentSource::Direct | DestinationIntentSource::GroupArea
+            )
+            && matches!(intent.status(), DestinationIntentStatus::Failed { .. })
+        {
+            intent.cancel(reason);
+        }
+        if self.player_orders.insert(id) {
+            self.player_control_changed(id);
         }
     }
 

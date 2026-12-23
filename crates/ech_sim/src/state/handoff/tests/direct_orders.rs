@@ -223,6 +223,60 @@ fn order(unit_ids: Vec<UnitId>, q: i32, r: i32, append: bool) -> GameCommand {
 }
 
 #[test]
+fn player_order_tools_require_country_and_group_move_holds_survive_reload() {
+    let mut s = fixture();
+    let country = actor(&s);
+    let other = s.unique_country_for_faction(SIDE.opposite()).unwrap();
+    let ids = s.player_order_units(FormationId::new(110));
+    let target = MicroHexCoord::new(-3, 4);
+    let movement = GameCommand::PlayerMove {
+        unit_ids: ids.clone(),
+        target,
+        append: false,
+    };
+    let attack = GameCommand::PlayerAttack {
+        attacker_ids: ids.clone(),
+        target,
+    };
+    let mut legacy = s.clone();
+    for command in [&movement, &attack] {
+        assert!(command.requires_country_authority());
+        assert!(s.command_belongs_to_country(country, command));
+        assert!(s.apply_country_command(other, command).is_err());
+        assert!(s.apply_opponent_command(country, command).is_err());
+    }
+    assert!(s == legacy);
+    let result = issue(&mut s, movement);
+    assert_eq!(
+        result,
+        issue(
+            &mut legacy,
+            GameCommand::IssueGroupAreaMove {
+                unit_ids: ids.clone(),
+                target,
+                append: false,
+            }
+        )
+    );
+    let CommandResult::GroupAreaMove(group) = result else {
+        panic!("move receipt expected")
+    };
+    assert!(!group.assigned.is_empty());
+    assert!(ids.iter().all(|id| !legacy.has_player_order(*id)));
+    let mut s = reload(&s);
+    s.advance_ticks(100);
+    for id in ids {
+        assert_eq!(
+            s.has_player_order(id),
+            group.assigned.iter().any(|a| a.unit_id == id)
+        );
+    }
+    assert_eq!(s.front_line_orders().count(), 0);
+    assert_eq!(s.offensive_plans().count(), 0);
+    reload(&s);
+}
+
+#[test]
 fn player_order_reserve_redirect_and_shift_do_not_inherit_automation() {
     let mut s = fixture();
     let (_, corps) = army(&mut s, &[110, 130]);
