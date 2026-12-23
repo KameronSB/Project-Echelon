@@ -1077,6 +1077,51 @@ mod tests {
     use super::*;
 
     #[test]
+    fn player_order_binary_variants_follow_existing_commands() {
+        // bincode uses declaration order. Pin the previous tail as well as
+        // the appended commands so older command streams cannot be shifted.
+        let ids = vec![UnitId::new(7)];
+        let commands = [
+            (
+                58_u32,
+                GameCommand::FormArmyGroup {
+                    issuing_faction: FactionId::SideA,
+                    subordinate_formations: vec![FormationId::new(1)],
+                },
+            ),
+            (
+                59,
+                GameCommand::PlayerOrder {
+                    unit_ids: ids.clone(),
+                    target: MicroHexCoord::new(-1, 2),
+                    append: true,
+                },
+            ),
+            (
+                60,
+                GameCommand::ResumePlan {
+                    unit_ids: ids.clone(),
+                },
+            ),
+        ];
+        for (index, command) in commands {
+            let bytes = bincode::serialize(&command).unwrap();
+            assert_eq!(&bytes[..4], &index.to_le_bytes());
+            assert_eq!(
+                bincode::deserialize::<GameCommand>(&bytes).unwrap(),
+                command
+            );
+        }
+        let result = CommandResult::PlanResumed { unit_ids: ids };
+        let bytes = bincode::serialize(&result).unwrap();
+        assert_eq!(&bytes[..4], &41_u32.to_le_bytes());
+        assert_eq!(
+            bincode::deserialize::<CommandResult>(&bytes).unwrap(),
+            result
+        );
+    }
+
+    #[test]
     fn destination_intent_retains_ordered_geographic_destinations() {
         let first = MicroHexCoord::new(1, -1);
         let second = MicroHexCoord::new(3, -2);

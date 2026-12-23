@@ -380,10 +380,10 @@ impl GameState {
         if self
             .player_orders
             .iter()
-            .any(|id| !self.unit(*id).is_some_and(Unit::is_on_map))
+            .any(|id| !self.player_control_valid(*id))
         {
             return Err(invalid(
-                "manual control references a missing or defeated unit",
+                "manual control references a missing, defeated or automatically moving unit",
             ));
         }
         for (name, len) in [

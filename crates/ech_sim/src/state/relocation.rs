@@ -400,6 +400,11 @@ impl GameState {
                 if self.engagement_for_unit(id).is_some() {
                     return Err(RelocationRejection::EngagedParticipant(id));
                 }
+                if self.has_player_order(id) {
+                    return Err(RelocationRejection::WithdrawalRequired(format!(
+                        "Select unit {id} and choose Resume plan before relocating this formation."
+                    )));
+                }
                 if !unit.may_manoeuvre()
                     || unit.disposition() != UnitDisposition::Active
                     || unit.strength().value() == 0

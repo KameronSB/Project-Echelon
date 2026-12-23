@@ -111,12 +111,34 @@ impl GameState {
         }
     }
 
+    /// A paused/resumed order cannot own another executor's live work.
+    /// Read records directly because load validation precedes index reconstruction.
+    pub(super) fn player_control_valid(&self, id: UnitId) -> bool {
+        self.unit(id).is_some_and(Unit::is_on_map)
+            && self.relocation_owner(id).is_none()
+            && self.order(id).is_none_or(|order| {
+                !order.status().is_active()
+                    || matches!(
+                        order.source(),
+                        MovementPlanSource::Direct | MovementPlanSource::GroupArea
+                    )
+            })
+            && self.destination_intent(id).is_none_or(|intent| {
+                !intent.status().is_active()
+                    || matches!(
+                        intent.source(),
+                        DestinationIntentSource::Direct | DestinationIntentSource::GroupArea
+                    )
+            })
+    }
+
     pub(super) fn resume_plan(&mut self, ids: &[UnitId]) -> CommandResult {
         let mut unit_ids = Vec::new();
         for id in ids.iter().copied().collect::<BTreeSet<_>>() {
-            if !self.player_orders.remove(&id) {
+            if !self.has_player_order(id) || !self.player_control_valid(id) {
                 continue;
             }
+            self.player_orders.remove(&id);
             // Release future waypoints, never withdraw participants from a live battle.
             if self.has_active_destination_intent(id)
                 || self.active_movement_order_ids.contains(&id)
@@ -143,9 +165,7 @@ impl GameState {
         }
         self.mark_assigned_front_line_pending(unit);
         // A designated reserve may stage without an assigned frontline.
-        if let Some(id) = self.command.reserve_by_unit.get(&unit) {
-            self.command.reserve_pending.insert(*id);
-        }
+        self.note_command_unit_changes(&[unit]);
         if let Some(source) = self.front_line_assignment_by_unit.get(&unit).copied() {
             self.wake_defensive_source(source);
         }

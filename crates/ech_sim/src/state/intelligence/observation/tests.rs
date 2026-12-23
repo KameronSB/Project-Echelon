@@ -86,6 +86,37 @@ fn intelligence_observation_is_passive_faction_scoped_and_cycle_based() {
 }
 
 #[test]
+fn player_order_stationary_resume_notifies_assisted_commander_immediately() {
+    let mut state = free_play();
+    assist(&mut state, DIVISION);
+    let id = UnitId::new(1001);
+    let report = |s: &GameState| s.observe_command(SIDE, DIVISION).unwrap().manual_orders;
+    let result = issue(
+        &mut state,
+        GameCommand::PlayerOrder {
+            unit_ids: vec![id],
+            target: MicroHexCoord::new(-3, -2),
+            append: false,
+        },
+    );
+    assert!(state.has_player_order(id), "{result:?}");
+    state.advance_ticks(40);
+    assert!(!state.order(id).unwrap().status().is_active());
+    assert_eq!(report(&state), 1);
+    let old = state.clone();
+    let resume = GameCommand::ResumePlan { unit_ids: vec![id] };
+    let opponent = state.unique_country_for_faction(SIDE.opposite()).unwrap();
+    assert!(state.apply_country_command(opponent, &resume).is_err());
+    assert!(state == old);
+    assert_eq!(
+        issue(&mut state, resume),
+        CommandResult::PlanResumed { unit_ids: vec![id] }
+    );
+    assert_eq!(report(&state), 0);
+    state.validate_intelligence_observations().unwrap();
+}
+
+#[test]
 fn intelligence_observation_tracks_effective_loans_and_expiry_once() {
     let mut state = free_play();
     let host = FormationId::new(112);
