@@ -54,6 +54,11 @@ impl GameState {
                 changed.extend(group.assigned.iter().map(|a| a.unit_id));
                 None
             }
+            CommandResult::PlanResumed { unit_ids } => {
+                // A stationary hold changes availability without producing a movement tick.
+                changed.extend(unit_ids);
+                None
+            }
             CommandResult::AttackOrder(attack) => {
                 changed.extend(attack.accepted_attackers());
                 if !changed.is_empty() {

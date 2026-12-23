@@ -20,6 +20,8 @@ use std::path::PathBuf;
 #[cfg(test)]
 #[path = "scenario_browser_tests.rs"]
 mod browser_tests;
+#[path = "guided.rs"]
+pub(crate) mod guided;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Scenario {
@@ -171,6 +173,7 @@ pub(crate) enum Action {
     Back,
     Start(Scenario),
     Review(Review),
+    GuidedReview(Review),
     SelectReview(Review),
     ReviewCategory(crate::scenario_catalogue::reviews::Category),
     ReviewSearch,
@@ -474,6 +477,7 @@ impl Plugin for SessionPlugin {
         )
         .add_systems(Last, transition)
         .add_plugins(crate::overview::OverviewPlugin);
+        guided::install(app);
         if let Some(directory) = std::env::var_os("ECH_MARCH_REVIEW_CAPTURE") {
             app.insert_resource(bevy::winit::WinitSettings::continuous())
                 .insert_resource(ReviewCapture {
@@ -481,7 +485,9 @@ impl Plugin for SessionPlugin {
                     frame: 0,
                 })
                 .add_systems(Last, march_review_probe.after(transition));
-        } else if let Some(directory) = std::env::var_os("ECH_REVIEW_BROWSER_CAPTURE") {
+        } else if let Some(directory) = std::env::var_os("ECH_REVIEW_BROWSER_CAPTURE")
+            .or_else(|| std::env::var_os("ECH_GUIDED_CAPTURE"))
+        {
             app.insert_resource(bevy::winit::WinitSettings::continuous())
                 .insert_resource(ReviewCapture {
                     directory: directory.into(),
@@ -937,6 +943,7 @@ fn clear_battle(world: &mut World) {
     }
     world.insert_resource(ImportedTerrain::default());
     world.insert_resource(ActiveReview::default());
+    world.remove_resource::<guided::Guide>();
     world.insert_resource(V3PlayablePresentation::default());
     world.insert_resource(SimulationResource::new(ech_sim::GameState::new(
         ech_core::MicroHexMap::new(),
@@ -1182,6 +1189,7 @@ fn finish_load(
     choice: Scenario,
     result: Result<(SimulationResource, Option<ImportedMap>), String>,
 ) {
+    let guided = world.remove_resource::<guided::Requested>();
     let mut review = world
         .get_resource_mut::<ScenarioBrowser>()
         .and_then(|mut b| b.review.take());
@@ -1239,6 +1247,11 @@ fn finish_load(
                 focus_strength_review(world, owner);
             } else if let Some(start) = review {
                 focus_frontage_review(world, start.key);
+            }
+            if let Some(request) = guided
+                && Some(request.0) == review
+            {
+                guided::start(world, request.0);
             }
             world.resource_mut::<Session>().phase = Phase::Playing;
             world.resource_mut::<Session>().active = Some(choice);
@@ -1882,13 +1895,15 @@ pub(crate) fn interact(world: &mut World) {
                     world.resource_mut::<Session>().dirty = true;
                 }
             }
-            (Phase::Browsing, Action::Start(_) | Action::Review(_)) => {
+            (Phase::Browsing, Action::Start(_) | Action::Review(_) | Action::GuidedReview(_)) => {
                 let browser = world.resource::<ScenarioBrowser>();
                 let (choice, review) = match action {
                     Action::Start(choice) if browser.selected == Some(choice) => (choice, None),
-                    Action::Review(start)
+                    Action::Review(start) | Action::GuidedReview(start)
                         if browser.group == ScenarioGroup::Review
-                            && browser.reviews.selected == Some(start) =>
+                            && browser.reviews.selected == Some(start)
+                            && (!matches!(action, Action::GuidedReview(_))
+                                || guided::supports(start)) =>
                     {
                         (Scenario::ItalyFreePlay, Some(start))
                     }
@@ -1902,6 +1917,11 @@ pub(crate) fn interact(world: &mut World) {
                     continue;
                 }
                 world.resource_mut::<ScenarioBrowser>().review = review;
+                if let Action::GuidedReview(start) = action {
+                    world.insert_resource(guided::Requested(start));
+                } else {
+                    world.remove_resource::<guided::Requested>();
+                }
                 let mut s = world.resource_mut::<Session>();
                 s.phase = if s.active.is_some() {
                     Phase::Replace(choice)
@@ -1918,6 +1938,7 @@ pub(crate) fn interact(world: &mut World) {
                 s.dirty = true;
             }
             (Phase::Replace(_), Action::Cancel) => {
+                world.remove_resource::<guided::Requested>();
                 world.resource_mut::<ScenarioBrowser>().review = None;
                 let mut s = world.resource_mut::<Session>();
                 s.phase = Phase::Browsing;
@@ -1987,7 +2008,7 @@ pub(crate) fn interact(world: &mut World) {
 fn primary_action(action: Action, playing: bool) -> bool {
     matches!(
         action,
-        Action::Start(_) | Action::Review(_) | Action::Cancel
+        Action::Start(_) | Action::GuidedReview(_) | Action::Review(_) | Action::Cancel
     ) || (!playing && action == Action::Scenarios)
 }
 
@@ -2335,9 +2356,12 @@ fn rebuild_ui(world: &mut World) {
     let mut current_row = None;
     for (label, action) in buttons {
         let enabled = match action {
-            Action::Review(_) => world.resource::<ScenarioCatalogue>().0.iter().any(|entry| {
-                entry.definition.scenario == Scenario::ItalyFreePlay && entry.availability.is_ok()
-            }),
+            Action::Review(_) | Action::GuidedReview(_) => {
+                world.resource::<ScenarioCatalogue>().0.iter().any(|entry| {
+                    entry.definition.scenario == Scenario::ItalyFreePlay
+                        && entry.availability.is_ok()
+                })
+            }
             Action::Start(choice) => {
                 world
                     .get_resource::<ScenarioBrowser>()
@@ -2400,9 +2424,10 @@ fn rebuild_ui(world: &mut World) {
             let group = match action {
                 Action::ReviewCategory(_) => BrowserRow::ReviewCategory,
                 Action::SelectReview(_) | Action::BrowseBattleGroups => BrowserRow::ReviewRows,
-                Action::Review(_) | Action::ReviewSearch | Action::ClearReviewSearch => {
-                    BrowserRow::ReviewControls
-                }
+                Action::Review(_)
+                | Action::GuidedReview(_)
+                | Action::ReviewSearch
+                | Action::ClearReviewSearch => BrowserRow::ReviewControls,
                 Action::SelectScenario(_) => BrowserRow::Scenarios,
                 Action::ChooseFaction(_) => BrowserRow::Countries,
                 Action::ChooseOpponent(_) => BrowserRow::Opponent,
@@ -2576,6 +2601,10 @@ struct ReviewBrowserProbe {
     attempts: u16,
     pointer: Option<Vec2>,
     click: bool,
+    gesture: Option<(MouseButton, guided::Edge)>,
+    guided: bool,
+    opening_fronts: Vec<ech_sim::FrontLineOrderId>,
+    guided_frames: u8,
     wheel: f32,
     text: Option<&'static str>,
     key: Option<KeyCode>,
@@ -2618,6 +2647,16 @@ fn review_browser_probe_input(world: &mut World) {
         world
             .resource_mut::<ButtonInput<MouseButton>>()
             .press(MouseButton::Left);
+    }
+    if let Some((button, edge)) = world.resource_mut::<ReviewBrowserProbe>().gesture.take() {
+        let mut mouse = world.resource_mut::<ButtonInput<MouseButton>>();
+        mouse.press(button);
+        if !matches!(edge, guided::Edge::Down) {
+            mouse.clear();
+            if matches!(edge, guided::Edge::Up) {
+                mouse.release(button);
+            }
+        }
     }
     world
         .resource_mut::<bevy::input::mouse::AccumulatedMouseScroll>()
@@ -2672,6 +2711,12 @@ fn review_probe_click(world: &mut World, action: Action) -> bool {
 fn review_browser_probe(world: &mut World) {
     let mut capture = world.resource_mut::<ReviewCapture>();
     capture.frame += 1;
+    if capture.frame == 1 {
+        std::fs::create_dir_all(&capture.directory).expect("browser capture directory");
+        world.resource_mut::<ReviewBrowserProbe>().guided =
+            std::env::var_os("ECH_GUIDED_CAPTURE").is_some();
+        return;
+    }
     if capture.frame < 25 {
         return;
     }
@@ -2684,7 +2729,12 @@ fn review_browser_probe(world: &mut World) {
         }
         run.attempts += 1;
         assert!(
-            run.attempts < 160,
+            run.attempts
+                < if run.guided && matches!(run.step, 14 | 29) {
+                    2400
+                } else {
+                    160
+                },
             "browser pointer step {} unavailable",
             run.step
         );
@@ -2693,6 +2743,9 @@ fn review_browser_probe(world: &mut World) {
     let milan = Review::from_launch("milan", ech_sim::FactionId::SideA, false).unwrap();
     use crate::scenario_catalogue::reviews::Category;
     let success = match step {
+        6.. if world.resource::<ReviewBrowserProbe>().guided => {
+            guided::smoke(world, step, &directory)
+        }
         0 => review_probe_click(world, Action::Scenarios),
         1 => review_probe_click(world, Action::Group(ScenarioGroup::DeveloperLegacy)),
         2 => review_probe_click(world, Action::Group(ScenarioGroup::Review)),
@@ -2774,7 +2827,15 @@ fn review_browser_probe(world: &mut World) {
         let mut run = world.resource_mut::<ReviewBrowserProbe>();
         run.step += 1;
         run.attempts = 0;
-        run.settle = 8;
+        run.settle = if run
+            .gesture
+            .is_some_and(|(_, edge)| !matches!(edge, guided::Edge::Up))
+            || (run.guided && run.step == 22)
+        {
+            0
+        } else {
+            8
+        };
     }
 }
 fn native_probe(world: &mut World) {

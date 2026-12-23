@@ -143,6 +143,49 @@ fn admit(state: &mut GameState) -> RelocationPlanId {
 }
 
 #[test]
+fn player_order_legacy_relocation_rechecks_manual_holds_before_installation() {
+    let mut state = fixture(FormationKind::Division, &[3, 3, 3], false);
+    let preview = state.preview_formation_relocation(request()).unwrap();
+    state.apply_command(&GameCommand::PlayerOrder {
+        unit_ids: vec![HQ],
+        target: MicroHexCoord::new(-7, 1),
+        append: false,
+    });
+    state.advance_ticks(40);
+    assert!(state.has_player_order(HQ));
+    let before = state.clone();
+    let result = state.apply_command(&GameCommand::RepositionFormation {
+        preview: Box::new(preview),
+    });
+    assert!(matches!(
+        result,
+        CommandResult::FormationRelocation(RelocationCommandResult::Rejected(
+            RelocationRejection::WithdrawalRequired(_)
+        ))
+    ));
+    assert!(state == before);
+    state.apply_command(&GameCommand::ResumePlan { unit_ids: vec![HQ] });
+    state.preview_formation_relocation(request()).unwrap();
+}
+
+#[test]
+fn player_order_invalid_ownership_cannot_cancel_relocation_on_resume() {
+    let mut state = fixture(FormationKind::Division, &[3, 3, 3], false);
+    let plan = admit(&mut state);
+    assert_eq!(state.relocation_owner(HQ), Some(plan));
+    state.player_orders.insert(HQ);
+    assert!(state.validate_persistence_bounds().is_err());
+    let before = state.clone();
+    assert_eq!(
+        state.apply_command(&GameCommand::ResumePlan { unit_ids: vec![HQ] }),
+        CommandResult::PlanResumed {
+            unit_ids: Vec::new()
+        }
+    );
+    assert!(state == before);
+}
+
+#[test]
 fn relocation_three_regiments_have_distinct_coherent_destinations_and_pure_determinism() {
     let state = fixture(FormationKind::Division, &[3, 3, 3], false);
     let before = state.clone();

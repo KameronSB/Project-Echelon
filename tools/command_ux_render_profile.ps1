@@ -5,10 +5,15 @@ param(
     [Parameter(Mandatory)] [string] $MapDirectory,
     [ValidateSet('manual','milan','dual','battle')] [string[]] $Cases = @('manual','milan','dual','battle'),
     [ValidateSet(0,1000,5000,10000,20000)] [int] $PhysicalUnits = 0,
+    [switch] $ScaleViews,
+    [switch] $AllowOtherGame,
+    [int[]] $IdleLauncherIds = @(),
     [switch] $RenderDiagnostics,
     [switch] $SampleTimeline
 )
 $ErrorActionPreference = 'Stop'
+if ($ScaleViews -and !$PhysicalUnits) { throw '-ScaleViews requires -PhysicalUnits.' }
+if ($ScaleViews) { $SampleTimeline = $true }
 if ($PhysicalUnits -and ($Cases.Count -ne 1 -or $Cases[0] -ne 'manual')) {
     throw 'Use the manual frame script alone for the synthetic scale roster.'
 }
@@ -27,22 +32,30 @@ $outputPath = (New-Item -ItemType Directory -Path $OutputDirectory -Force).FullN
     sampleTimeline = [bool]$SampleTimeline
     processor = $env:PROCESSOR_IDENTIFIER
     physicalUnits = $PhysicalUnits
+    scaleViews = [bool]$ScaleViews
+    coResidentGames = @(Get-Process -Name ech_app -ErrorAction SilentlyContinue | Select-Object Id,CPU,WorkingSet64,Responding)
+    idleLaunchers = @(Get-Process -Name cargo -ErrorAction SilentlyContinue | Where-Object Id -in $IdleLauncherIds | Select-Object Id,CPU)
     logicalProcessors = $env:NUMBER_OF_PROCESSORS
 } | ConvertTo-Json | Set-Content -Encoding UTF8 -LiteralPath (Join-Path $outputPath 'run.json')
 $memoryRows = [System.Collections.Generic.List[object]]::new()
 $environment = @{}
-$keys = @('ECH_TACTICAL_SCALE', 'ECH_V3_ASSET_DIR', 'ECH_TIMING_CAPTURE', 'ECH_TIMING_AUTOSTART', 'ECH_ROOM_FIXED_BENCH',
+$keys = @('ECH_TACTICAL_SCALE', 'ECH_SCALE_VIEWS', 'ECH_V3_ASSET_DIR', 'ECH_TIMING_CAPTURE', 'ECH_TIMING_AUTOSTART', 'ECH_ROOM_FIXED_BENCH',
     'ECH_TIMING_RENDER_DIAGNOSTICS', 'ECH_STACK_BATTLE_PROBE', 'ECH_FRONTAGE_REVIEW',
     'ECH_SAVE_DIRECTORY', 'ECH_HUD_PREFS_DIRECTORY', 'ECH_FREE_PLAY_OPPONENT', 'ECH_FREE_PLAY_SIDE', 'ECH_STRATEGIC_WIDTH')
 foreach ($key in $keys) { $environment[$key] = [Environment]::GetEnvironmentVariable($key, 'Process') }
 try {
     $env:ECH_V3_ASSET_DIR = $mapPath
+    $env:ECH_SCALE_VIEWS = if ($ScaleViews) { '1' } else { $null }
     $env:ECH_TACTICAL_SCALE = if ($PhysicalUnits) { "$PhysicalUnits" } else { $null }
     $env:ECH_FREE_PLAY_OPPONENT = $null
     $env:ECH_FREE_PLAY_SIDE = $null
     $env:ECH_STRATEGIC_WIDTH = '1920'
     foreach ($case in $Cases) {
-        if (Get-Process -Name @('cargo','rustc','ech_app',[IO.Path]::GetFileNameWithoutExtension($exePath)) -ErrorAction SilentlyContinue) {
+        $blockers = @('cargo','rustc',[IO.Path]::GetFileNameWithoutExtension($exePath))
+        if (!$AllowOtherGame) { $blockers += 'ech_app' }
+        if (Get-Process -Name $blockers -ErrorAction SilentlyContinue | Where-Object {
+            !($AllowOtherGame -and $_.ProcessName -eq 'cargo' -and $_.Id -in $IdleLauncherIds)
+        }) {
             throw 'Competing build or game process is running.'
         }
         $casePath = (New-Item -ItemType Directory -Path (Join-Path $outputPath $case)).FullName
@@ -76,6 +89,7 @@ try {
                     $cpuMilliseconds = [Math]::Max($cpuMilliseconds, $worker.TotalProcessorTime.TotalMilliseconds)
                     if ($SampleTimeline) {
                         $timeline.Add([pscustomobject]@{
+                            unixMillis = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
                             elapsedMilliseconds = $clock.ElapsedMilliseconds
                             workingBytes = $worker.WorkingSet64
                             privateBytes = $worker.PrivateMemorySize64
@@ -83,6 +97,7 @@ try {
                     }
                     $samples++
                 } catch { if (!$worker.HasExited) { throw } }
+                if ($ScaleViews -and $privateBytes -gt 10GB) { throw 'Scale capture exceeded 10 GiB private bytes.' }
                 if ($clock.Elapsed.TotalMinutes -gt 5) { throw "$case exceeded five minutes." }
             } until ($worker.WaitForExit(20))
             $worker.WaitForExit()

@@ -17,6 +17,7 @@ use crate::{
 
 #[path = "toolbar_icons.rs"]
 mod icons;
+mod manual;
 mod room;
 pub(crate) use room::{
     open_offensive, open_plan, open_reserves, phase_label, reserve_command, room_size,
@@ -321,6 +322,8 @@ pub(crate) enum ToolbarAction {
     Move,
     Attack,
     Halt,
+    SelectParent,
+    ResumePlan,
     SelectCombatUnits,
     SelectParticipants,
     SelectCommandedFormation,
@@ -544,9 +547,11 @@ impl ToolbarAction {
 
     const fn label(self) -> &'static str {
         match self {
-            Self::Move => "Move",
-            Self::Attack => "Attack",
+            Self::Move => "Move only",
+            Self::Attack => "Attack only",
             Self::Halt => "Halt",
+            Self::SelectParent => "Parent",
+            Self::ResumePlan => "Resume plan",
             Self::SelectCombatUnits => "Select combat units",
             Self::SelectParticipants => "Select participants",
             Self::SelectCommandedFormation => "Select formation",
@@ -643,6 +648,8 @@ impl ToolbarAction {
             Self::RemoveFromFront => Icon::SelectWaiting,
             Self::Attack => Icon::Aggressive,
             Self::Halt => Icon::Stop,
+            Self::SelectParent => Icon::Hierarchy,
+            Self::ResumePlan => Icon::Resume,
             Self::ConfirmFrontLine | Self::ConfirmOffensive => Icon::Confirm,
             Self::CancelFrontLine
             | Self::CancelOffensive
@@ -750,8 +757,12 @@ impl ToolbarAction {
             Self::AddObjective => {
                 "Attach a Hold or Capture and Hold objective to this formation frontline. Preview the exact target and explicitly confirm any ownership handoff."
             }
-            Self::Move => "Use explicit movement preview and move-only right-click orders.",
-            Self::Attack => "Use explicit attack preview and attack-only right-click orders.",
+            Self::Move => {
+                "Right-click for movement only. Shift queues a waypoint. The selected units hold on arrival until Resume plan. Click again to return to contextual orders."
+            }
+            Self::Attack => {
+                "Right-click an adjacent enemy to attack with eligible selected units. They stay under manual control until Resume plan. Click again for contextual orders."
+            }
             Self::Halt => {
                 "Clear active movement plans and advance destinations for the selected units."
             }
@@ -762,6 +773,12 @@ impl ToolbarAction {
                 "Select on-map battalions in this frontline deployment or offensive execution snapshot. An Army uses its delegated Corps, including active overrides. This leaves orders unchanged."
             }
             Self::SelectCommandedFormation => "Open the formation commanded by this HQ unit.",
+            Self::SelectParent => {
+                "Select the current operational parent. Repeat to step through Regiment, Division, Corps and Army. Shared commands are selected only once."
+            }
+            Self::ResumePlan => {
+                "Release manual orders and holds for this selection. Stop remaining waypoints and let existing duties resume. Battles continue."
+            }
             Self::FormArmy => {
                 "Form an Army, preserve selected Corps and create missing Corps using combat power and locality. The resulting structure appears in the command tree."
             }
@@ -901,7 +918,7 @@ impl ToolbarAction {
                 "Draw a connected friendly rear line or inspect the current withdrawal. Movement requires explicit execution."
             }
             Self::Relocate => {
-                "Right-click to march or advance; Shift-right queues. Ctrl-right a command portrait/HQ to change reporting, or a frontline to assign duty. U: Make independent. V: Leave Frontline. Relocate offers optional facing."
+                "Review a march with facing or an advanced tactical plan. For a manual order, simply right-click the map. Shift-right queues a waypoint."
             }
             Self::Organise => "Manage operational reporting lines or create new commands.",
             Self::Capture => {
@@ -1834,6 +1851,14 @@ fn update_toolbar_nodes(
         &front_line,
         offensive.as_deref(),
     );
+    let manual_ids = if matches!(
+        toolbar.context,
+        ToolbarContext::UnitSelection | ToolbarContext::FormationSelection
+    ) {
+        manual::controlled(&simulation, &units, &formations)
+    } else {
+        Vec::new()
+    };
     for (action, mut state, ui_enabled, mut visibility, mut colour, mut node) in &mut buttons {
         if hud.is_some() && action.in_roster() {
             continue;
@@ -1875,6 +1900,32 @@ fn update_toolbar_nodes(
                 &mut enabled,
                 &mut reason,
             );
+            if matches!(
+                toolbar.context,
+                ToolbarContext::UnitSelection | ToolbarContext::FormationSelection
+            ) {
+                if *action == ToolbarAction::SelectParent
+                    && commanded_formation(&simulation, &units).is_none()
+                    && let Some(parents) = manual::parents(simulation.state(), &units, &formations)
+                {
+                    shown = true;
+                    enabled = true;
+                    subject = Some(
+                        if let [id] = parents.as_slice()
+                            && let Some(record) = simulation.state().oob().formation(*id)
+                        {
+                            format!("Select {}", record.technical_label())
+                        } else {
+                            format!("Select {} commands", parents.len())
+                        },
+                    );
+                }
+                if *action == ToolbarAction::ResumePlan && !manual_ids.is_empty() {
+                    shown = true;
+                    enabled = true;
+                    subject = Some(format!("{} units under manual control.", manual_ids.len()));
+                }
+            }
             if shown && enabled && *action == ToolbarAction::SelectParticipants {
                 match &participants {
                     Ok(ids) => subject = Some(format!("Select {} on-map battalions.", ids.len())),
@@ -1907,6 +1958,12 @@ fn update_toolbar_nodes(
                     Some("No combat battalions are currently assigned to this formation.".into());
             }
         }
+        // A tool must remain dismissible if its last eligible attacker
+        // entered combat after the tool was selected.
+        if shown && *action == ToolbarAction::Attack && map_tool == ActiveMapTool::Attack {
+            enabled = true;
+            reason = None;
+        }
         *visibility = if shown {
             Visibility::Visible
         } else {
@@ -1919,6 +1976,8 @@ fn update_toolbar_nodes(
         }
         state.selected = shown
             && match action {
+                ToolbarAction::Move => map_tool == ActiveMapTool::Move,
+                ToolbarAction::Attack => map_tool == ActiveMapTool::Attack,
                 ToolbarAction::Draft(DraftAction::Mode(mode)) => {
                     front_line.authoring_mode() == *mode
                 }
@@ -2019,6 +2078,10 @@ fn update_toolbar_nodes(
                 )
             };
             let scoped = match toolbar.context {
+                ToolbarContext::UnitSelection | ToolbarContext::FormationSelection
+                    if !manual_ids.is_empty() && map_tool == ActiveMapTool::None => {
+                        manual::status(simulation.state(), &manual_ids)
+                    }
                 ToolbarContext::FrontLineDrawing | ToolbarContext::FrontLineEditing => {
                     let owner = front_line.draft_owner().and_then(|id| simulation.state().oob().formation(id))
                         .map_or("Formation", |record| record.technical_label());
@@ -2057,18 +2120,20 @@ fn update_toolbar_nodes(
                 }
                 ToolbarContext::CombatSelection => "Battle presentation controls".into(),
                 ToolbarContext::Hidden | ToolbarContext::FrontLineObjective => String::new(),
+                ToolbarContext::UnitSelection | ToolbarContext::FormationSelection if units.explicit_mixed(&formations) && map_tool == ActiveMapTool::None => {
+                    format!("{} commands + {} physical units | Right-click to move or attack", formations.iter().len(), units.units().len())
+                }
                 ToolbarContext::UnitSelection => direct_order_subject(&simulation, &units, map_tool),
                 ToolbarContext::FormationSelection if grouping => {
                     let eligible = units.units().is_empty()
                         && map_tool == ActiveMapTool::None
                         && formations.iter().all(|id| {
                             simulation.state().oob().formation(id).is_some_and(|record| {
-                                simulation.can_command_faction(record.faction())
-                                    && crate::relocation::begin_unavailable(Some(record), simulation.state()).is_none()
+                                record.is_active() && simulation.can_command_faction(record.faction())
                             })
                         });
                     if eligible {
-                        format!("{} commands · {} Bn | Right-click to assemble · Ctrl-right assign", formations.iter().len(), effective_battalions.unwrap_or(0))
+                        format!("{} commands · {} Bn | Right-click to move or attack · Ctrl-right assign", formations.iter().len(), effective_battalions.unwrap_or(0))
                     } else {
                         format!("Organise | {} formations · {} effective Bn · {} physical units selected", formations.iter().len(), effective_battalions.unwrap_or(0), units.units().len())
                     }
@@ -2084,11 +2149,7 @@ fn update_toolbar_nodes(
                         // explicit exceptions. Map commands address those IDs.
                         text.push_str(&format!("\nDirect map orders: {} selected physical units", units.units().len()));
                     } else if map_tool == ActiveMapTool::None {
-                        if let Some(reason) = crate::relocation::begin_unavailable(Some(record), simulation.state()) {
-                            text.push_str(&format!(" | {reason}"));
-                        } else {
-                            text.push_str(" | Right-click: march / advance");
-                        }
+                        text.push_str(" | Right-click to move or attack");
                     }
                     text
                 }),
@@ -2576,9 +2637,41 @@ fn handle_toolbar_buttons(
                 *input_mode = ActiveMapTool::None;
             }
 
-            ToolbarAction::Move => *input_mode = ActiveMapTool::Move,
-            ToolbarAction::Attack => *input_mode = ActiveMapTool::Attack,
+            ToolbarAction::Move | ToolbarAction::Attack => {
+                let requested = if *action == ToolbarAction::Move {
+                    ActiveMapTool::Move
+                } else {
+                    ActiveMapTool::Attack
+                };
+                *input_mode = if *input_mode == requested {
+                    ActiveMapTool::None
+                } else {
+                    requested
+                };
+            }
             ToolbarAction::Halt => queue_halt_commands(&simulation, &units, &mut queue),
+            ToolbarAction::SelectParent => {
+                if let Some(ids) = manual::parents(simulation.state(), &units, &formations) {
+                    formations.replace_commands(&ids, None);
+                    units.clear_units();
+                    units.set_selected(None);
+                    inspector.focus_formation();
+                    front_line.cancel();
+                    front_line.select_order(None);
+                    combat.close();
+                    toolbar.activate(ToolbarContext::FormationSelection);
+                    *input_mode = ActiveMapTool::None;
+                    feedback.set(format!("Selected {} parent commands.", ids.len()));
+                }
+            }
+            ToolbarAction::ResumePlan => {
+                let unit_ids = manual::controlled(&simulation, &units, &formations);
+                if !unit_ids.is_empty() {
+                    queue.push(GameCommand::ResumePlan { unit_ids });
+                    *input_mode = ActiveMapTool::None;
+                    feedback.set("Resume plan queued.");
+                }
+            }
             ToolbarAction::SelectCombatUnits | ToolbarAction::SelectParticipants => {
                 let roster = if *action == ToolbarAction::SelectParticipants {
                     room::operation_units(

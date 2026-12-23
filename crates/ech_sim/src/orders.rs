@@ -309,6 +309,27 @@ pub enum GameCommand {
         issuing_faction: FactionId,
         subordinate_formations: Vec<FormationId>,
     },
+    /// Direct march or advance over a stable selection. Accepted units hold until resumed.
+    PlayerOrder {
+        unit_ids: Vec<UnitId>,
+        target: MicroHexCoord,
+        append: bool,
+    },
+    /// Give routine automation back control of the selected units.
+    ResumePlan {
+        unit_ids: Vec<UnitId>,
+    },
+    /// Move tool. Preserve singleton waypoints and group slots without initiating combat.
+    PlayerMove {
+        unit_ids: Vec<UnitId>,
+        target: MicroHexCoord,
+        append: bool,
+    },
+    /// Attack tool. Only admitted adjacent attackers acquire or renew a hold.
+    PlayerAttack {
+        attacker_ids: Vec<UnitId>,
+        target: MicroHexCoord,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -323,6 +344,8 @@ pub enum GroupUnitFailureReason {
     AlreadyEngaged,
     InvalidTarget,
     GroupSizeLimitExceeded,
+    /// Existing work was retained because the first step could not enter combat.
+    ContactRejected(crate::AttackUnitFailureReason),
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -451,6 +474,10 @@ pub enum CommandResult {
     FrontageMission(crate::FrontageMissionResult),
     OffensiveRecovery(crate::OffensiveRecoveryResult),
     ArmyGroupFormation(crate::ArmyGroupFormationResult),
+    /// Only units whose manual protection was actually released.
+    PlanResumed {
+        unit_ids: Vec<UnitId>,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
@@ -1059,6 +1086,66 @@ pub type MovementOrder = MovementPlan;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn player_order_binary_variants_follow_existing_commands() {
+        // bincode uses declaration order. Pin the previous tail as well as
+        // the appended commands so older command streams cannot be shifted.
+        let ids = vec![UnitId::new(7)];
+        let commands = [
+            (
+                58_u32,
+                GameCommand::FormArmyGroup {
+                    issuing_faction: FactionId::SideA,
+                    subordinate_formations: vec![FormationId::new(1)],
+                },
+            ),
+            (
+                59,
+                GameCommand::PlayerOrder {
+                    unit_ids: ids.clone(),
+                    target: MicroHexCoord::new(-1, 2),
+                    append: true,
+                },
+            ),
+            (
+                60,
+                GameCommand::ResumePlan {
+                    unit_ids: ids.clone(),
+                },
+            ),
+            (
+                61,
+                GameCommand::PlayerMove {
+                    unit_ids: ids.clone(),
+                    target: MicroHexCoord::new(-2, 1),
+                    append: true,
+                },
+            ),
+            (
+                62,
+                GameCommand::PlayerAttack {
+                    attacker_ids: ids.clone(),
+                    target: MicroHexCoord::new(-1, 1),
+                },
+            ),
+        ];
+        for (index, command) in commands {
+            let bytes = bincode::serialize(&command).unwrap();
+            assert_eq!(&bytes[..4], &index.to_le_bytes());
+            assert_eq!(
+                bincode::deserialize::<GameCommand>(&bytes).unwrap(),
+                command
+            );
+        }
+        let result = CommandResult::PlanResumed { unit_ids: ids };
+        let bytes = bincode::serialize(&result).unwrap();
+        assert_eq!(&bytes[..4], &41_u32.to_le_bytes());
+        assert_eq!(
+            bincode::deserialize::<CommandResult>(&bytes).unwrap(),
+            result
+        );
+    }
 
     #[test]
     fn destination_intent_retains_ordered_geographic_destinations() {

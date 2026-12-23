@@ -39,6 +39,7 @@ struct Group {
     commands: Vec<FormationId>,
     primary: Option<FormationId>,
     command_focus: bool,
+    mixed: bool,
 }
 
 impl Group {
@@ -57,6 +58,7 @@ impl Group {
                 .collect(),
             primary: commands.and_then(FormationSelection::selected),
             command_focus: inspector.focus() == InspectorFocus::Formation,
+            mixed: commands.is_some_and(|ids| units.explicit_mixed(ids)),
         }
     }
 
@@ -113,6 +115,9 @@ impl Group {
         }
         if let Some(formations) = context.formations.as_deref_mut() {
             formations.replace_commands(&self.commands, self.primary);
+            if self.mixed {
+                units.mark_mixed(Some(formations));
+            }
         }
         if !self.commands.is_empty() && (self.command_focus || self.units.is_empty()) {
             inspector.focus_formation();

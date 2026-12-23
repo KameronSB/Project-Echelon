@@ -31,6 +31,10 @@ const INSPECT_PARENT: u8 = 38;
 #[path = "stability.rs"]
 mod stability;
 
+#[cfg(debug_assertions)]
+#[path = "authority.rs"]
+mod authority;
+
 #[derive(Resource)]
 struct MarchCapture {
     directory: PathBuf,
@@ -49,6 +53,10 @@ struct MarchCapture {
 }
 
 pub(in crate::counter_ui_probe) fn install_march(app: &mut App, directory: PathBuf) {
+    #[cfg(debug_assertions)]
+    if let Ok(mode) = std::env::var("ECH_AUTHORITY_GATE") {
+        return authority::install(app, directory, &mode);
+    }
     #[cfg(debug_assertions)]
     if let Ok(route) = std::env::var("ECH_STABILITY_ROUTE") {
         return stability::install(app, directory, &route);

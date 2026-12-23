@@ -26,9 +26,9 @@ pub(crate) use handoff::{InspectorHandoff, inspector_handoff, review_inspector_h
 pub(crate) use handoff::{operation_brief, physical_formation, resume_frontline_source};
 mod manager;
 mod rapid;
-pub(crate) use rapid::{CommandShortcut, overlap_open};
 #[cfg(debug_assertions)]
-pub(crate) use rapid::{TransferChoice, overlap_targets};
+pub(crate) use rapid::overlap_targets;
+pub(crate) use rapid::{CommandShortcut, TransferChoice, overlap_open};
 mod reinforcement;
 mod review;
 pub(crate) use manager::{
@@ -259,6 +259,17 @@ pub(crate) fn review_visible(world: &World) -> bool {
         (ui.manager.chooser.is_some() || ui.manager.review.is_some())
             && world.resource::<HudLayout>().visible(HudPanel::Assignment)
     })
+}
+
+/// Resolve the live review control without coupling guide steps to its text.
+pub(crate) fn assignment_confirmation(world: &mut World) -> Option<Entity> {
+    world
+        .query::<(Entity, &Action, &InheritedVisibility)>()
+        .iter(world)
+        .find_map(|(entity, action, visible)| {
+            (*action == Action::Manage(manager::Control::Confirm) && visible.get())
+                .then_some(entity)
+        })
 }
 
 pub(crate) fn reset_controlled_faction(world: &mut World) {

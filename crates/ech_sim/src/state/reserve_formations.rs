@@ -538,6 +538,12 @@ impl GameState {
             .insert(reserve.formation, cells);
     }
 
+    /// Whether any reserve formation can produce independent deployment changes.
+    #[must_use]
+    pub fn has_formation_reserves(&self) -> bool {
+        !self.command.reserves.is_empty()
+    }
+
     pub fn reserve_formation(&self, formation: FormationId) -> Option<&ReserveFormation> {
         self.command.reserves.get(&formation)
     }

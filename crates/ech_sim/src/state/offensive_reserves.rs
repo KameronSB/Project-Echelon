@@ -125,7 +125,8 @@ impl GameState {
         plan: OffensivePlanId,
         unit: UnitId,
     ) -> bool {
-        self.relocation_owner(unit).is_some()
+        self.has_player_order(unit)
+            || self.relocation_owner(unit).is_some()
             || self.destination_intents.get(&unit).is_some_and(|intent| {
                 intent.status().is_active()
                     && intent.source() != (DestinationIntentSource::OffensivePlan { plan_id: plan })

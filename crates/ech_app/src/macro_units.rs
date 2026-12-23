@@ -68,8 +68,18 @@ pub(crate) struct MacroSummary {
     /// Exact local combat IDs behind the map total. Physical HQs never enter it.
     pub(crate) combat_units: Vec<UnitId>,
     pub(crate) formations: Vec<FormationPresence>,
+    /// A disjoint roll-up of the local formation rows. An Army includes its
+    /// Corps, while a Corps outside an Army remains a separate command.
+    pub(crate) commands: BTreeMap<FormationId, RegionalCommand>,
     /// Local physical occupants for browsing only, not a formation command roster.
     pub(crate) units: Vec<UnitId>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct RegionalCommand {
+    pub(crate) label: String,
+    pub(crate) kind: FormationKind,
+    pub(crate) battalions: usize,
 }
 
 /// Identity of one bounded local presence. Components never depend on viewport.
@@ -279,6 +289,17 @@ fn aggregate(
             .and_then(|id| state.oob().formation(id))
             .map_or("Unassigned battalions", |record| record.technical_label())
             .to_owned();
+        if let Some(command) = formation.and_then(|id| strategic_command(state, id, key.faction)) {
+            summary
+                .commands
+                .entry(command.id())
+                .or_insert_with(|| RegionalCommand {
+                    label: command.technical_label().to_owned(),
+                    kind: command.kind(),
+                    battalions: 0,
+                })
+                .battalions += units.len();
+        }
         summary.formations.push(FormationPresence {
             formation,
             label,
@@ -288,6 +309,33 @@ fn aggregate(
         });
     }
     summaries
+}
+
+/// Resolve only the already grouped local row, at the same tick as its
+/// effective roster. Independent lower commands stay in the regional total.
+fn strategic_command(
+    state: &GameState,
+    formation: FormationId,
+    faction: FactionId,
+) -> Option<&ech_sim::FormationRecord> {
+    let oob = state.oob();
+    let mut current = oob.formation(formation)?;
+    let mut corps = None;
+    for _ in 0..oob.formations().len() {
+        if !current.is_active() || current.faction() != faction {
+            break;
+        }
+        match current.kind() {
+            FormationKind::Army => return Some(current),
+            FormationKind::ArmyCorps => corps = Some(current),
+            _ => {}
+        }
+        let Some(parent) = oob.effective_parent(current.id(), state.clock().elapsed()) else {
+            break;
+        };
+        current = parent;
+    }
+    corps
 }
 
 /// Assigns each battalion to exactly one display group. Effective Division
@@ -744,6 +792,63 @@ mod tests {
             .collect::<std::collections::BTreeSet<_>>();
         assert_eq!(seen, actual);
         assert_eq!(state, before);
+    }
+
+    #[test]
+    fn macro_strategic_totals_roll_up_effective_armies_or_corps_once_per_region() {
+        for army in [false, true] {
+            let (mut state, imported) = fixture();
+            let mut cache = MacroUnitCache::default();
+            let side = FactionId::SideA;
+            cache.refresh(&state, Some(&imported), CombatVisibilityPolicy::default());
+            let initial = cache.summaries[&key(71, side)].clone();
+            assert!(initial.commands.is_empty());
+            let command = if army {
+                let result = state.apply_command(&GameCommand::FormArmy {
+                    issuing_faction: side,
+                    subordinate_formations: [110, 130, 140, 112, 115]
+                        .map(FormationId::new)
+                        .to_vec(),
+                });
+                let ech_sim::CommandResult::ArmyFormation(ech_sim::ArmyFormationResult::Created {
+                    army,
+                    ..
+                }) = result
+                else {
+                    panic!("fixture Army creation failed {result:?}");
+                };
+                army
+            } else {
+                crate::simulation::create_test_corps(&mut state, side)
+            };
+            let before = state.clone();
+            assert!(cache.refresh(&state, Some(&imported), CombatVisibilityPolicy::default()));
+            let expected_kind = if army {
+                FormationKind::Army
+            } else {
+                FormationKind::ArmyCorps
+            };
+            for (region, count) in [(71, 6), (93, 3)] {
+                let summary = &cache.summaries[&key(region, side)];
+                assert_eq!(summary.commands.len(), 1);
+                assert_eq!(summary.commands[&command].kind, expected_kind);
+                assert_eq!(summary.commands[&command].battalions, count);
+                assert_eq!(summary.battalions, count);
+                let content = crate::macro_overview_ui::total_content(key(region, side), summary);
+                assert_eq!(content.supplement, if army { "Army 1" } else { "Corps 1" });
+            }
+            assert_eq!(
+                cache.summaries[&key(71, side)].formations,
+                initial.formations
+            );
+            assert!(
+                cache.summaries[&key(888, FactionId::SideB)]
+                    .commands
+                    .is_empty()
+            );
+            assert!(!cache.refresh(&state, Some(&imported), CombatVisibilityPolicy::default()));
+            assert_eq!(state, before);
+        }
     }
 
     #[test]

@@ -691,3 +691,77 @@ fn operational_room_free_play_army_plan_and_reserve_match_authoritative_commands
     );
     assert!(reference.state() == app.world().resource::<SimulationResource>().state());
 }
+
+#[test]
+fn resume_plan_button_releases_only_the_selected_command() {
+    let owner = FormationId::new(110);
+    let mut app = room_fixture(simulation(), owner);
+    let state = app.world().resource::<SimulationResource>().state();
+    let unit_ids = state.player_order_units(owner);
+    let other = state.player_order_units(FormationId::new(112));
+    let target = state
+        .map()
+        .iter()
+        .find(|tile| {
+            tile.is_traversable()
+                && state.occupants_at(tile.coordinate()).is_empty()
+                && state.control_at(tile.coordinate())
+                    == Some(ech_sim::TerritorialControl::Controlled(
+                        ech_sim::FactionId::SideA,
+                    ))
+        })
+        .unwrap()
+        .coordinate();
+    app.world_mut()
+        .resource_mut::<CommandQueue>()
+        .push(GameCommand::PlayerOrder {
+            unit_ids: unit_ids.clone(),
+            target,
+            append: false,
+        });
+    app.world_mut()
+        .resource_mut::<CommandQueue>()
+        .push(GameCommand::PlayerOrder {
+            unit_ids: other.clone(),
+            target,
+            append: false,
+        });
+    app.update();
+    let state = app.world().resource::<SimulationResource>().state();
+    let retained: Vec<_> = other
+        .into_iter()
+        .filter(|&id| state.has_player_order(id))
+        .collect();
+    assert!(!retained.is_empty());
+    assert!(unit_ids.iter().any(|&id| state.has_player_order(id)));
+    fitted_strip_count(&mut app);
+    room_click(&mut app, ToolbarAction::ResumePlan);
+    let state = app.world().resource::<SimulationResource>().state();
+    assert!(unit_ids.iter().all(|&id| !state.has_player_order(id)));
+    assert!(retained.iter().all(|&id| state.has_player_order(id)));
+    assert_eq!(
+        app.world().resource::<FormationSelection>().selected(),
+        Some(owner)
+    );
+}
+
+#[test]
+fn explicit_move_and_attack_can_return_to_contextual_orders_without_escape() {
+    let mut app = room_fixture(simulation(), FormationId::new(110));
+    room_click(&mut app, ToolbarAction::SelectCombatUnits);
+    let selected = app.world().resource::<MapSelection>().units().clone();
+    for (button, mode) in [
+        (ToolbarAction::Move, ActiveMapTool::Move),
+        (ToolbarAction::Attack, ActiveMapTool::Attack),
+    ] {
+        room_click(&mut app, button);
+        assert_eq!(*app.world().resource::<ActiveMapTool>(), mode);
+        room_click(&mut app, button);
+        assert_eq!(
+            *app.world().resource::<ActiveMapTool>(),
+            ActiveMapTool::None
+        );
+        assert_eq!(app.world().resource::<MapSelection>().units(), &selected);
+        assert!(app.world().resource::<CommandQueue>().is_empty());
+    }
+}

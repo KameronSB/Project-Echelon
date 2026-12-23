@@ -82,7 +82,7 @@ pub(crate) const REVIEWS: &[Review] = &[
     ),
     Review::march(
         "v12-piacenza",
-        "Request an attack through Corps 2",
+        "Attack while assigned to Corps 2",
         MarchReview::V12Piacenza,
     ),
     Review::march(
@@ -97,7 +97,7 @@ pub(crate) const REVIEWS: &[Review] = &[
     ),
     Review::march(
         "v12-review",
-        "Review a target outside the sector",
+        "Attack outside the assigned sector",
         MarchReview::V12Review,
     ),
     Review::march(
@@ -391,8 +391,8 @@ impl Review {
                 Tactical12,
                 "Tactical Formation AI V1.2",
                 "Independent Regiment 112 is selected. B controls the vacant cell (1, 0).",
-                "Right-click (1, 0) in Select mode and resume. Inspect the objective and the Regiment's three Battalions.",
-                "An accepted capture order sends a Battalion onto (1, 0). Its colour changes to A and the Regiment keeps its HQ behind the front.",
+                "Right-click (1, 0) in Select mode and resume. Inspect the Regiment's three Battalions.",
+                "The manual order sends a Battalion onto (1, 0). Its colour changes to A on physical capture.",
                 3,
             ),
             "v12-defended" => (
@@ -407,15 +407,15 @@ impl Review {
                 Tactical12,
                 "Tactical Formation AI V1.2",
                 "A 3rd Infantry Division (F140) is selected as a whole. Its nine Battalions hold part of Corps 2's sector for Army 1.",
-                "Right-click (1, 1). Check the superior and participants, click Approve advance, then resume.",
-                "The Army keeps its line. Corps 2 directs F140's limited advance. Watch for an A holder at (1, 1) and coverage on the flanks.",
+                "Right-click (1, 1) and resume. Check the coverage gap left by the Division. Resume plan returns control to the Corps.",
+                "The Army keeps its line. Manually ordered members of F140 advance and hold. The Corps cannot reclaim them during the order.",
                 3,
             ),
             "v12-broad" => (
                 Tactical12,
                 "Tactical Formation AI V1.2",
                 "A 1st Infantry Division is selected. The objective lies beyond a stretch of open front.",
-                "Open Relocate and select Broad front. Right-click (2, 5), accept any review and resume.",
+                "Open Relocate, select Broad front and choose Plan formation march. Right-click (2, 5), approve the planned advance and resume.",
                 "A broad order distributes effort over related edges. Observe distinct occupied gains, a reserve and the protected HQ.",
                 3,
             ),
@@ -423,7 +423,7 @@ impl Review {
                 Tactical12,
                 "Tactical Formation AI V1.2",
                 "A 1st Infantry Division is ready to advance in the same area as the broad attack.",
-                "Open Relocate and select Concentrated. Right-click (2, 5), accept any review and resume.",
+                "Open Relocate, select Concentrated and choose Plan formation march. Right-click (2, 5), approve the planned advance and resume.",
                 "The lead effort moves toward (2, 5). Neighbours secure its shoulders. Check actual positions and coverage while it advances.",
                 3,
             ),
@@ -431,8 +431,8 @@ impl Review {
                 Tactical12,
                 "Tactical Formation AI V1.2",
                 "F140 reports to Corps 2. The target (1, -4) faces a different Corps on Army 1's line.",
-                "Right-click (1, -4). Read the refusal. Click Review through superior twice to see the Army proposal, then cancel.",
-                "F140 has no authority in that sector. A separate superior review needs consent. Cancelling leaves both Corps and their orders in place.",
+                "Right-click (1, -4). Check the manual order receipt, resume and inspect coverage on the previous sector.",
+                "The Division may leave its assigned sector on a player order. Its parent and the existing line remain in place.",
                 3,
             ),
             "v12-loan" => (
@@ -447,7 +447,7 @@ impl Review {
                 Tactical12,
                 "Tactical Formation AI V1.2",
                 "The 1st Division in Corps 1 is marching toward (-7, 6). Corps 2 has two other Divisions.",
-                "Ctrl-right-click the Corps 2 portrait or its HQ, confirm the reporting change and resume.",
+                "Right-click the Corps 2 portrait or Ctrl-right-click its HQ. Confirm the reporting change and resume.",
                 "The transfer retains the march. Corps 2 gains nine Battalions and the selected Division finishes its original assembly.",
                 3,
             ),
@@ -471,7 +471,7 @@ impl Review {
                 Tactical11,
                 "Tactical Formation AI V1.1",
                 "Two independent Armies are ready, the first with 18 Battalions and the second with 16.",
-                "Open Independent. Select Army 1, choose Army Gp and confirm. Select Army 2 and Ctrl-right-click the Army Group portrait. Right-click Army 2's selected portrait, inspect the parent link, then use U to make it independent.",
+                "Open Independent. Select Army 1, choose Army Gp and confirm. Select Army 2 and right-click the Army Group portrait. Check Army 2's parent link, then use U to make it independent.",
                 "One real Army Group HQ forms. Each Army retains its Corps, existing HQs and Battalion positions. U releases reporting, preserving Army 2's own hierarchy.",
                 3,
             ),
@@ -487,15 +487,15 @@ impl Review {
                 Tactical11,
                 "Tactical Formation AI V1.1",
                 "A's independent Regiment (112) is ready to advance toward the hostile point (3, 5).",
-                "Right-click (3, 5), accept a review if shown, and resume. Inspect Operations and any contact battles; observe positions and control of the original target.",
-                "Battalions physically approach the retained objective, capture traversable hostile ground and fight where opposed. The HQ remains behind; objective and failure or recovery status stay visible.",
+                "Open Relocate and choose Plan formation march. Right-click (3, 5), approve the planned advance and resume. Inspect Operations and any battles.",
+                "Battalions approach the planned objective, capture traversable hostile ground and fight where opposed. Inspect the objective and any failure or recovery status.",
                 3,
             ),
             "tactical-regiment" => (
                 Tactical,
                 "Tactical Formation AI V1",
                 "Country A's independent Regiment is idle. Country B occupies (1, 2).",
-                "Right-click the hostile cell (1, 2). Resume. Use Inspect → Operations to follow the three Battalions.",
+                "Open Relocate and choose Plan formation march. Right-click (1, 2), approve the planned advance and resume. Use Inspect → Operations to follow the three Battalions.",
                 "The Regiment approaches, fights and holds the objective. A friendly destination instead starts a march.",
                 2,
             ),
@@ -543,7 +543,7 @@ impl Review {
                 CommandUx,
                 "Command UX V1.1 · b67f600 follow-up",
                 "Independent 1st Division is marching. Corps 2 is available.",
-                "Keep 1st selected. Use Panels to show the shelf. Ctrl-right-click Corps 2, review, confirm and resume.",
+                "Keep 1st selected. Use Panels to show the shelf. Right-click the Corps 2 portrait, confirm the transfer and resume.",
                 "1st reports to Corps 2 immediately and continues its journey.",
                 2,
             ),
@@ -551,7 +551,7 @@ impl Review {
                 CommandUx,
                 "Command UX V1.1 · b67f600 follow-up",
                 "1st Division has arrived and is holding its assembly. Corps 2 is available.",
-                "Keep 1st selected. Use Panels to show the shelf. Ctrl-right-click Corps 2, review, confirm and resume.",
+                "Keep 1st selected. Use Panels to show the shelf. Right-click the Corps 2 portrait, confirm the transfer and resume.",
                 "1st reports to Corps 2 immediately and keeps its assembly positions.",
                 2,
             ),
@@ -559,7 +559,7 @@ impl Review {
                 CommandUx,
                 "Command UX V1.1 · b67f600 follow-up",
                 "Army without frontage. Subordinate Corps holds its assembly at (-7, 6).",
-                "Select Army on shelf or OOB, right-click (-5, 1), review transferring the Corps hold, confirm and resume.",
+                "Select Army on the shelf or OOB. Open Relocate and choose Plan formation march. Right-click (-5, 1), review transferring the Corps hold, confirm and resume.",
                 "The Corps are allocated assembly areas and their eligible units march.",
                 3,
             ),
@@ -568,7 +568,7 @@ impl Review {
                 "Command UX V1.1 · b67f600 follow-up",
                 "Independent 1st and 2nd Divisions, with 1st selected.",
                 "Ctrl-double-click the second HQ or Ctrl-click its Independent row. Right-click friendly (-7, 6), then resume.",
-                "Both commands move to coherent separate areas. Their reporting relationships stay independent.",
+                "Both commands receive manual destinations around the target. Their reporting relationships stay independent.",
                 3,
             ),
             "march-single" => (
@@ -583,8 +583,8 @@ impl Review {
                 Essential,
                 "Formation Movement V1.1 · ba16929",
                 "Independent Division selected.",
-                "Right-click friendly (-7, 6), confirm if reviewed, resume.",
-                "Eligible members march together and assemble. Inspect arrival counts.",
+                "Double-click the Division HQ, right-click friendly (-7, 6) and resume.",
+                "Eligible members march together and hold their destinations until redirected or returned to their plan.",
                 3,
             ),
             "march-join" => (
@@ -599,7 +599,7 @@ impl Review {
                 Essential,
                 "Formation Movement V1.2 · PR #10",
                 "A frontline Division has a movement review open.",
-                "Read exclusions. Confirm move, resume to arrival, right-click to redirect.",
+                "Read exclusions. Confirm move and resume to arrival. Right-click another hex to replace the march with manual orders.",
                 "Eligible units leave routine duty and assemble while protections survive.",
                 4,
             ),
@@ -607,7 +607,7 @@ impl Review {
                 Movement,
                 "Formation Movement V1.2 · PR #10",
                 "Army formed from four commands, idle.",
-                "Select Army, right-click friendly ground, resume. Inspect Corps.",
+                "Select Army, open Relocate and choose Plan formation march. Right-click friendly ground, confirm and resume. Inspect the Corps.",
                 "Subordinate Corps have separate assembly areas and HQs march.",
                 3,
             ),
@@ -632,14 +632,14 @@ impl Review {
                 "Formation Movement V1.1 · ba16929",
                 "March already active.",
                 "Right-click a new friendly anchor, then Shift-right-click another.",
-                "Plain order redirects and Shift queues a leg.",
+                "The direct order replaces the earlier march for admitted units. Shift queues another leg.",
                 3,
             ),
             "march-army" => (
                 Movement,
                 "Formation Movement V1.1 · ba16929",
                 "Independent Division selected. Army with two Corps available.",
-                "Ctrl-right-click Army portrait. Review its Corps allocation and confirm.",
+                "Right-click the Army portrait. Review its Corps allocation and confirm.",
                 "Division receives an eligible Corps parent. Reporting alone does not join a frontline.",
                 3,
             ),
@@ -647,7 +647,7 @@ impl Review {
                 Movement,
                 "Formation Movement V1.1 · ba16929",
                 "Division already reports through a Corps.",
-                "Ctrl-right-click another Corps portrait, review and confirm. Press U to review independence.",
+                "Right-click another Corps portrait, review and confirm. Press U to review independence.",
                 "Effective parent changes. Administrative parent stays recorded.",
                 3,
             ),
@@ -679,7 +679,7 @@ impl Review {
                 Movement,
                 "Formation Movement V1 · PR #9",
                 "Four units fill the requested HQ destination (-8, -3).",
-                "Inspect Relocate preview. Click a nearby friendly cell and confirm.",
+                "Inspect the open Relocate preview. Right-click a nearby friendly cell and confirm.",
                 "The full location cannot admit another HQ. A legal destination can be chosen.",
                 3,
             ),
@@ -1011,7 +1011,7 @@ impl Review {
     fn matches(self, query: &str) -> bool {
         let guide = self.guide();
         let text = format!(
-            "{} {} {} {} country {} tick {} {} {} {} {}",
+            "{} {} {} {} country {} tick {} {} {} {} {} {}",
             self.title,
             self.key,
             guide.category.label(),
@@ -1029,7 +1029,12 @@ impl Review {
             },
             guide.start,
             guide.controls,
-            guide.expected
+            guide.expected,
+            if crate::session::guided::supports(self) {
+                "guided"
+            } else {
+                ""
+            }
         )
         .to_lowercase();
         query.split_whitespace().all(|word| text.contains(word))
@@ -1081,7 +1086,7 @@ pub(super) fn menu(
     active: bool,
 ) -> BrowserMenu {
     let state = &browser.reviews;
-    let mut details = vec!["Choose a paused test. Search by title, key, milestone or control. Select a row for its instructions, then Start test.".into()];
+    let mut details = vec!["Choose a paused test. Search for guided to find interactive lessons. Free play opens the same setup without prompts.".into()];
     if let Some(Err(reason)) = catalogue
         .0
         .iter()
@@ -1126,7 +1131,10 @@ pub(super) fn menu(
     }
     if let Some(review) = state.selected {
         details.push(review.briefing());
-        buttons.push(("Start test".into(), Action::Review(review)));
+        if crate::session::guided::supports(review) {
+            buttons.push(("Guided play".into(), Action::GuidedReview(review)));
+        }
+        buttons.push(("Free play".into(), Action::Review(review)));
     }
     let query = state.query.trim().to_lowercase();
     // One bounded pass over the immutable catalogue per dirty browser rebuild.
@@ -1162,7 +1170,17 @@ pub(super) fn menu(
         if expanded {
             buttons.extend(rows.into_iter().map(|review| {
                 (
-                    format!("{} · {} · tick {}", review.title, review.key, review.tick),
+                    format!(
+                        "{}{} · {} · tick {}",
+                        if crate::session::guided::supports(review) {
+                            "Guided · "
+                        } else {
+                            ""
+                        },
+                        review.title,
+                        review.key,
+                        review.tick
+                    ),
                     Action::SelectReview(review),
                 )
             }));

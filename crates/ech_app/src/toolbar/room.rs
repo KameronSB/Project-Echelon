@@ -26,7 +26,8 @@ pub(crate) fn room_size(world: &World) -> (f32, f32, f32) {
         return (0., 0., 0.);
     }
     let minimum = match context {
-        ToolbarContext::FormationSelection => 686.,
+        ToolbarContext::FormationSelection => 846.,
+        ToolbarContext::UnitSelection => 800.,
         ToolbarContext::FrontLineSelection => 874.,
         // Keep the controls stationary when an explanation wraps to two lines.
         ToolbarContext::FrontLineDrawing | ToolbarContext::FrontLineEditing => {
@@ -157,6 +158,8 @@ impl A {
             Self::FormArmy | Self::CreateCorps => self.button_width(),
             Self::Capture | Self::PlanSettings | Self::CreateBattleGroup => 98.,
             Self::FrontLine => 76.,
+            Self::SelectParent => 58.,
+            Self::ResumePlan => 92.,
             Self::OffensiveLine => 70.,
             Self::Defence => 65.,
             Self::AddObjective => 59.,
@@ -185,6 +188,8 @@ const STRIP: &[A] = &[
     A::Move,
     A::Attack,
     A::Halt,
+    A::ResumePlan,
+    A::SelectParent,
     A::SelectCommandedFormation,
     A::CreateBattleGroup,
     A::FrontLine,

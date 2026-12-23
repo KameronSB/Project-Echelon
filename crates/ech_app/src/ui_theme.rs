@@ -359,6 +359,11 @@ impl UiInputCapture {
     /// Decorative counter hover blocks selection without retaining a press
     /// that could consume the next independent right-button movement gesture.
     pub(crate) fn capture_counter_pointer(&mut self, mouse: Option<&ButtonInput<MouseButton>>) {
+        // A rectangle started on terrain owns its drag across counter faces.
+        // A press that started on a counter is retained by pointer_frame.
+        if mouse.is_some_and(continuing_left_gesture) {
+            return;
+        }
         self.blocked = true;
         if mouse.is_some_and(|mouse| mouse.pressed(MouseButton::Left)) {
             self.captured = true;
@@ -387,6 +392,11 @@ impl UiInputCapture {
             self.captured = false;
         }
     }
+}
+
+fn continuing_left_gesture(mouse: &ButtonInput<MouseButton>) -> bool {
+    !mouse.just_pressed(MouseButton::Left)
+        && (mouse.pressed(MouseButton::Left) || mouse.just_released(MouseButton::Left))
 }
 
 #[allow(clippy::type_complexity)]
@@ -434,6 +444,7 @@ pub(crate) fn route_ui_input(
         .and_then(|window| window.physical_cursor_position());
     let drafting = crate::selection::terrain_drafting(map_tool.as_deref());
     let direct_order = crate::selection::direct_order_pointer(&mouse, Some(&keys));
+    let continuing_drag = continuing_left_gesture(&mouse);
     let over = cursor.is_some_and(|point| {
         surfaces.iter().any(
             |(_, computed, transform, node, inherited, visible, _, clip, counter, marker)| {
@@ -441,7 +452,8 @@ pub(crate) fn route_ui_input(
                     && *visible != Visibility::Hidden
                     && inherited.get()
                     && ui_node_contains_point(computed, transform, clip, point)
-                    && !(drafting && (counter || marker) || direct_order && counter)
+                    && !((drafting || continuing_drag) && (counter || marker)
+                        || direct_order && counter)
             },
         )
     });

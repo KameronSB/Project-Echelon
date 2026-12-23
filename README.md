@@ -13,7 +13,13 @@ country. Choose **Human vs human** for the default manual sandbox. Press
 require the validated Northern Italy V3 runtime files. A fresh clone needs a
 local installation. [V3 package setup](docs/northern-italy-v3-package.md)
 
-To [try a delegated advance or lend Battalions](docs/tactical-formation-ai-v12.md),
+**[Player Command Authority V1](docs/player-command-authority-v1.md)** lets you
+take direct control of a Division on a front. Double-click its HQ and
+right-click a hostile hex. Resume the clock to march and fight. Accepted
+members hold after arrival. **Resume plan** returns them to available duties.
+Choose **Guided play** on a supported gameplay review for on-map coaching.
+
+To try an assigned Division or lend Battalions,
 open **Developer / Legacy → Gameplay review · Free Play → Tactical Formation AI V1.2**.
 The eight openings include the 3rd Division under Corps 2 near Piacenza,
 two ways to advance on the same objective, and a transfer during a march.
@@ -250,7 +256,7 @@ display. A Division's `6/9` badge means six local Battalions out of nine current
 on-map members, including reserves, not strength or readiness. See the
 [overview guide, screenshots and verification report](docs/zoom-macro-unit-overview-v1.md).
 
-**[Formation Movement V1.2](docs/formation-movement-v1-2.md)** uses left-click
+**[Manual orders](docs/player-command-authority-v1.md)** use left-click
 for selection and right-click for movement. Click an HQ once for the physical
 HQ or twice for its command. Shift-right-click queues a march. Use the OOB for
 commands without a physical HQ. Right-click near enemy territory to assemble
@@ -552,14 +558,14 @@ Order of Battle controls:
 
 Movement orders:
 
-- Right-click friendly terrain with whole formations selected. Repeat to redirect or Shift-right-click to queue. **Relocate → Plan formation march** opens the optional preview and facing controls. **Cancel preview** discards a draft. **Cancel move** releases the admitted plan or hold. See [Formation Movement V1.2](docs/formation-movement-v1-2.md).
-- With explicitly selected combat unit(s) and the default `None` map tool, right-click any loaded-map coordinate to queue `IssueAdvanceTo` or `IssueGroupAreaAdvance`. An accepted normal right-click replaces that unit's remaining durable geographic-destination queue; Shift-right-click appends to it. The application does not classify the command from cursor-time occupancy. The simulation owns each geographic destination and resolves movement or contact from authoritative state when work is processed. For a Battalion currently following a defensive `FrontLineDeployment` leg, contextual Shift-right-click overrides that leg rather than copying its defensive target into the advance queue or converting it into contact. A selected HQ instead retains the existing friendly-control-only Move path and cannot initiate Attack, so a neutral/hostile HQ move or HQ-only hostile right-click is rejected with typed feedback.
+- Right-click friendly ground to march, or hostile ground to advance and attack. Repeat to redirect. Shift-right-click queues another leg. A direct order never creates a front. **Resume plan** releases selected manual orders and holds.
+- Drag from open ground for a rectangle. Ctrl-click toggles a unit and Ctrl-double-click adds a command. Use **Parent** to promote the selection through effective reporting lines. Choose **Relocate → Plan formation march** for an explicit plan with facing or tactical advance options.
 - `Move` and `Attack` remain alternate explicit workflows. Choose `Move` for movement/reachability preview and move-only right-click orders, or `Attack` for attack preview, typed eligibility feedback, and attack-only right-click orders. `Move` shows informational reachability-band outlines at 12 hours (cyan) and 24 hours (amber); these bands do not limit orders.
 - In `Move` mode, hover a reachable coordinate to preview a raised deterministic arrow route and display its travel ticks plus formatted game hours/minutes.
 - In `Move` mode, hover an occupied, invalid, or unreachable coordinate to receive an unavailable indication instead of a false route.
 - In `Move` mode, right-click any reachable valid empty coordinate on the loaded map to replace the remaining plan; Shift-right-click appends another waypoint without a 24-hour distance cap. Later legs are calculated only when needed.
 - A contextual advance shows its current peaceful route plus a separate ultimate-destination marker/readout; no line beyond contact is stored or presented as a guaranteed route. Explicit Move retains the complete connected waypoint-chain display: the stored active leg is authoritative, while later display legs are cached advisory paths. Other locally controlled active work retains subdued active-leg arrows after deselection. Both sides are locally controlled in this sandbox; multiplayer ownership and intelligence filtering remain deferred.
-- With multiple selected combat units, contextual right-click sends one stable-`UnitId` group-area advance command. The authoritative expansion uses bounded target rings, temporary command-local stack slots, deterministic constrained-first assignment, and may return partial success. Each assigned unit receives and progresses its own `DestinationIntent`, so one unit's movement, contact, combat, or failure does not freeze its peers; Shift-right-click appends to each assigned unit independently. Explicit Move continues to use the separate move-only group-area command. Selected formation descendants exclude HQs unless the HQ is explicitly selected.
+- Contextual orders submit a stable unit snapshot to `PlayerOrder`. The simulation assigns legal positions near the point and reports partial success per unit. Rejected members retain their previous orders. HQs only move to friendly positions. **Battalions** selects just the effective combat descendants.
 - Unit commands use one exclusive client-local map tool. `None` owns contextual advance-to collection without a preview; `Move` owns only movement preview and move-only single/group right-click; `Attack` owns only attack preview and attack-only right-click; Front Line Draw/Edit owns neither ordinary order flow. Selecting another map unit clears an explicit tool, including Shift-additive selection. Invalid explicit attacks show the shared authoritative rejection reason and queue no empty command. Eligible selected Infantry Battalions create or join the target's existing combat; HQs are rejected. Six active attackers, four active defenders, and four active attackers per direction are provisional limits, with excess eligible units held in deterministic reserve. Explicit Attack remains a compatible adjacent-only control path through the same attack eligibility, combat creation/joining, resolution, cleanup, and advance implementation used by destination contact. Active-combat arrows and already-issued routes remain status presentation in every tool.
 - Destination planning reads current occupancy and territorial state rather than retaining future defender IDs. It commits only the peaceful route prefix before the first currently hostile-occupied coordinate. Hostile-controlled but empty terrain remains ordinary legal movement for an organised combat unit and is captured through the shared entry boundary; hostile occupancy, not control tint, creates contact. If the occupant leaves before contact submission, the intent replans instead of attacking stale state.
 - At live contact the current movement leg is cleared, the existing attack command is submitted once, and the intent waits on that `CombatId` without repeated route searches or attack submissions. An attacker victory reactivates the current destination from the unit's actual coordinate; reaching it consumes that queue entry and activates the next appended geographic destination. Rejection, attacker failure, combat cancellation, routing, defeat, or a permanently invalid or unrouteable continuation ends the whole intent with a typed terminal reason: cancellation/failure clears every remaining queued destination, while the terminal record remains queryable as history. A temporary friendly stack-capacity block on the current executable leg instead retains the existing movement plan's wait/retry behavior without repathing or submitting contact.

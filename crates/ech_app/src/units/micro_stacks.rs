@@ -175,6 +175,8 @@ struct Stamp {
     unit: u64,
     combat: u64,
     frontline: u64,
+    personnel: u64,
+    unfocused_duty: bool,
     structure: u64,
     membership: u64,
     boundary: u64,
@@ -189,6 +191,11 @@ impl Stamp {
             unit: state.unit_state_revision(),
             combat: state.combat_revision(),
             frontline: state.front_line_revision(),
+            personnel: state.personnel_revision(),
+            unfocused_duty: state.has_formation_reserves()
+                || state.front_line_orders().len() > 0
+                || state.offensive_plans().len() > 0
+                || state.active_movement_order_ids().len() > 0,
             structure: state.oob_structure_revision(),
             membership: state.operational_membership_revision(),
             boundary: state.oob().operational_revision_at(state.clock().elapsed()),
@@ -244,7 +251,13 @@ impl MicroStackCache {
         self.last_source_visits = 0;
         self.last_update_micros = 0;
         let stamp = Stamp::new(state, policy);
-        if self.stamp == Some(stamp) && changed.is_empty() && !authority_changed {
+        // Advancing time marks the simulation changed, even for an entirely
+        // stationary world. Keep the conservative fallback wherever a plan
+        // can change reserve duty or order activity without a focused ID.
+        if self.stamp == Some(stamp)
+            && changed.is_empty()
+            && (!authority_changed || !stamp.unfocused_duty)
+        {
             return;
         }
         let started = std::time::Instant::now();
@@ -717,6 +730,15 @@ pub(crate) struct MicroCounterRegions {
     pub(crate) hqs: Vec<(Vec2, Vec2)>,
     pub(crate) slots: crate::counter_access::CounterSlots,
     pub(crate) stacks: Vec<LocalStackRegion>,
+    pub(crate) projected_units: Vec<(UnitId, Rect)>,
+}
+
+impl MicroCounterRegions {
+    /// Current visible physical identities and their actual scaled UI faces.
+    /// Shared and overflow rows expose every member using the same rectangle.
+    pub(crate) fn visible_units(&self) -> impl Iterator<Item = (UnitId, Rect)> + '_ {
+        self.projected_units.iter().copied()
+    }
 }
 
 /// A real occupied faction/hex block; never a nearby screen-overlap group.
@@ -806,6 +828,7 @@ struct CounterOverlayState<'w, 's> {
     diagnostics: Option<ResMut<'w, MicroCounterDiagnostics>>,
     highlight: Option<Res<'w, super::FormationHighlight>>,
     appearance: Local<'s, SelectionAppearance>,
+    projection: Option<Res<'w, VisibleAnchors>>,
 }
 
 #[cfg(test)]
@@ -873,11 +896,17 @@ impl LocalEntry {
 pub(super) fn register(app: &mut App) {
     app.init_session_resource::<MicroStackCache>()
         .init_session_resource::<MicroCounterHover>()
+        .init_session_resource::<VisibleAnchors>()
         .init_session_resource::<MicroCounterRegions>()
         .init_session_resource::<MicroCounterDiagnostics>()
         .add_session_systems(
             PostUpdate,
-            (refresh_cache, reconcile_counter_pool, project_counters)
+            (
+                refresh_cache,
+                cull_anchors,
+                reconcile_counter_pool,
+                project_counters,
+            )
                 .chain()
                 .after(crate::overview::OverviewResolved)
                 .after(bevy::camera::CameraUpdateSystems)
@@ -902,24 +931,164 @@ fn refresh_cache(
     );
 }
 
-/// Grow only after source-content changes, retaining widgets through every
-/// camera move. Capacity follows cached source entries without a fixed cap.
+/// Bounds of the orthographic viewport in axial coordinates. Project the
+/// four corners onto both terrain extremes so raised tiles cannot disappear.
+/// One extra cell covers floating-point error at negative and shared edges.
+pub(crate) fn viewport_bounds(
+    camera: &Camera,
+    transform: &GlobalTransform,
+    simulation: &SimulationResource,
+) -> Option<(IVec2, IVec2)> {
+    let map = simulation.map_bounds()?;
+    let view = camera.logical_viewport_rect()?;
+    let mut min = Vec2::splat(f32::INFINITY);
+    let mut max = Vec2::splat(f32::NEG_INFINITY);
+    for corner in [
+        view.min,
+        view.max,
+        Vec2::new(view.min.x, view.max.y),
+        Vec2::new(view.max.x, view.min.y),
+    ] {
+        let ray = camera.viewport_to_world(transform, corner).ok()?;
+        if ray.direction.y.abs() < 1e-4 {
+            return None;
+        }
+        for elevation in [map.minimum_elevation, map.maximum_elevation] {
+            let y = crate::terrain::elevation_to_world_height(elevation);
+            let point = ray.get_point((y - ray.origin.y) / ray.direction.y);
+            let coord = crate::map_layout::world_xz_to_fractional_axial(point.xz())?;
+            min = min.min(coord);
+            max = max.max(coord);
+        }
+    }
+    Some((
+        (min.floor() - Vec2::ONE).as_ivec2(),
+        (max.ceil() + Vec2::ONE).as_ivec2(),
+    ))
+}
+
+/// Occupied rows are already in stable axial order. Binary-search q, then
+/// r inside each nonempty column. Never iterate across empty map extents.
+fn visit_window(
+    entries: &[LocalEntry],
+    bounds: Option<(IVec2, IVec2)>,
+    mut visit: impl FnMut(usize, &LocalEntry),
+) {
+    let (min, max) = bounds.unwrap_or((IVec2::MIN, IVec2::MAX));
+    let mut start = entries.partition_point(|entry| entry.filter.coordinate.q() < min.x);
+    while let Some(first) = entries.get(start) {
+        let q = first.filter.coordinate.q();
+        if q > max.x {
+            break;
+        }
+        let rest = &entries[start..];
+        let end = rest.partition_point(|entry| entry.filter.coordinate.q() == q);
+        let column = &rest[..end];
+        let low = column.partition_point(|entry| entry.filter.coordinate.r() < min.y);
+        let high = column.partition_point(|entry| entry.filter.coordinate.r() <= max.y);
+        for (offset, entry) in column[low..high].iter().enumerate() {
+            visit(start + low + offset, entry);
+        }
+        start += end;
+    }
+}
+
+#[derive(PartialEq)]
+struct AnchorStamp {
+    content: u64,
+    map: u64,
+    formations: bool,
+    view: Rect,
+    projection: Mat4,
+    pose: Mat4,
+}
+
+#[derive(Default, Resource)]
+struct VisibleAnchors {
+    stamp: Option<AnchorStamp>,
+    points: Vec<(usize, Vec2)>,
+    elapsed_us: u128,
+}
+
+fn cull_anchors(
+    cameras: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
+    overview: Res<crate::overview::Overview>,
+    simulation: Res<SimulationResource>,
+    cache: Res<MicroStackCache>,
+    mut anchors: ResMut<VisibleAnchors>,
+) {
+    anchors.elapsed_us = 0;
+    let Some((camera, transform, view)) = cameras
+        .single()
+        .ok()
+        .and_then(|(c, t)| Some((c, t, c.logical_viewport_rect()?)))
+        .filter(|_| !overview.enabled)
+    else {
+        anchors.stamp = None;
+        anchors.points.clear();
+        return;
+    };
+    let stamp = AnchorStamp {
+        content: cache.content_generation,
+        map: simulation.state().map_revision(),
+        formations: overview.formations(),
+        view,
+        projection: camera.clip_from_view(),
+        pose: transform.to_matrix(),
+    };
+    if anchors.stamp.as_ref() == Some(&stamp) {
+        return;
+    }
+    let started = std::time::Instant::now();
+    anchors.points.clear();
+    let bounds = viewport_bounds(camera, transform, &simulation);
+    visit_window(&cache.entries, bounds, |index, entry| {
+        if stamp.formations && entry.content.symbol != CounterSymbol::Headquarters {
+            return;
+        }
+        let coordinate = entry.filter.coordinate;
+        let Some(tile) = simulation.tile(coordinate) else {
+            return;
+        };
+        let center = crate::map_layout::micro_hex_center_xz(coordinate);
+        let world = Vec3::new(
+            center.x,
+            crate::terrain::elevation_to_world_height(tile.elevation()),
+            center.y,
+        );
+        if let Ok(point) = camera.world_to_viewport(transform, world)
+            && point.cmpge(view.min).all()
+            && point.cmple(view.max).all()
+        {
+            anchors.points.push((index, point));
+        }
+    });
+    anchors.stamp = Some(stamp);
+    anchors.elapsed_us = started.elapsed().as_micros();
+}
+
+/// Reserve slots for this frame's visible anchors before paint and hit testing.
+/// Retain small spare capacity across pans, releasing a crowded override's
+/// thousands of nodes on return to a normal zoom.
 fn reconcile_counter_pool(
     mut commands: Commands,
     cache: Res<MicroStackCache>,
-    labels: Query<&CounterIdentityLabel>,
-    mut observed_generation: Local<Option<u64>>,
+    anchors: Option<Res<VisibleAnchors>>,
+    labels: Query<(Entity, &CounterIdentityLabel)>,
 ) {
-    if *observed_generation == Some(cache.content_generation) {
-        return;
-    }
-    *observed_generation = Some(cache.content_generation);
     let current = labels.iter().len();
-    let required = cache.entries.len().max(32);
-    if current >= required {
-        return;
-    }
+    let required = anchors
+        .as_deref()
+        .map_or(cache.entries.len(), |a| a.points.len())
+        .max(32);
     let capacity = required.div_ceil(16) * 16;
+    if current > 512 && capacity < current / 3 {
+        for (entity, slot) in &labels {
+            if slot.0 >= capacity {
+                commands.entity(entity).despawn();
+            }
+        }
+    }
     for slot in current..capacity {
         let entity = crate::counter_style::spawn_counter(&mut commands, TACTICAL_SIZE);
         commands.entity(entity).insert((
@@ -1238,6 +1407,7 @@ fn project_counters(
         mut diagnostics,
         highlight,
         mut appearance,
+        projection,
     } = overlays;
     appearance.refresh(&cache, &selection, highlight.as_deref());
     let started = std::time::Instant::now();
@@ -1254,6 +1424,7 @@ fn project_counters(
     regions.hqs.clear();
     regions.slots.clear();
     regions.stacks.clear();
+    regions.projected_units.clear();
     let Some((window, (camera, transform))) = windows.single().ok().zip(cameras.single().ok())
     else {
         for (_, _, mut node, mut visibility, _, _, _, _) in &mut labels {
@@ -1323,22 +1494,21 @@ fn project_counters(
     let mut projected = Vec::new();
     let mut legacy_projected = Vec::new();
     let mut eligible = BTreeSet::new();
-    for entry in &cache.entries {
-        if macro_view || formation_view && entry.content.symbol != CounterSymbol::Headquarters {
-            continue;
-        }
-        if diagnostic_enabled.is_some() {
+    // Only the explicit legacy-comparison probe requests a complete roster.
+    if diagnostic_enabled.is_some() {
+        for entry in &cache.entries {
+            if macro_view || formation_view && entry.content.symbol != CounterSymbol::Headquarters {
+                continue;
+            }
             eligible.extend(entry.members.iter().copied());
-        }
-        let world = simulation.tile(entry.filter.coordinate).map(|tile| {
-            let center = crate::map_layout::micro_hex_center_xz(entry.filter.coordinate);
-            Vec3::new(
-                center.x,
-                crate::terrain::elevation_to_world_height(tile.elevation()),
-                center.y,
-            )
-        });
-        if diagnostic_enabled.is_some() {
+            let world = simulation.tile(entry.filter.coordinate).map(|tile| {
+                let center = crate::map_layout::micro_hex_center_xz(entry.filter.coordinate);
+                Vec3::new(
+                    center.x,
+                    crate::terrain::elevation_to_world_height(tile.elevation()),
+                    center.y,
+                )
+            });
             let legacy_world = entry
                 .headquarters
                 .and_then(|id| simulation.unit(id))
@@ -1354,10 +1524,9 @@ fn project_counters(
                 legacy_projected.push((entry, rect, point));
             }
         }
-        let Some(point) = world
-            .and_then(|world| camera.world_to_viewport(transform, world).ok())
-            .and_then(|point| ui.screen_to_ui(point))
-        else {
+    }
+    for &(index, screen) in projection.as_deref().into_iter().flat_map(|a| &a.points) {
+        let Some((entry, point)) = cache.entries.get(index).zip(ui.screen_to_ui(screen)) else {
             continue;
         };
         let layout = CounterLayout(entry.layout.0 && !formation_view);
@@ -1436,6 +1605,10 @@ fn project_counters(
     // faces cannot erase an eligible group's representation.
     let mut local_blocks = BTreeMap::<_, LocalStackRegion>::new();
     for (entry, rect, anchor) in &projected {
+        let face = Rect::from_corners(rect.min, rect.max);
+        regions
+            .projected_units
+            .extend(entry.members.iter().map(|&id| (id, face)));
         let hq = entry.content.symbol == CounterSymbol::Headquarters;
         if hq {
             regions.hqs.push((rect.min, rect.max));
@@ -1591,7 +1764,8 @@ fn project_counters(
         }
     }
     if let Some(value) = diagnostics {
-        value.into_inner().projection_micros = started.elapsed().as_micros();
+        value.into_inner().projection_micros =
+            started.elapsed().as_micros() + projection.as_deref().map_or(0, |a| a.elapsed_us);
     }
 }
 
@@ -2913,6 +3087,82 @@ mod tests {
     }
 
     #[test]
+    fn micro_stack_unchanged_ticks_skip_the_roster_and_preserve_all_facts() {
+        let mut state = crate::personnel_ui::personnel_fixture::fixture(1_000).unwrap();
+        let mut cache = MicroStackCache::default();
+        refresh(&mut cache, &state);
+        assert_eq!(cache.last_source_visits, 1_000);
+        for _ in 0..5 {
+            let tick = state.advance_one_tick_detailed();
+            assert!(tick.changed_units().is_empty());
+            refresh(&mut cache, &state);
+            assert_eq!(cache.last_source_visits, 0);
+        }
+        let mut reference = MicroStackCache::default();
+        refresh(&mut reference, &state);
+        assert_eq!(cache.facts, reference.facts);
+        assert_eq!(cache.entries, reference.entries);
+    }
+
+    #[test]
+    fn micro_stack_culling_matches_full_projection_under_rotation_and_zoom() {
+        use bevy::camera::{CameraProjection, ComputedCameraValues, RenderTargetInfo, ScalingMode};
+
+        let simulation = SimulationResource::provisional();
+        let mut cache = MicroStackCache::default();
+        refresh(&mut cache, simulation.state());
+        for (height, eye) in [
+            (6., Vec3::new(-5., 60., -5.)),
+            (14., Vec3::new(33., 40., 18.)),
+            (80., Vec3::new(0., 80., 0.)),
+        ] {
+            let mut projection = OrthographicProjection {
+                near: 0.,
+                far: 200.,
+                scaling_mode: ScalingMode::FixedVertical {
+                    viewport_height: height,
+                },
+                ..OrthographicProjection::default_3d()
+            };
+            projection.update(1920., 1080.);
+            let camera = Camera {
+                computed: ComputedCameraValues {
+                    clip_from_view: projection.get_clip_from_view(),
+                    target_info: Some(RenderTargetInfo {
+                        physical_size: UVec2::new(1920, 1080),
+                        scale_factor: 1.,
+                    }),
+                    ..default()
+                },
+                ..default()
+            };
+            let pose = GlobalTransform::from(
+                Transform::from_translation(eye).looking_at(Vec3::new(-4., 0., 1.), Vec3::NEG_Z),
+            );
+            let bounds = viewport_bounds(&camera, &pose, &simulation).unwrap();
+            let mut candidates = Vec::new();
+            visit_window(&cache.entries, Some(bounds), |i, _| candidates.push(i));
+            if height == 6. {
+                assert!(candidates.len() < cache.entries.len());
+            }
+            let visible = |i: &usize| {
+                let coord = cache.entries[*i].filter.coordinate;
+                let center = crate::map_layout::micro_hex_center_xz(coord);
+                let height = crate::terrain::elevation_to_world_height(
+                    simulation.tile(coord).unwrap().elevation(),
+                );
+                camera
+                    .world_to_viewport(&pose, Vec3::new(center.x, height, center.y))
+                    .is_ok_and(|p| camera.logical_viewport_rect().unwrap().contains(p))
+            };
+            assert_eq!(
+                candidates.into_iter().filter(visible).collect::<Vec<_>>(),
+                (0..cache.entries.len()).filter(visible).collect::<Vec<_>>()
+            );
+        }
+    }
+
+    #[test]
     fn micro_stack_counter_pool_grows_on_content_changes_and_retains_camera_idle_widgets() {
         let groups = fixture_groups(MicroHexCoord::new(-7, -2));
         let entries = local_entries(
@@ -2955,5 +3205,15 @@ mod tests {
             .collect::<BTreeSet<_>>();
         assert_eq!(grown.len(), 528);
         assert!(first.is_subset(&grown));
+        app.init_resource::<VisibleAnchors>();
+        app.update();
+        let reduced = app
+            .world_mut()
+            .query_filtered::<Entity, With<CounterIdentityLabel>>()
+            .iter(app.world())
+            .collect::<BTreeSet<_>>();
+        assert_eq!(reduced.len(), 32);
+        assert!(reduced.is_subset(&first));
+        assert_eq!(app.world().resource::<MicroStackCache>().entries.len(), 513);
     }
 }

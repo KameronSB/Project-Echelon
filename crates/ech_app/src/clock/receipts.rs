@@ -90,7 +90,26 @@ pub(super) fn record(
             receipt.batch = true;
             receipt.accepted = group.assigned.len();
             receipt.rejected = group.unassigned.len();
-            receipt.progress = "Travel uses simulation ticks.";
+            receipt.progress = if let C::PlayerOrder { target, append, .. }
+            | C::PlayerMove { target, append, .. } = command
+            {
+                let action = match (*append, admission) {
+                    (true, _) => "Manual waypoint",
+                    (_, Ok(R::GroupAreaMove(_))) => "Manual move",
+                    _ => "Manual advance",
+                };
+                receipt.subject = format!("{action} ({}, {})", target.q(), target.r());
+                if group
+                    .assigned
+                    .iter()
+                    .any(|member| state.unit_frontline_participation(member.unit_id).is_some())
+                {
+                    receipt.subject.push_str(" | Front may have gaps");
+                }
+                "Units hold on arrival. Choose Resume plan to release manual control."
+            } else {
+                "Travel uses simulation ticks."
+            };
             receipt.first_reason = group.unassigned.first().map(|failure| {
                 format!(
                     "{} (unit {})",
@@ -102,11 +121,33 @@ pub(super) fn record(
                 receipt.first_reason = Some("no recipients".into());
             }
         }
+        Ok(R::PlanResumed { unit_ids }) => {
+            receipt.batch = true;
+            receipt.accepted = unit_ids.len();
+            receipt.rejected = match command {
+                C::ResumePlan { unit_ids } => unit_ids.len().saturating_sub(receipt.accepted),
+                _ => 0,
+            };
+            if receipt.rejected > 0 {
+                receipt.first_reason = Some("Manual control changed. Reselect and retry.".into());
+            }
+            receipt.progress = "Manual holds released. Existing duties can resume.";
+        }
         Ok(R::AttackOrder(attack)) => {
             receipt.batch = true;
             receipt.accepted = attack.accepted_active.len() + attack.accepted_reserve.len();
             receipt.rejected = attack.rejected_attackers.len();
-            receipt.progress = "Combat resolves on simulation ticks.";
+            receipt.progress = if matches!(command, C::PlayerAttack { .. }) {
+                if attack
+                    .accepted_attackers()
+                    .any(|id| state.unit_frontline_participation(id).is_some())
+                {
+                    receipt.subject.push_str(" | Front may have gaps");
+                }
+                "Combat resolves on simulation ticks. Choose Resume plan to release manual control."
+            } else {
+                "Combat resolves on simulation ticks."
+            };
             receipt.first_reason = attack.rejected_attackers.first().map(|failure| {
                 format!(
                     "{} (unit {})",
@@ -172,6 +213,16 @@ pub(super) fn record(
                 receipt.accepted = 1;
                 receipt.rejected = 0;
                 receipt.progress = progress(result, command);
+                if let C::PlayerMove { unit_ids, .. } = command {
+                    if unit_ids
+                        .iter()
+                        .any(|&id| state.unit_frontline_participation(id).is_some())
+                    {
+                        receipt.subject.push_str(" | Front may have gaps");
+                    }
+                    receipt.progress =
+                        "Units hold on arrival. Choose Resume plan to release manual control.";
+                }
                 receipt.idle_halts = usize::from(matches!(result, R::NoMovementPlan(_)));
                 if let R::DestinationIntentSet {
                     immediate_contact: Some(contact),
@@ -220,6 +271,28 @@ fn subject(command: &C, state: &ech_sim::GameState) -> String {
             .map_or("unavailable command", |record| record.technical_label())
     };
     match command {
+        C::PlayerOrder { target, append, .. } => format!(
+            "{} ({}, {})",
+            if *append {
+                "Manual waypoint"
+            } else {
+                "Manual order"
+            },
+            target.q(),
+            target.r()
+        ),
+        C::PlayerMove { target, append, .. } => format!(
+            "{} ({}, {})",
+            if *append {
+                "Manual waypoint"
+            } else {
+                "Manual move"
+            },
+            target.q(),
+            target.r()
+        ),
+        C::PlayerAttack { target, .. } => format!("Manual attack ({}, {})", target.q(), target.r()),
+        C::ResumePlan { .. } => "Resume plan".into(),
         C::IssueAdvanceTo { unit_id, .. } => format!("Advance unit {unit_id}"),
         C::ReplaceMovementPlan { unit_id, .. } | C::ReplaceLocalMovementPlan { unit_id, .. } => {
             format!("Move unit {unit_id}")
@@ -370,20 +443,22 @@ fn subject(command: &C, state: &ech_sim::GameState) -> String {
     }
 }
 
-fn group_reason(reason: ech_sim::GroupUnitFailureReason) -> &'static str {
+fn group_reason(reason: ech_sim::GroupUnitFailureReason) -> String {
     use ech_sim::GroupUnitFailureReason::*;
     match reason {
         UnknownUnit => "unknown unit",
         WrongFaction => "wrong faction",
         AuthorityRejected => "outside command authority",
-        NoAvailableStackSlot => "no free stack slot",
-        NoRoute => "no route",
-        OutsidePlanningHorizon => "beyond the planning horizon",
-        CannotMove => "cannot move",
-        AlreadyEngaged => "already engaged",
-        InvalidTarget => "invalid target",
-        GroupSizeLimitExceeded => "group size limit exceeded",
+        NoAvailableStackSlot => "no free stack slot · choose less crowded ground",
+        NoRoute => "no route · choose reachable terrain",
+        OutsidePlanningHorizon => "beyond the planning horizon · choose a closer waypoint",
+        CannotMove => "cannot move · inspect readiness",
+        AlreadyEngaged => "already engaged · wait for disengagement",
+        InvalidTarget => "invalid target · choose passable ground",
+        GroupSizeLimitExceeded => "group size limit exceeded · select fewer units",
+        ContactRejected(reason) => return crate::operational_ui::attack_rejection_text(reason),
     }
+    .into()
 }
 
 pub(super) fn rejection_reason(result: &R, state: &ech_sim::GameState) -> Option<String> {
@@ -463,6 +538,7 @@ pub(super) fn rejection_reason(result: &R, state: &ech_sim::GameState) -> Option
             crate::personnel_ui::assignment_reason(state, reason)
         }
         R::NoMovementPlan(_)
+        | R::PlanResumed { .. }
         | R::ArmyResponsibility { .. }
         | R::CombatCancelled { .. }
         | R::DestinationIntentSet { .. }
@@ -610,6 +686,36 @@ mod tests {
                 .receipt_detail()
                 .contains("contact attack did not start")
         );
+    }
+
+    #[test]
+    fn manual_contact_refusal_names_the_failed_unit_and_specific_cause() {
+        let unit = UnitId::new(1001);
+        let mut receipt = None;
+        record(
+            &mut receipt,
+            &C::PlayerOrder {
+                unit_ids: vec![unit],
+                target: MicroHexCoord::new(-1, 0),
+                append: false,
+            },
+            Ok(&R::GroupAreaAdvance(ech_sim::GroupAreaMoveResult {
+                assigned: Vec::new(),
+                unassigned: vec![ech_sim::GroupUnitFailure {
+                    unit_id: unit,
+                    reason: ech_sim::GroupUnitFailureReason::ContactRejected(
+                        AttackUnitFailureReason::ParticipationCapacityUnavailable,
+                    ),
+                }],
+            })),
+            crate::simulation::SimulationResource::provisional().state(),
+        );
+        let mut feedback = ContextualOrderFeedback::default();
+        receipt.unwrap().publish(&mut feedback, SimTick::ZERO, None);
+        let message = feedback.message();
+        assert!(message.starts_with("Rejected 0/1"));
+        assert!(message.contains("Participation capacity unavailable"));
+        assert!(message.contains(&format!("unit {unit}")));
     }
 
     #[test]

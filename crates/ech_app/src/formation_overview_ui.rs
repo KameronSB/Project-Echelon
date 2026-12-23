@@ -29,12 +29,9 @@ impl Plugin for FormationOverviewUiPlugin {
             .init_session_resource::<FormationCounterDiagnostics>()
             .init_session_resource::<FormationCounterHover>()
             .add_session_systems(
-                Update,
-                reconcile_counters.after(crate::macro_units::update_macro_cache),
-            )
-            .add_session_systems(
                 PostUpdate,
-                project_counters
+                (reconcile_counters, project_counters)
+                    .chain()
                     .after(bevy::camera::CameraUpdateSystems)
                     .after(bevy::transform::TransformSystems::Propagate)
                     .after(crate::overview::OverviewResolved)
@@ -91,6 +88,9 @@ struct FormationCounterPool {
     layer: Option<Entity>,
     generation: Option<u64>,
     entries: BTreeMap<LocalFormationKey, Entry>,
+    by_anchor: BTreeMap<ech_core::MicroHexCoord, Vec<LocalFormationKey>>,
+    window: Option<(IVec2, IVec2)>,
+    active: bool,
 }
 
 #[derive(Default)]
@@ -126,21 +126,54 @@ fn content(key: LocalFormationKey, presence: &LocalFormationPresence) -> Counter
     }
 }
 
+/// Reconcile only anchors inside the current elevated viewport bounds.
+/// Exact projection below still decides whether an individual face is drawn.
+#[allow(clippy::too_many_arguments)]
 fn reconcile_counters(
     mut commands: Commands,
     cache: Res<MacroUnitCache>,
     mut pool: ResMut<FormationCounterPool>,
     mut widgets: Query<&mut CounterContent, With<FormationCounter>>,
     mut diagnostics: ResMut<FormationCounterDiagnostics>,
+    cameras: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
+    simulation: Option<Res<SimulationResource>>,
+    overview: Option<Res<Overview>>,
 ) {
-    if pool.generation == Some(cache.generation) {
+    let active = overview.as_deref().is_none_or(Overview::formations);
+    let window = active
+        .then(|| {
+            let (camera, transform) = cameras.single().ok()?;
+            crate::units::micro_stacks::viewport_bounds(camera, transform, simulation.as_deref()?)
+        })
+        .flatten();
+    let changed = pool.generation != Some(cache.generation);
+    if !changed && pool.window == window && pool.active == active {
         return;
     }
-    diagnostics.cached = cache
-        .local_formations
-        .values()
-        .flat_map(|p| p.units.iter().copied())
-        .collect();
+    if changed {
+        pool.by_anchor.clear();
+        diagnostics.cached.clear();
+        for (&key, presence) in &cache.local_formations {
+            pool.by_anchor.entry(presence.anchor).or_default().push(key);
+            diagnostics.cached.extend(presence.units.iter().copied());
+        }
+    }
+    pool.active = active;
+    pool.window = window;
+    pool.generation = Some(cache.generation);
+    let mut needed = BTreeMap::new();
+    if active {
+        let (min, max) = window.unwrap_or((IVec2::MIN, IVec2::MAX));
+        let first = ech_core::MicroHexCoord::new(min.x, min.y);
+        let last = ech_core::MicroHexCoord::new(max.x, max.y);
+        for (anchor, keys) in pool.by_anchor.range(first..=last) {
+            if (min.y..=max.y).contains(&anchor.r()) {
+                for (slot, &key) in keys.iter().enumerate() {
+                    needed.insert(key, (slot, keys.len()));
+                }
+            }
+        }
+    }
     let layer = *pool.layer.get_or_insert_with(|| {
         commands
             .spawn((
@@ -156,24 +189,22 @@ fn reconcile_counters(
             ))
             .id()
     });
-    let removed = pool
-        .entries
-        .keys()
-        .filter(|k| !cache.local_formations.contains_key(k))
-        .copied()
-        .collect::<Vec<_>>();
-    for key in removed {
-        if let Some(entry) = pool.entries.remove(&key) {
-            commands.entity(entry.entity).despawn();
+    // Reuse vacated slots before allocating new children on a camera pan.
+    let mut spare = Vec::new();
+    pool.entries.retain(|key, entry| {
+        let keep = needed.contains_key(key);
+        if !keep {
+            spare.push(entry.entity);
         }
-    }
-    let mut shared = BTreeMap::<_, Vec<_>>::new();
-    for (&key, presence) in &cache.local_formations {
-        shared.entry(presence.anchor).or_default().push(key);
-    }
-    for (&key, presence) in &cache.local_formations {
-        let keys = &shared[&presence.anchor];
-        let slot = keys.binary_search(&key).unwrap_or(0);
+        keep
+    });
+    for (key, (slot, count)) in needed {
+        if !changed && pool.entries.contains_key(&key) {
+            continue;
+        }
+        let Some(presence) = cache.local_formations.get(&key) else {
+            continue;
+        };
         let content = content(key, presence);
         // The hover card displays at most three lines of 31 characters.
         let summary = if key.formation.is_some() {
@@ -194,7 +225,7 @@ fn reconcile_counters(
         };
         if let Some(entry) = pool.entries.get_mut(&key) {
             entry.slot = slot;
-            entry.count = keys.len();
+            entry.count = count;
             entry.summary = summary;
             if let Ok(mut current) = widgets.get_mut(entry.entity)
                 && !current.same_summary(&content)
@@ -204,7 +235,11 @@ fn reconcile_counters(
                 current.selected = selected;
             }
         } else {
-            let entity = counter_style::spawn_counter(&mut commands, OPERATIONAL_SIZE);
+            let entity = spare.pop().unwrap_or_else(|| {
+                let entity = counter_style::spawn_counter(&mut commands, OPERATIONAL_SIZE);
+                commands.entity(layer).add_child(entity);
+                entity
+            });
             commands.entity(entity).insert((
                 Name::new(format!("{} local presence", presence.label)),
                 FormationCounter(key),
@@ -212,19 +247,20 @@ fn reconcile_counters(
                 ZIndex(0),
                 crate::units::CounterLabelObstacle,
             ));
-            commands.entity(layer).add_child(entity);
             pool.entries.insert(
                 key,
                 Entry {
                     entity,
                     slot,
-                    count: keys.len(),
+                    count,
                     summary,
                 },
             );
         }
     }
-    pool.generation = Some(cache.generation);
+    for entity in spare {
+        commands.entity(entity).despawn();
+    }
 }
 
 #[derive(SystemParam)]
@@ -364,6 +400,9 @@ fn project_counters(
     let active = view.overview.level == RepresentationLevel::Formations;
     let mut projected = BTreeMap::new();
     if active {
+        if diagnostics.enabled {
+            diagnostics.eligible = diagnostics.cached.clone();
+        }
         let map = view
             .hud
             .as_deref()
@@ -375,17 +414,11 @@ fn project_counters(
             let Some(presence) = view.cache.local_formations.get(&key) else {
                 continue;
             };
-            if diagnostics.enabled {
-                diagnostics.eligible.extend(presence.units.iter().copied());
-            }
             let point = camera
                 .world_to_viewport(transform, presence.world_anchor)
                 .ok()
                 .and_then(|p| ui.screen_to_ui(p));
             let Some(point) = point.filter(|p| p.is_finite() && viewport.contains(*p)) else {
-                if diagnostics.enabled {
-                    diagnostics.offscreen.extend(presence.units.iter().copied());
-                }
                 continue;
             };
             let selected = selected_cache.keys.contains_key(&key);
@@ -535,6 +568,13 @@ fn project_counters(
             }
             visible.set_if_neq(Visibility::Hidden);
         }
+    }
+    if diagnostics.enabled {
+        diagnostics.offscreen = diagnostics
+            .eligible
+            .difference(&diagnostics.published)
+            .copied()
+            .collect();
     }
     diagnostics.projection_micros = started.elapsed().as_micros();
 }

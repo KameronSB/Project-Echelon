@@ -1,10 +1,7 @@
 use crate::session::SessionAppExt;
-use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
+use std::collections::{BTreeMap, BTreeSet};
 
-use bevy::{
-    asset::RenderAssetUsages, mesh::Indices, prelude::*,
-    render::render_resource::PrimitiveTopology, transform::TransformSystems,
-};
+use bevy::{prelude::*, transform::TransformSystems};
 use ech_core::MicroHexCoord;
 use ech_sim::{CombatProfileId, FactionId, FormationKind, GameState, Unit, UnitId, UnitRole};
 
@@ -21,8 +18,6 @@ const HQ_MARKER_WIDTH: f32 = 1.12;
 const HQ_MARKER_DEPTH: f32 = 1.02;
 const UNIT_MARKER_HEIGHT: f32 = 0.22;
 const UNIT_MARKER_CLEARANCE: f32 = 0.11;
-const COUNTER_MARKING_RAISE: f32 = 0.02;
-const SYMBOL_STROKE_WIDTH: f32 = 0.06;
 const COUNTER_LABEL_SIZE: Vec2 = crate::counter_style::TACTICAL_SIZE;
 // A small physical location pin remains beneath screen counters. Military
 // identity, counts and echelon are carried by the readable UI face.
@@ -102,7 +97,6 @@ impl Plugin for UnitPresentationPlugin {
                 PostUpdate,
                 (
                     sync_unit_marker_visibility,
-                    sync_stack_badges,
                     apply_unit_highlighting,
                     update_selected_unit_readout,
                     counter_hover::update,
@@ -121,8 +115,6 @@ impl Plugin for UnitPresentationPlugin {
 #[derive(Clone, Copy, Debug)]
 struct UnitPresentationEntities {
     marker: Entity,
-    badge: Entity,
-    backing: Entity,
 }
 
 /// Client-local stable lookup used to update one counter without scanning all
@@ -141,7 +133,7 @@ struct UnitMarkerSyncCache {
     selected_units: Vec<UnitId>,
     selected_formation_hqs: Vec<UnitId>,
     highlighted_units: BTreeSet<UnitId>,
-    visibility_stamp: Option<(bool, crate::combat::CombatVisibilityPolicy)>,
+    visibility_stamp: Option<crate::combat::CombatVisibilityPolicy>,
     affected_units: BTreeSet<UnitId>,
     #[cfg(test)]
     visited_units: Vec<UnitId>,
@@ -357,53 +349,17 @@ pub(crate) fn physical_grade(unit: &Unit, state: &GameState) -> &'static str {
 #[allow(dead_code)] // Semantic marker queried by presentation diagnostics and tests.
 struct CounterEchelonMark(CounterEchelon);
 
-#[derive(Component)]
-struct StackCountMark(UnitId);
-
-#[derive(Component)]
-struct StackBadgeBacking(UnitId);
-
 #[derive(Resource)]
 struct CounterSymbolMeshes {
     battalion_marker: Handle<Mesh>,
     headquarters_marker: Handle<Mesh>,
-    infantry: Handle<Mesh>,
-    headquarters: Handle<Mesh>,
-    battalion: Handle<Mesh>,
-    regiment: Handle<Mesh>,
-    brigade: Handle<Mesh>,
-    division: Handle<Mesh>,
-    corps: Handle<Mesh>,
-    army: Handle<Mesh>,
-    army_group: Handle<Mesh>,
-    stack_badge_backing: Handle<Mesh>,
 }
 
 impl CounterSymbolMeshes {
-    fn role(&self, role: CounterRoleSymbol) -> Handle<Mesh> {
-        match role {
-            CounterRoleSymbol::Infantry => self.infantry.clone(),
-            CounterRoleSymbol::Headquarters => self.headquarters.clone(),
-        }
-    }
-
     fn marker(&self, role: UnitRole) -> Handle<Mesh> {
         match role {
             UnitRole::Battalion => self.battalion_marker.clone(),
             UnitRole::Headquarters => self.headquarters_marker.clone(),
-        }
-    }
-
-    fn echelon(&self, echelon: CounterEchelon) -> Option<Handle<Mesh>> {
-        match echelon {
-            CounterEchelon::Battalion => Some(self.battalion.clone()),
-            CounterEchelon::Regiment => Some(self.regiment.clone()),
-            CounterEchelon::Brigade => Some(self.brigade.clone()),
-            CounterEchelon::Division => Some(self.division.clone()),
-            CounterEchelon::Corps => Some(self.corps.clone()),
-            CounterEchelon::Army => Some(self.army.clone()),
-            CounterEchelon::ArmyGroup => Some(self.army_group.clone()),
-            CounterEchelon::Force | CounterEchelon::Unspecified => None,
         }
     }
 }
@@ -415,10 +371,6 @@ struct UnitMaterials {
     side_a_hq: Handle<StandardMaterial>,
     side_b_hq: Handle<StandardMaterial>,
     selected: Handle<StandardMaterial>,
-    marking: Handle<StandardMaterial>,
-    headquarters_ink: Handle<StandardMaterial>,
-    badge_text: Handle<StandardMaterial>,
-    badge_backing: Handle<StandardMaterial>,
 }
 
 impl UnitMaterials {
@@ -469,30 +421,6 @@ fn setup_unit_presentation(
             UNIT_MARKER_HEIGHT,
             HQ_MARKER_DEPTH,
         )),
-        infantry: meshes.add(stroke_symbol_mesh(&[
-            (Vec2::new(-0.42, -0.34), Vec2::new(0.42, 0.34)),
-            (Vec2::new(-0.42, 0.34), Vec2::new(0.42, -0.34)),
-        ])),
-        headquarters: meshes.add(stroke_symbol_mesh(&[
-            (Vec2::new(-0.34, -0.01), Vec2::new(-0.34, 0.32)),
-            (Vec2::new(-0.34, 0.15), Vec2::new(-0.06, 0.15)),
-            (Vec2::new(-0.06, -0.01), Vec2::new(-0.06, 0.32)),
-            (Vec2::new(0.07, -0.01), Vec2::new(0.07, 0.32)),
-            (Vec2::new(0.07, 0.32), Vec2::new(0.35, 0.32)),
-            (Vec2::new(0.35, 0.32), Vec2::new(0.35, 0.0)),
-            (Vec2::new(0.35, 0.0), Vec2::new(0.07, 0.0)),
-            // The tail points toward the visual lower-right at the default
-            // camera orientation; keeping it geometric avoids font rotation.
-            (Vec2::new(0.25, -0.07), Vec2::new(0.41, 0.06)),
-        ])),
-        battalion: meshes.add(echelon_mesh(CounterEchelon::Battalion)),
-        regiment: meshes.add(echelon_mesh(CounterEchelon::Regiment)),
-        brigade: meshes.add(echelon_mesh(CounterEchelon::Brigade)),
-        division: meshes.add(echelon_mesh(CounterEchelon::Division)),
-        corps: meshes.add(echelon_mesh(CounterEchelon::Corps)),
-        army: meshes.add(echelon_mesh(CounterEchelon::Army)),
-        army_group: meshes.add(echelon_mesh(CounterEchelon::ArmyGroup)),
-        stack_badge_backing: meshes.add(Cuboid::new(0.28, 0.015, 0.19)),
     };
     let unit_materials = UnitMaterials {
         side_a: materials.add(StandardMaterial {
@@ -520,38 +448,11 @@ fn setup_unit_presentation(
             unlit: true,
             ..default()
         }),
-        marking: materials.add(StandardMaterial {
-            base_color: Color::srgb(0.96, 0.96, 0.9),
-            unlit: true,
-            ..default()
-        }),
-        headquarters_ink: materials.add(StandardMaterial {
-            base_color: Color::srgb(0.025, 0.045, 0.065),
-            unlit: true,
-            ..default()
-        }),
-        badge_text: materials.add(StandardMaterial {
-            base_color: Color::BLACK,
-            unlit: true,
-            ..default()
-        }),
-        badge_backing: materials.add(StandardMaterial {
-            base_color: Color::srgb(0.94, 0.92, 0.82),
-            unlit: true,
-            ..default()
-        }),
     };
 
     let mut presentation_index = UnitPresentationIndex::default();
     for unit in simulation.state().units().filter(|unit| unit.is_on_map()) {
-        if let Some(entities) = spawn_unit_presentation(
-            &mut commands,
-            &mut meshes,
-            simulation.state(),
-            unit,
-            &symbol_meshes,
-            &unit_materials,
-        ) {
+        if let Some(entities) = spawn_unit_presentation(&mut commands, simulation.state(), unit) {
             presentation_index.0.insert(unit.id(), entities);
         }
     }
@@ -581,7 +482,8 @@ fn setup_unit_presentation(
         Visibility::Hidden,
         HeadquartersHover,
     ));
-    let counter_capacity = simulation.state().units().len().saturating_add(16).max(32);
+    // The viewport pool grows before the first projection, never from roster size.
+    let counter_capacity = 32;
     for slot in 0..counter_capacity {
         let entity = crate::counter_style::spawn_counter(&mut commands, COUNTER_LABEL_SIZE);
         commands.entity(entity).insert((
@@ -626,11 +528,8 @@ fn setup_unit_presentation(
 
 fn spawn_unit_presentation(
     commands: &mut Commands,
-    meshes: &mut Assets<Mesh>,
     state: &GameState,
     unit: &Unit,
-    symbol_meshes: &CounterSymbolMeshes,
-    unit_materials: &UnitMaterials,
 ) -> Option<UnitPresentationEntities> {
     if !unit.is_on_map() {
         return None;
@@ -649,87 +548,19 @@ fn spawn_unit_presentation(
         );
         return None;
     };
-    // Badge geometry is mutable because its digits are rewritten when the
-    // authoritative stack load changes, so every marker owns one mesh handle.
-    let badge_mesh = meshes.add(stack_badge_mesh(2, 4));
-    let mut marker = commands.spawn((
+    let marker = commands.spawn((
         Name::new(format!("Provisional unit {}", unit.technical_label())),
-        Mesh3d(symbol_meshes.marker(unit.role())),
-        MeshMaterial3d(unit_materials.for_unit(unit.faction(), unit.role())),
         Transform::from_translation(position).with_scale(MAP_ANCHOR_SCALE),
         Visibility::Hidden,
         UnitMarker(unit.id()),
+        // A single pin retains physical identity and semantic marks. Readable
+        // symbols and stack information belong to the pooled screen face.
+        CounterRoleMark(role),
+        CounterEchelonMark(echelon),
     ));
     let marker_entity = marker.id();
-    let mut badge_entity = None;
-    let mut backing_entity = None;
-    marker.with_children(|parent| {
-        let marking = match unit.role() {
-            UnitRole::Battalion => unit_materials.marking.clone(),
-            UnitRole::Headquarters => unit_materials.headquarters_ink.clone(),
-        };
-        parent.spawn((
-            Name::new(format!("Counter role {role:?}")),
-            Mesh3d(symbol_meshes.role(role)),
-            MeshMaterial3d(marking.clone()),
-            Transform::from_xyz(0.0, UNIT_MARKER_HEIGHT * 0.5 + COUNTER_MARKING_RAISE, 0.0),
-            CounterRoleMark(role),
-            Visibility::Hidden,
-        ));
-        if let Some(mesh) = symbol_meshes.echelon(echelon) {
-            parent.spawn((
-                Name::new(format!("Counter echelon {echelon:?}")),
-                Mesh3d(mesh),
-                MeshMaterial3d(marking.clone()),
-                Transform::from_xyz(
-                    0.0,
-                    UNIT_MARKER_HEIGHT * 0.5 + COUNTER_MARKING_RAISE * 1.5,
-                    0.0,
-                ),
-                CounterEchelonMark(echelon),
-                Visibility::Hidden,
-            ));
-        }
-        badge_entity = Some(
-            parent
-                .spawn((
-                    Name::new("Stack load/capacity badge"),
-                    Mesh3d(badge_mesh),
-                    MeshMaterial3d(unit_materials.badge_text.clone()),
-                    Transform::from_xyz(
-                        0.0,
-                        UNIT_MARKER_HEIGHT * 0.5 + COUNTER_MARKING_RAISE * 3.0,
-                        0.0,
-                    ),
-                    Visibility::Hidden,
-                    StackCountMark(unit.id()),
-                ))
-                .id(),
-        );
-        backing_entity = Some(
-            parent
-                .spawn((
-                    Name::new("Stack badge high-contrast backing"),
-                    Mesh3d(symbol_meshes.stack_badge_backing.clone()),
-                    MeshMaterial3d(unit_materials.badge_backing.clone()),
-                    Transform::from_xyz(
-                        0.49,
-                        UNIT_MARKER_HEIGHT * 0.5 + COUNTER_MARKING_RAISE,
-                        0.34,
-                    ),
-                    Visibility::Hidden,
-                    StackBadgeBacking(unit.id()),
-                ))
-                .id(),
-        );
-    });
-    let (Some(badge), Some(backing)) = (badge_entity, backing_entity) else {
-        return None;
-    };
     Some(UnitPresentationEntities {
         marker: marker_entity,
-        badge,
-        backing,
     })
 }
 
@@ -738,33 +569,23 @@ fn spawn_unit_presentation(
 /// in `ech_sim`; this cache only owns the Bevy entities that display them.
 fn reconcile_unit_presentation(
     mut commands: Commands,
-    mut meshes: ResMut<Assets<Mesh>>,
+    mut observed: Local<Option<(u64, usize)>>,
     simulation: Res<SimulationResource>,
-    symbol_meshes: Res<CounterSymbolMeshes>,
-    unit_materials: Res<UnitMaterials>,
     mut presentation_index: ResMut<UnitPresentationIndex>,
 ) {
-    if simulation
-        .state()
-        .units()
-        .filter(|unit| unit.is_on_map())
-        .all(|unit| presentation_index.0.contains_key(&unit.id()))
-    {
+    // Existing markers retain identity through movement and defeat. Only a
+    // roster or OOB change can introduce a physical marker.
+    let stamp = (simulation.oob_version(), simulation.state().units().len());
+    if *observed == Some(stamp) {
         return;
     }
+    *observed = Some(stamp);
     for unit in simulation.state().units().filter(|unit| unit.is_on_map()) {
-        let Entry::Vacant(entry) = presentation_index.0.entry(unit.id()) else {
+        if presentation_index.0.contains_key(&unit.id()) {
             continue;
-        };
-        if let Some(entities) = spawn_unit_presentation(
-            &mut commands,
-            &mut meshes,
-            simulation.state(),
-            unit,
-            &symbol_meshes,
-            &unit_materials,
-        ) {
-            entry.insert(entities);
+        }
+        if let Some(entities) = spawn_unit_presentation(&mut commands, simulation.state(), unit) {
+            presentation_index.0.insert(unit.id(), entities);
         }
     }
 }
@@ -779,128 +600,6 @@ fn counter_symbols(unit: &Unit, state: &GameState) -> Option<(CounterRoleSymbol,
         CombatProfileId::Headquarters => CounterRoleSymbol::Headquarters,
     };
     Some((role, CounterEchelon::for_formation(formation.kind())?))
-}
-
-fn echelon_mesh(echelon: CounterEchelon) -> Mesh {
-    let region = if echelon == CounterEchelon::Battalion {
-        BATTALION_ECHELON_REGION
-    } else {
-        ECHELON_REGION
-    };
-    let y0 = region.min.y + 0.03;
-    let y1 = region.max.y - 0.02;
-    let segments = match echelon {
-        CounterEchelon::Battalion => vec![
-            (Vec2::new(-0.10, y0), Vec2::new(-0.10, y1)),
-            (Vec2::new(0.10, y0), Vec2::new(0.10, y1)),
-        ],
-        CounterEchelon::Regiment => vec![
-            (Vec2::new(-0.17, y0), Vec2::new(-0.17, y1)),
-            (Vec2::new(0.0, y0), Vec2::new(0.0, y1)),
-            (Vec2::new(0.17, y0), Vec2::new(0.17, y1)),
-        ],
-        CounterEchelon::Force | CounterEchelon::Unspecified => Vec::new(),
-        CounterEchelon::Brigade
-        | CounterEchelon::Division
-        | CounterEchelon::Corps
-        | CounterEchelon::Army
-        | CounterEchelon::ArmyGroup => {
-            let count = echelon.marker().map_or(0, str::len);
-            let pitch = (0.90 / count as f32).min(0.27);
-            let half_width = (pitch * 0.36).min(0.13);
-            (0..count)
-                .flat_map(|index| {
-                    let x = (index as f32 - (count as f32 - 1.0) * 0.5) * pitch;
-                    [
-                        (Vec2::new(x - half_width, y0), Vec2::new(x + half_width, y1)),
-                        (Vec2::new(x - half_width, y1), Vec2::new(x + half_width, y0)),
-                    ]
-                })
-                .collect()
-        }
-    };
-    stroke_symbol_mesh(&segments)
-}
-
-fn stack_badge_mesh(load: u16, capacity: u16) -> Mesh {
-    let left = STACK_BADGE_REGION.min.x + 0.02;
-    let right = STACK_BADGE_REGION.max.x - 0.01;
-    let top = STACK_BADGE_REGION.min.y + 0.02;
-    let bottom = STACK_BADGE_REGION.max.y - 0.02;
-    let digit_width = (right - left) * 0.32;
-    let mut segments = seven_segment_digit(load, left, top, digit_width, bottom);
-    segments.push((
-        Vec2::new(left + digit_width * 1.2, bottom),
-        Vec2::new(left + digit_width * 1.65, top),
-    ));
-    segments.extend(seven_segment_digit(
-        capacity,
-        left + digit_width * 1.85,
-        top,
-        digit_width,
-        bottom,
-    ));
-    stroke_symbol_mesh(&segments)
-}
-
-fn seven_segment_digit(
-    digit: u16,
-    left: f32,
-    top: f32,
-    width: f32,
-    bottom: f32,
-) -> Vec<(Vec2, Vec2)> {
-    let middle = (top + bottom) * 0.5;
-    let a = (Vec2::new(left, top), Vec2::new(left + width, top));
-    let b = (
-        Vec2::new(left + width, top),
-        Vec2::new(left + width, middle),
-    );
-    let c = (
-        Vec2::new(left + width, middle),
-        Vec2::new(left + width, bottom),
-    );
-    let d = (Vec2::new(left, bottom), Vec2::new(left + width, bottom));
-    let e = (Vec2::new(left, middle), Vec2::new(left, bottom));
-    let f = (Vec2::new(left, top), Vec2::new(left, middle));
-    let g = (Vec2::new(left, middle), Vec2::new(left + width, middle));
-    let all = [a, b, c, d, e, f, g];
-    let enabled: &[usize] = match digit {
-        0 => &[0, 1, 2, 3, 4, 5],
-        1 => &[1, 2],
-        2 => &[0, 1, 6, 4, 3],
-        3 => &[0, 1, 6, 2, 3],
-        4 => &[5, 6, 1, 2],
-        _ => &[],
-    };
-    enabled
-        .iter()
-        .filter_map(|&index| all.get(index).copied())
-        .collect()
-}
-
-fn stroke_symbol_mesh(segments: &[(Vec2, Vec2)]) -> Mesh {
-    let mut positions = Vec::with_capacity(segments.len() * 4);
-    let mut indices = Vec::with_capacity(segments.len() * 6);
-    for &(from, to) in segments {
-        let direction = (to - from).normalize_or_zero();
-        let side = Vec2::new(-direction.y, direction.x) * SYMBOL_STROKE_WIDTH * 0.5;
-        let Ok(base) = u32::try_from(positions.len()) else {
-            break;
-        };
-        for point in [from - side, from + side, to + side, to - side] {
-            positions.push([point.x, 0.0, point.y]);
-        }
-        indices.extend([base, base + 1, base + 2, base, base + 2, base + 3]);
-    }
-    let normals = vec![[0.0, 1.0, 0.0]; positions.len()];
-    Mesh::new(
-        PrimitiveTopology::TriangleList,
-        RenderAssetUsages::RENDER_WORLD | RenderAssetUsages::MAIN_WORLD,
-    )
-    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
-    .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
-    .with_inserted_indices(Indices::U32(indices))
 }
 
 pub(crate) fn unit_world_position(unit: &Unit, state: &GameState) -> Option<Vec3> {
@@ -1141,11 +840,13 @@ fn sync_unit_marker_positions(
 
 #[allow(clippy::too_many_arguments)]
 fn sync_unit_marker_visibility(
+    mut commands: Commands,
+    symbol_meshes: Res<CounterSymbolMeshes>,
+    unit_materials: Res<UnitMaterials>,
     simulation: Res<SimulationResource>,
     selection: Res<MapSelection>,
     formation_selection: Res<crate::operational_ui::FormationSelection>,
     invalidations: Res<PresentationInvalidations>,
-    overview: Option<Res<crate::overview::Overview>>,
     policy: Option<Res<crate::combat::CombatVisibilityPolicy>>,
     index: Res<UnitPresentationIndex>,
     highlight: Option<Res<FormationHighlight>>,
@@ -1171,12 +872,11 @@ fn sync_unit_marker_visibility(
         cache.affected_units.extend(highlighted.iter().copied());
         cache.highlighted_units.clone_from(highlighted);
     }
-    let overview_enabled = overview.as_deref().is_some_and(|overview| overview.enabled);
     let policy = policy.as_deref().copied().unwrap_or_default();
-    let visibility_stamp = (overview_enabled, policy);
+    let visibility_stamp = policy;
     if cache.visibility_stamp != Some(visibility_stamp) {
-        // A scale transition or visibility change affects retained entities even
-        // when no authoritative position or selection has changed.
+        // Location pins follow selection at every zoom. Only a faction visibility
+        // change needs a global refresh of eligible pins.
         cache.affected_units.extend(index.0.keys().copied());
         cache.visibility_stamp = Some(visibility_stamp);
     }
@@ -1192,6 +892,9 @@ fn sync_unit_marker_visibility(
         let Some(unit) = simulation.unit(unit_id) else {
             if *visibility != Visibility::Hidden {
                 *visibility = Visibility::Hidden;
+                commands
+                    .entity(entities.marker)
+                    .remove::<(Mesh3d, MeshMaterial3d<StandardMaterial>)>();
             }
             continue;
         };
@@ -1212,32 +915,19 @@ fn sync_unit_marker_visibility(
         };
         if *visibility != desired_visibility {
             *visibility = desired_visibility;
+            // Hidden locations retain their stable ID but do not participate
+            // in Bevy mesh extraction or culling. Only selected pins draw.
+            if desired_visibility == Visibility::Visible {
+                commands.entity(entities.marker).insert((
+                    Mesh3d(symbol_meshes.marker(unit.role())),
+                    MeshMaterial3d(unit_materials.for_unit(unit.faction(), unit.role())),
+                ));
+            } else {
+                commands
+                    .entity(entities.marker)
+                    .remove::<(Mesh3d, MeshMaterial3d<StandardMaterial>)>();
+            }
         }
-    }
-}
-
-fn sync_stack_badges(
-    marker_cache: Res<UnitMarkerSyncCache>,
-    index: Res<UnitPresentationIndex>,
-    mut badges: Query<(&StackCountMark, &mut Visibility)>,
-    mut backings: Query<(&StackBadgeBacking, &mut Visibility), Without<StackCountMark>>,
-) {
-    // The screen counter and local browser own readable stack information.
-    // Legacy world digits inherited the tiny pin scale and added illegible marks.
-    for unit_id in &marker_cache.affected_units {
-        let Some(entities) = index.0.get(unit_id) else {
-            continue;
-        };
-        let Ok((badge, mut visibility)) = badges.get_mut(entities.badge) else {
-            continue;
-        };
-        let Ok((backing, mut backing_visibility)) = backings.get_mut(entities.backing) else {
-            continue;
-        };
-        debug_assert_eq!(badge.0, *unit_id);
-        debug_assert_eq!(backing.0, *unit_id);
-        visibility.set_if_neq(Visibility::Hidden);
-        backing_visibility.set_if_neq(Visibility::Hidden);
     }
 }
 
@@ -1491,11 +1181,10 @@ mod tests {
     }
 
     use super::{
-        BATTALION_ECHELON_REGION, BATTALION_MARKER_DEPTH, BATTALION_MARKER_WIDTH,
-        COUNTER_MARKING_RAISE, CounterEchelon, CounterRoleSymbol, ECHELON_REGION,
-        HEADQUARTERS_ROLE_REGION, INFANTRY_ROLE_REGION, STACK_BADGE_REGION, UNIT_MARKER_CLEARANCE,
-        UNIT_MARKER_HEIGHT, UnitMarkerSyncCache, affected_marker_units, counter_symbols,
-        selected_unit_readout, unit_world_position,
+        BATTALION_ECHELON_REGION, BATTALION_MARKER_DEPTH, BATTALION_MARKER_WIDTH, CounterEchelon,
+        CounterRoleSymbol, ECHELON_REGION, HEADQUARTERS_ROLE_REGION, INFANTRY_ROLE_REGION,
+        STACK_BADGE_REGION, UNIT_MARKER_CLEARANCE, UNIT_MARKER_HEIGHT, UnitMarkerSyncCache,
+        affected_marker_units, counter_symbols, selected_unit_readout, unit_world_position,
     };
     use crate::{map_layout::micro_hex_center_xz, terrain::elevation_to_world_height};
 
@@ -1553,7 +1242,7 @@ mod tests {
             .query_filtered::<Entity, With<super::CounterIdentityLabel>>()
             .iter(app.world())
             .collect::<BTreeSet<_>>();
-        assert_eq!(first.len(), before.units().len().saturating_add(16).max(32));
+        assert_eq!(first.len(), 32);
         app.update();
         let second = app
             .world_mut()
@@ -2158,23 +1847,14 @@ mod tests {
             0
         );
 
-        let role_handles = app
-            .world_mut()
-            .query::<(&super::CounterRoleMark, &Mesh3d)>()
-            .iter(app.world())
-            .map(|(mark, mesh)| (mark.0, mesh.0.clone()))
-            .collect::<Vec<_>>();
-        let infantry_handle = role_handles
-            .iter()
-            .find(|(role, _)| *role == CounterRoleSymbol::Infantry)
-            .unwrap()
-            .1
-            .clone();
-        assert!(
-            role_handles
-                .iter()
-                .filter(|(role, _)| *role == CounterRoleSymbol::Infantry)
-                .all(|(_, handle)| *handle == infantry_handle)
+        assert_eq!(
+            app.world_mut().query::<&Mesh3d>().iter(app.world()).count(),
+            0
+        );
+        let symbols = app.world().resource::<super::CounterSymbolMeshes>();
+        assert_ne!(
+            symbols.marker(UnitRole::Battalion),
+            symbols.marker(UnitRole::Headquarters)
         );
         let raised_marks = app
             .world_mut()
@@ -2184,7 +1864,7 @@ mod tests {
             )>>()
             .iter(app.world())
             .all(|transform| {
-                transform.translation.y >= UNIT_MARKER_HEIGHT * 0.5 + COUNTER_MARKING_RAISE
+                transform.translation.y >= UNIT_MARKER_HEIGHT * 0.5 + UNIT_MARKER_CLEARANCE
             });
         assert!(raised_marks);
     }
@@ -2209,23 +1889,18 @@ mod tests {
     }
 
     #[test]
-    fn authoritative_echelons_map_to_nato_markers_and_shared_mesh_strokes() {
-        for (kind, echelon, label, segments) in [
-            (FormationKind::Regiment, CounterEchelon::Regiment, "III", 3),
-            (FormationKind::Brigade, CounterEchelon::Brigade, "X", 2),
-            (FormationKind::Division, CounterEchelon::Division, "XX", 4),
-            (FormationKind::ArmyCorps, CounterEchelon::Corps, "XXX", 6),
-            (FormationKind::Army, CounterEchelon::Army, "XXXX", 8),
-            (
-                FormationKind::ArmyGroup,
-                CounterEchelon::ArmyGroup,
-                "XXXXX",
-                10,
-            ),
+    fn authoritative_echelons_map_to_screen_counter_nato_markers() {
+        for (kind, echelon, label) in [
+            (FormationKind::Regiment, CounterEchelon::Regiment, "III"),
+            (FormationKind::Brigade, CounterEchelon::Brigade, "X"),
+            (FormationKind::Division, CounterEchelon::Division, "XX"),
+            (FormationKind::ArmyCorps, CounterEchelon::Corps, "XXX"),
+            (FormationKind::Army, CounterEchelon::Army, "XXXX"),
+            (FormationKind::ArmyGroup, CounterEchelon::ArmyGroup, "XXXXX"),
         ] {
             assert_eq!(CounterEchelon::for_formation(kind), Some(echelon));
             assert_eq!(super::formation_echelon_marker(kind), Some(label));
-            assert_eq!(super::echelon_mesh(echelon).count_vertices(), segments * 4);
+            assert_eq!(crate::military::symbol(kind), label);
         }
         assert_eq!(super::formation_echelon_marker(FormationKind::Force), None);
         assert_eq!(
@@ -2325,9 +2000,6 @@ mod tests {
             panic!("{result:?}");
         };
         app.update();
-        let meshes = app.world().resource::<super::CounterSymbolMeshes>();
-        assert!(meshes.echelon(CounterEchelon::Army).is_some());
-        assert!(meshes.echelon(CounterEchelon::ArmyGroup).is_some());
         let state = app.world().resource::<SimulationResource>().state();
         let before = state.clone();
         for (formation, expected) in std::iter::once((army, CounterEchelon::Army))
@@ -2470,7 +2142,6 @@ mod tests {
             (
                 super::sync_unit_marker_positions,
                 super::sync_unit_marker_visibility,
-                super::sync_stack_badges,
             )
                 .chain(),
         );
@@ -2492,20 +2163,21 @@ mod tests {
         };
         let close_ids = visible_ids(&mut app);
         assert_eq!(close_ids, BTreeSet::from([selected]));
-        assert!(app.world_mut().query_filtered::<&Visibility, Or<(With<super::StackCountMark>, With<super::StackBadgeBacking>)>>()
-            .iter(app.world()).all(|visibility| *visibility == Visibility::Hidden));
+        // Selected location pins use shared symbol meshes only. There is no
+        // hidden digit mesh per physical unit.
+        let mesh_count = app.world().resource::<Assets<Mesh>>().len();
+        assert_eq!(mesh_count, 2);
+        assert_eq!(
+            app.world_mut().query::<&Mesh3d>().iter(app.world()).count(),
+            1
+        );
 
         app.world_mut()
             .resource_mut::<crate::overview::Overview>()
             .enabled = true;
         app.update();
         assert_eq!(visible_ids(&mut app), BTreeSet::from([selected]));
-        assert!(
-            app.world_mut()
-                .query_filtered::<&Visibility, With<super::StackCountMark>>()
-                .iter(app.world())
-                .all(|visibility| *visibility == Visibility::Hidden)
-        );
+        assert_eq!(mesh_count, app.world().resource::<Assets<Mesh>>().len());
 
         let (formation, hq) = before
             .oob()
