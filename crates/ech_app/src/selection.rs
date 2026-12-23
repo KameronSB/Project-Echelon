@@ -639,7 +639,7 @@ impl CounterClickTracker {
             return CounterClick::Single;
         }
         let double = self.previous.is_some_and(|(previous, last, prior)| {
-            previous == target && prior == modifiers && (0.0..=0.5).contains(&(seconds - last))
+            previous == target && prior == modifiers && (0.0..0.5).contains(&(seconds - last))
         });
         self.previous = (!double).then_some((target, seconds, modifiers));
         if double {
@@ -3617,6 +3617,19 @@ mod tests {
             counter_gesture(&mut clicks, &mut mouse, other, 2.0),
             Some(CounterClick::Single)
         );
+    }
+
+    #[test]
+    fn ctrl_hq_clicks_half_a_second_apart_are_independent_toggles() {
+        let mut clicks = CounterClickTracker::default();
+        let hq = CounterClickTarget::Unit(UnitId::new(1090));
+        let ctrl = SelectionModifiers {
+            control: true,
+            shift: false,
+        };
+        assert_eq!(clicks.complete(hq, 0.0, ctrl), CounterClick::Single);
+        assert_eq!(clicks.complete(hq, 0.5, ctrl), CounterClick::Single);
+        assert_eq!(clicks.complete(hq, 0.999, ctrl), CounterClick::Double);
     }
 
     #[test]
