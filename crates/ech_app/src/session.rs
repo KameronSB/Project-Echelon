@@ -2603,6 +2603,8 @@ struct ReviewBrowserProbe {
     click: bool,
     gesture: Option<(MouseButton, guided::Edge)>,
     guided: bool,
+    opening_fronts: Vec<ech_sim::FrontLineOrderId>,
+    guided_frames: u8,
     wheel: f32,
     text: Option<&'static str>,
     key: Option<KeyCode>,

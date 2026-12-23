@@ -825,23 +825,31 @@ fn march_input(world: &mut World, step: u8, directory: &std::path::Path) {
     }
 }
 
+fn check_fronts(world: &World) {
+    let state = world.resource::<SimulationResource>().state();
+    let fronts = &world.resource::<super::ReviewBrowserProbe>().opening_fronts;
+    assert_eq!(state.front_line_orders().count(), fronts.len());
+    assert!(
+        fronts
+            .iter()
+            .all(|&id| state.front_line_order(id).is_some())
+    );
+}
+
 /// This smoke path drives the rendered browser and map. It never advances
 /// the guide, applies commands or sets the simulation clock.
 pub(super) fn smoke(world: &mut World, step: u8, directory: &std::path::Path) -> bool {
     use super::{Action, ReviewBrowserProbe, review_probe_click};
     use crate::clock::SpeedLevel;
-    let march = std::env::var("ECH_GUIDED_LESSON").as_deref() == Ok("march-direct");
-    let review = Review::from_launch(
-        if march {
-            "march-direct"
-        } else {
-            "v12-defended"
-        },
-        FactionId::SideA,
-        false,
-    )
-    .unwrap();
-    let target = if march { MARCH } else { DEFENDED };
+    let key = std::env::var("ECH_GUIDED_LESSON").unwrap_or_else(|_| "v12-defended".into());
+    let (owner, target) = match key.as_str() {
+        "march-direct" => (FIRST, MARCH),
+        "v12-defended" => (FIRST, DEFENDED),
+        "v12-piacenza" => (THIRD, ASSIGNED),
+        _ => panic!("Unsupported guided smoke lesson {key}"),
+    };
+    let march = key == "march-direct";
+    let review = Review::from_launch(&key, FactionId::SideA, false).unwrap();
     let shot = |world: &mut World, stage: &str| {
         crate::hud_probe::save_screenshot(world, directory.join(format!("{stage}.ppm")))
     };
@@ -858,22 +866,45 @@ pub(super) fn smoke(world: &mut World, step: u8, directory: &std::path::Path) ->
             return review_probe_click(world, Action::GuidedReview(review));
         }
         9 => {
-            let Some(guide) = world.get_resource::<Guide>() else {
+            if !world.contains_resource::<Guide>() {
                 return false;
-            };
+            }
+            // Allow terrain pipelines to become ready after actual session
+            // entry. This gate only delays the smoke input and screenshot.
+            assert!(world.resource::<ClockControl>().is_paused());
+            let mut probe = world.resource_mut::<ReviewBrowserProbe>();
+            probe.guided_frames += 1;
+            if probe.guided_frames <= 70 {
+                return false;
+            }
+            let guide = world.resource::<Guide>();
             assert_eq!(
                 guide.current(),
                 Some(if march {
                     Goal::Select(HQ)
                 } else {
-                    Goal::Order(FIRST, target)
+                    Goal::Order(owner, target)
                 })
             );
-            assert!(world.resource::<ClockControl>().is_paused());
             assert_eq!(
                 world.get::<Visibility>(guide.marker),
                 Some(&Visibility::Visible)
             );
+            let state = world.resource::<SimulationResource>().state();
+            let fronts = state
+                .front_line_orders()
+                .map(|o| o.id())
+                .collect::<Vec<_>>();
+            assert_eq!(fronts.is_empty(), owner != THIRD);
+            if owner == THIRD {
+                let corps = parent(state, THIRD).expect("3rd Division assigned to Corps");
+                assert!(state.front_line_order_for_formation(corps).is_some());
+            }
+            eprintln!(
+                "Project Echelon guided {} initial fronts={fronts:?}",
+                review.key
+            );
+            world.resource_mut::<ReviewBrowserProbe>().opening_fronts = fronts;
             shot(world, "02-target");
         }
         10..=13 => {
@@ -889,7 +920,9 @@ pub(super) fn smoke(world: &mut World, step: u8, directory: &std::path::Path) ->
             }
             if step == 12 {
                 let guide = world.resource::<Guide>();
-                assert_eq!(guide.current(), Some(Goal::Occupy(FIRST, target)));
+                assert_eq!(guide.current(), Some(Goal::Occupy(owner, target)));
+                assert!(world.resource::<ClockControl>().is_paused());
+                check_fronts(world);
                 shot(world, "03-resume");
             }
             let gesture = (step < 12).then_some((
@@ -902,7 +935,7 @@ pub(super) fn smoke(world: &mut World, step: u8, directory: &std::path::Path) ->
             let guide = world.resource::<Guide>();
             let state = world.resource::<SimulationResource>().state();
             assert!(state.clock().elapsed().value() < 1000);
-            assert_eq!(state.front_line_orders().count(), 0);
+            check_fronts(world);
             if guide.current().is_some() {
                 return false;
             }
