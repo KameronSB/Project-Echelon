@@ -108,7 +108,7 @@ pub(crate) struct RelocationUi {
     batch_targets: Vec<FormationId>,
     advance: Option<FormationAdvanceReview>,
     advance_target: bool,
-    advance_mode: TacticalAdvanceMode,
+    pub(crate) advance_mode: TacticalAdvanceMode,
     pub(crate) tracked_plan: Option<RelocationPlanId>,
     pub(crate) feedback: String,
     pub(crate) drafting: bool,

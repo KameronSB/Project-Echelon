@@ -140,6 +140,11 @@ impl Plugin for MapSelectionPlugin {
         groups::install(app);
         app.init_session_resource::<MapSelection>()
             .init_session_resource::<DragSelection>()
+            .init_session_resource::<RapidClick>()
+            .add_session_systems(
+                PostUpdate,
+                read_rapid_click.before(PointerUiGeometryResolved),
+            )
             .init_session_resource::<DirectFormationMove>()
             .init_session_resource::<StackTrayState>()
             .init_session_resource::<ContextualOrderFeedback>()
@@ -323,9 +328,15 @@ pub(crate) struct MapSelection {
     hovered: Option<MicroHexCoord>,
     selected: Option<MicroHexCoord>,
     units: UnitSelection,
+    box_revision: u64,
 }
 
 impl MapSelection {
+    /// Successful nonempty box gestures, independent of subsequent selections.
+    pub(crate) const fn box_revision(&self) -> u64 {
+        self.box_revision
+    }
+
     pub(crate) const fn hovered(&self) -> Option<MicroHexCoord> {
         self.hovered
     }
@@ -605,7 +616,7 @@ impl CounterClickTracker {
             return CounterClick::Single;
         }
         let double = self.previous.is_some_and(|(previous, last, prior)| {
-            previous == target && prior == modifiers && (0.0..=0.4).contains(&(seconds - last))
+            previous == target && prior == modifiers && (0.0..=0.5).contains(&(seconds - last))
         });
         self.previous = (!double).then_some((target, seconds, modifiers));
         if double {
@@ -616,9 +627,58 @@ impl CounterClickTracker {
     }
 }
 
+/// Winit may deliver both clicks in one frame. ButtonInput retains only
+/// boolean edges, so verify the raw press/release sequence and cursor motion.
+/// Normal target hit testing and panel capture still apply.
+#[derive(Default, Resource)]
+struct RapidClick(bool);
+
+fn read_rapid_click(
+    windows: Query<(Entity, &Window), With<PrimaryWindow>>,
+    messages: Option<Res<Messages<bevy::window::WindowEvent>>>,
+    mut reader: Local<bevy::ecs::message::MessageCursor<bevy::window::WindowEvent>>,
+    mut last: Local<Option<(Entity, Vec2)>>,
+    mut rapid: ResMut<RapidClick>,
+) {
+    use bevy::window::WindowEvent;
+    rapid.0 = false;
+    let (Some(messages), Ok((id, window))) = (messages, windows.single()) else {
+        return;
+    };
+    let mut edges = 0_usize;
+    let mut interrupted = false;
+    let cursor = window.cursor_position();
+    for event in reader.read(&messages) {
+        match event {
+            WindowEvent::CursorMoved(moved) if moved.window == id => {
+                *last = Some((id, moved.position));
+                if edges > 0 && cursor != Some(moved.position) {
+                    interrupted = true;
+                }
+            }
+            WindowEvent::CursorLeft(_) | WindowEvent::WindowFocused(_) => {
+                interrupted = true;
+                *last = None;
+            }
+            WindowEvent::KeyboardInput(_) | WindowEvent::MouseWheel(_) if edges > 0 => {
+                interrupted = true;
+            }
+            WindowEvent::MouseButtonInput(button) if button.window == id => {
+                interrupted |= button.button != MouseButton::Left
+                    || button.state.is_pressed() != edges.is_multiple_of(2)
+                    || *last != cursor.map(|position| (id, position));
+                edges += 1;
+            }
+            _ => {}
+        }
+    }
+    rapid.0 = edges == 4 && !interrupted && cursor.is_some() && window.focused;
+}
+
 /// Pointer selection adapters share focus/cancellation and modifier sampling.
 #[derive(SystemParam)]
 pub(crate) struct SelectionGestureInput<'w, 's> {
+    rapid: Option<Res<'w, RapidClick>>,
     relocation: Option<Res<'w, crate::relocation::RelocationUi>>,
     motion: Option<Res<'w, CameraGestureMotion>>,
     pub(crate) mouse: Option<Res<'w, ButtonInput<MouseButton>>>,
@@ -661,14 +721,22 @@ impl SelectionGestureInput<'_, '_> {
             )
             .cursor_to_ui(window.cursor_position())
         });
-        clicks.observe_modified(
+        let mut completed = clicks.observe_modified(
             mouse,
             target,
             cursor,
             self.time.as_deref().map_or(0., Time::elapsed_secs_f64),
             self.modifiers(),
             self.allowed(),
-        )
+        )?;
+        if self.rapid.as_deref().is_some_and(|frame| frame.0)
+            && matches!(target, Some(CounterClickTarget::Unit(_)))
+            && !completed.modifiers.shift
+        {
+            clicks.cancel();
+            completed.click = CounterClick::Double;
+        }
+        Some(completed)
     }
     pub(crate) fn complete_action<T: Copy + Eq>(
         &self,
@@ -1571,6 +1639,9 @@ fn apply_box(
         })
         .collect::<Vec<_>>();
     selection.select_units(&visible, simulation, additive);
+    if visible.iter().any(|&id| selection.units.contains(id)) {
+        selection.box_revision = selection.box_revision().saturating_add(1);
+    }
 }
 
 #[derive(Component)]
@@ -5445,6 +5516,52 @@ mod tests {
             );
         }
     }
+    #[test]
+    fn native_double_click_can_complete_in_one_frame_only_at_a_stable_target() {
+        use bevy::{
+            input::{ButtonState, mouse::MouseButtonInput},
+            window::{CursorMoved, WindowEvent},
+        };
+        for (pairs, excursion, expected) in [(1, false, false), (2, true, false), (2, false, true)]
+        {
+            let mut app = App::new();
+            app.init_resource::<RapidClick>()
+                .add_message::<WindowEvent>()
+                .add_systems(Update, read_rapid_click);
+            let point = Vec2::new(800., 300.);
+            let mut window = Window::default();
+            window.set_cursor_position(Some(point));
+            let window = app.world_mut().spawn((window, PrimaryWindow)).id();
+            let moved = |position| {
+                WindowEvent::CursorMoved(CursorMoved {
+                    window,
+                    position,
+                    delta: None,
+                })
+            };
+            app.world_mut().write_message(moved(point));
+            for i in 0..pairs {
+                if i == 1 && excursion {
+                    app.world_mut().write_message(moved(point + Vec2::X * 20.));
+                    app.world_mut().write_message(moved(point));
+                }
+                for state in [ButtonState::Pressed, ButtonState::Released] {
+                    app.world_mut().write_message(WindowEvent::MouseButtonInput(
+                        MouseButtonInput {
+                            window,
+                            button: MouseButton::Left,
+                            state,
+                        },
+                    ));
+                }
+            }
+            app.update();
+            assert_eq!(app.world().resource::<RapidClick>().0, expected);
+            app.update();
+            assert!(!app.world().resource::<RapidClick>().0);
+        }
+    }
+
     #[test]
     fn camera_stamp_cancels_pending_gestures_for_programmatic_motion_and_scale_changes() {
         #[derive(Default, Resource)]
