@@ -331,6 +331,9 @@ pub(crate) struct MapSelection {
     selected: Option<MicroHexCoord>,
     units: UnitSelection,
     box_revision: u64,
+    // Only an explicit additive selection joins commands to physical orders.
+    // Inspecting a segment or highlighting participants must never do this.
+    mixed_revision: Option<u64>,
 }
 
 impl MapSelection {
@@ -355,7 +358,23 @@ impl MapSelection {
         &self.units
     }
 
+    fn mark_mixed(&mut self, formations: Option<&crate::operational_ui::FormationSelection>) {
+        self.mixed_revision = formations
+            .filter(|ids| !ids.is_empty() && !self.units.is_empty())
+            .map(crate::operational_ui::FormationSelection::revision);
+    }
+
+    pub(crate) fn explicit_mixed(
+        &self,
+        formations: &crate::operational_ui::FormationSelection,
+    ) -> bool {
+        !self.units.is_empty()
+            && !formations.is_empty()
+            && self.mixed_revision == Some(formations.revision())
+    }
+
     pub(crate) fn clear_units(&mut self) {
+        self.mixed_revision = None;
         self.units.clear();
     }
 
@@ -372,6 +391,7 @@ impl MapSelection {
         if additive {
             self.units.add(id, faction);
         } else {
+            self.mixed_revision = None;
             self.units.replace(id, faction);
         }
     }
@@ -391,6 +411,7 @@ impl MapSelection {
                 self.units.add(id, faction);
             }
         } else {
+            self.mixed_revision = None;
             self.units.replace_many(candidates);
         }
     }
@@ -1057,6 +1078,19 @@ impl SelectionContext<'_> {
         else {
             return false;
         };
+        if action != UnitSelectionAction::Replace
+            && self.formations.as_deref().is_some_and(|commands| {
+                commands.iter().any(|command| {
+                    simulation
+                        .state()
+                        .oob()
+                        .formation(command)
+                        .is_none_or(|r| r.faction() != unit.faction())
+                })
+            })
+        {
+            return false;
+        }
         match action {
             UnitSelectionAction::Replace => selection.units.replace(id, unit.faction()),
             UnitSelectionAction::Add => {
@@ -1076,12 +1110,33 @@ impl SelectionContext<'_> {
             .and_then(|id| simulation.unit(id))
             .filter(|unit| unit.is_on_map())
             .map(Unit::position);
-        inspector.focus_unit();
-        self.activate_unit_context(
-            !selection.units.is_empty(),
-            action == UnitSelectionAction::Replace,
+        self.finish_physical_selection(
+            selection,
+            inspector,
+            action != UnitSelectionAction::Replace,
         );
         true
+    }
+
+    fn finish_physical_selection(
+        &mut self,
+        selection: &mut MapSelection,
+        inspector: &mut crate::operational_ui::InspectorState,
+        additive: bool,
+    ) {
+        self.activate_unit_context(!selection.units.is_empty(), !additive);
+        selection.mark_mixed(self.formations.as_deref());
+        if selection.units.is_empty()
+            && self
+                .formations
+                .as_deref()
+                .is_some_and(|ids| !ids.is_empty())
+        {
+            inspector.focus_formation();
+            self.activate_hq_selection(false);
+        } else {
+            inspector.focus_unit();
+        }
     }
 
     /// Shift selection preserves the actual endpoint, regardless of the
@@ -1135,8 +1190,7 @@ impl SelectionContext<'_> {
             faction: Some(side),
         };
         selection.selected = unit.is_on_map().then(|| unit.position());
-        inspector.focus_unit();
-        self.activate_unit_context(true, !additive);
+        self.finish_physical_selection(selection, inspector, additive);
         true
     }
 
@@ -1190,14 +1244,15 @@ impl SelectionContext<'_> {
         }
         let canonical = oob.canonicalise_operational_selection(&ids, state.clock().elapsed());
         formations.replace_commands(&canonical, Some(primary));
+        selection.mark_mixed(Some(formations));
         inspector.focus_formation();
         self.activate_hq_selection(false);
         true
     }
 
     /// Ctrl-double-click adds a whole command. Remove the physical HQ picked
-    /// by the first click only after a valid promotion. Other mixed recipients
-    /// remain explicit and continue to block whole-formation movement.
+    /// by the first click only after a valid promotion. Mixed recipients are
+    /// deduplicated at order time, without losing their explicit identities.
     pub(crate) fn promote_hq(
         &mut self,
         id: FormationId,
@@ -1277,6 +1332,7 @@ impl SelectionContext<'_> {
             selection.clear_units();
             selection.set_selected(None);
         }
+        selection.mark_mixed(Some(formations));
         if formations.is_empty() {
             inspector.focus_unit();
             self.activate_unit_selection(!selection.units().is_empty());
@@ -2457,7 +2513,7 @@ fn resolve_pointer_selection(
             clicks.cancel();
             order_feedback.clear();
             let rect = Rect::from_corners(start, end);
-            let ids = if let Some(regions) = ui_scale.regions.as_deref()
+            let mut ids = if let Some(regions) = ui_scale.regions.as_deref()
                 && ui_scale.overview.as_deref().is_some_and(|overview| {
                     overview.level == crate::overview::RepresentationLevel::Tactical
                 }) {
@@ -2491,11 +2547,25 @@ fn resolve_pointer_selection(
                     })
                     .collect()
             };
+            if toggled
+                && let Some(owner) = context
+                    .formations
+                    .as_deref()
+                    .and_then(|commands| commands.selected())
+                    .and_then(|id| simulation.state().oob().formation(id))
+            {
+                ids.retain(|&id| {
+                    simulation
+                        .unit(id)
+                        .is_some_and(|u| u.faction() == owner.faction())
+                });
+            }
             apply_box(&mut selection, &simulation, &ids, modifiers, policy);
             if let Some(inspector) = inspector.as_deref_mut() {
-                inspector.focus_unit();
+                context.finish_physical_selection(&mut selection, inspector, toggled);
+            } else {
+                context.activate_unit_context(!selection.units.is_empty(), !toggled);
             }
-            context.activate_unit_context(!selection.units.is_empty(), !toggled);
         }
     }
 }
@@ -2823,6 +2893,25 @@ fn queue_movement_commands(
                 | crate::toolbar::ActiveMapTool::FrontLineDraw
                 | crate::toolbar::ActiveMapTool::FrontLineEdit => {}
                 crate::toolbar::ActiveMapTool::None => {
+                    if let Some(ids) = formations
+                        .selection
+                        .as_deref()
+                        .filter(|ids| selection.explicit_mixed(ids))
+                        && let Some(sim) = simulation.as_deref()
+                    {
+                        let unit_ids = player_order_recipients(
+                            sim.state(),
+                            ids.iter(),
+                            selection.units.iter(),
+                        );
+                        feedback.set(format!("Manual order queued for {} units.", unit_ids.len()));
+                        queue.push(GameCommand::PlayerOrder {
+                            unit_ids,
+                            target: destination,
+                            append,
+                        });
+                        return;
+                    }
                     let resolution = contextual_order_resolution(&selection, destination, append);
                     feedback.set(resolution.feedback);
                     if let Some(command) = resolution.command {
@@ -3749,6 +3838,13 @@ mod tests {
             assert_eq!(map.single_selected_unit(), Some(unrelated));
             let selected = context.formations.as_deref().unwrap();
             assert!(selected.iter().eq([first, second]));
+            assert!(map.explicit_mixed(selected));
+            let recipients =
+                player_order_recipients(sim.state(), selected.iter(), map.units().iter());
+            assert_eq!(
+                recipients,
+                player_order_recipients(sim.state(), [first, second], [])
+            );
             assert!(direct_march_sources(&map, selected, &inspector, None, &sim).is_none());
             map.clear_units();
             assert_eq!(
@@ -4188,11 +4284,7 @@ mod tests {
                 app.world()
                     .resource::<crate::operational_ui::InspectorState>()
                     .focus(),
-                if captured {
-                    crate::operational_ui::InspectorFocus::Formation
-                } else {
-                    crate::operational_ui::InspectorFocus::Unit
-                }
+                crate::operational_ui::InspectorFocus::Formation
             );
             assert!(
                 !app.world()
@@ -4428,6 +4520,76 @@ mod tests {
         );
         assert_eq!(simulation.state(), &before);
     }
+    #[test]
+    fn scaled_tactical_drag_switches_from_a_formation_to_visible_physical_recipients() {
+        use crate::operational_ui::{FormationSelection, InspectorFocus, InspectorState};
+        use crate::units::micro_stacks::MicroCounterRegions;
+        let mut app = App::new();
+        let sim = SimulationResource::provisional();
+        let before = sim.state().clone();
+        app.insert_resource(sim)
+            .insert_resource(bevy::ui::UiScale(1.25))
+            .init_resource::<MapSelection>()
+            .init_resource::<FormationSelection>()
+            .init_resource::<InspectorState>()
+            .init_resource::<crate::overview::Overview>()
+            .init_resource::<crate::oob_panel::OobPanelState>()
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<ButtonInput<MouseButton>>()
+            .init_resource::<MicroCounterRegions>();
+        install_terrain_selection_test_input(&mut app);
+        let world = app.world_mut();
+        world
+            .resource_mut::<FormationSelection>()
+            .select(FormationId::new(112));
+        world.resource_mut::<InspectorState>().focus_formation();
+        let mut window = Window::default();
+        window.resolution.set(1920., 1080.);
+        window.set_cursor_position(Some(Vec2::new(775., 275.)));
+        let window_id = world.spawn((window, PrimaryWindow)).id();
+        world.resource_mut::<MicroCounterRegions>().projected_units = vec![
+            (
+                UnitId::new(1001),
+                Rect::from_center_size(Vec2::new(640., 240.), Vec2::splat(16.)),
+            ),
+            (
+                UnitId::new(1090),
+                Rect::from_center_size(Vec2::new(660., 245.), Vec2::splat(16.)),
+            ),
+            (
+                UnitId::new(1002),
+                Rect::from_center_size(Vec2::new(750., 245.), Vec2::splat(16.)),
+            ),
+        ];
+        world
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .press(MouseButton::Left);
+        app.update();
+        let world = app.world_mut();
+        world
+            .get_mut::<Window>(window_id)
+            .unwrap()
+            .set_cursor_position(Some(Vec2::new(850., 325.)));
+        let mut mouse = world.resource_mut::<ButtonInput<MouseButton>>();
+        mouse.clear();
+        mouse.release(MouseButton::Left);
+        app.update();
+        let world = app.world();
+        let map = world.resource::<MapSelection>();
+        assert_eq!(map.box_revision(), 1);
+        assert!(
+            map.units()
+                .iter()
+                .eq([UnitId::new(1001), UnitId::new(1090)])
+        );
+        assert!(world.resource::<FormationSelection>().is_empty());
+        assert_eq!(
+            world.resource::<InspectorState>().focus(),
+            InspectorFocus::Unit
+        );
+        assert_eq!(world.resource::<SimulationResource>().state(), &before);
+    }
+
     #[test]
     fn rectangle_crosses_counter_faces_and_ctrl_toggles_each_visible_id_once() {
         let mut capture = crate::ui_theme::UiInputCapture::default();

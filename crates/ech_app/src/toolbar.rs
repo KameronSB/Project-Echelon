@@ -2108,6 +2108,9 @@ fn update_toolbar_nodes(
                 }
                 ToolbarContext::CombatSelection => "Battle presentation controls".into(),
                 ToolbarContext::Hidden | ToolbarContext::FrontLineObjective => String::new(),
+                ToolbarContext::UnitSelection | ToolbarContext::FormationSelection if units.explicit_mixed(&formations) && map_tool == ActiveMapTool::None => {
+                    format!("{} commands + {} physical units | Right-click to move or attack", formations.iter().len(), units.units().len())
+                }
                 ToolbarContext::UnitSelection => direct_order_subject(&simulation, &units, map_tool),
                 ToolbarContext::FormationSelection if grouping => {
                     let eligible = units.units().is_empty()

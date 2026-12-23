@@ -18,19 +18,18 @@ pub(super) fn parents(
         parents.push(record.id());
         Some(())
     };
-    if units.units().is_empty() {
+    if units.units().is_empty() || units.explicit_mixed(formations) {
         for id in formations.iter() {
             add(oob.effective_parent(id, tick)?)?;
         }
-    } else {
-        for id in units.units().iter() {
-            let unit = state.unit(id).filter(|u| u.is_on_map())?;
-            if unit.role() == UnitRole::Headquarters {
-                add(oob.hq_formation_for_unit(id)?)?;
-            } else {
-                let child = oob.battalion_formation_for_unit(id)?;
-                add(oob.effective_parent(child.id(), tick)?)?;
-            }
+    }
+    for id in units.units().iter() {
+        let unit = state.unit(id).filter(|u| u.is_on_map())?;
+        if unit.role() == UnitRole::Headquarters {
+            add(oob.hq_formation_for_unit(id)?)?;
+        } else {
+            let child = oob.battalion_formation_for_unit(id)?;
+            add(oob.effective_parent(child.id(), tick)?)?;
         }
     }
     (!parents.is_empty()).then(|| oob.canonicalise_operational_selection(&parents, tick))
@@ -42,8 +41,8 @@ pub(super) fn controlled(
     formations: &FormationSelection,
 ) -> Vec<UnitId> {
     let state = sim.state();
-    let mut ids = if units.units().is_empty() {
-        crate::selection::player_order_recipients(state, formations.iter(), [])
+    let mut ids = if units.units().is_empty() || units.explicit_mixed(formations) {
+        crate::selection::player_order_recipients(state, formations.iter(), units.units().iter())
     } else {
         units.units().iter().collect()
     };
