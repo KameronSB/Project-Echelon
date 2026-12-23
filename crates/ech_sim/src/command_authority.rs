@@ -49,6 +49,8 @@ impl GameCommand {
                     | Self::AppendFormationMarch { .. }
                     | Self::OrderFormationAdvance { .. }
                     | Self::PlayerFormationMarch { .. }
+                    | Self::PlayerOrder { .. }
+                    | Self::ResumePlan { .. }
                     | Self::MarchFormations { .. }
             )
     }
@@ -135,6 +137,13 @@ impl GameState {
                 };
         }
         match command {
+            GameCommand::PlayerOrder { unit_ids, .. } | GameCommand::ResumePlan { unit_ids } => {
+                return controller == Controller::Human
+                    && !unit_ids.is_empty()
+                    && unit_ids
+                        .iter()
+                        .all(|id| self.unit_country(*id) == Some(actor));
+            }
             GameCommand::PlayerFormationMarch { review } => {
                 let preview = &review.march.preview;
                 return country.faction == preview.request.issuing_faction
@@ -445,9 +454,10 @@ impl GameState {
             | ReplaceLocalMovementPlan { unit_id, .. }
             | AppendMovementWaypoint { unit_id, .. }
             | ClearMovementPlan { unit_id } => owns(*unit_id),
-            IssueGroupAreaAdvance { unit_ids, .. } | IssueGroupAreaMove { unit_ids, .. } => {
-                unit_ids.iter().all(|id| owns(*id))
-            }
+            PlayerOrder { unit_ids, .. }
+            | ResumePlan { unit_ids }
+            | IssueGroupAreaAdvance { unit_ids, .. }
+            | IssueGroupAreaMove { unit_ids, .. } => unit_ids.iter().all(|id| owns(*id)),
             IssueAttackOrder { attacker_ids, .. } => attacker_ids.iter().all(|id| owns(*id)),
             // CancelCombat cancels the attack, not just one defending member.
             CancelCombat { combat_id } => self

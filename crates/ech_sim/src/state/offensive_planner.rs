@@ -394,19 +394,7 @@ impl GameState {
             return false;
         }
         let intent = self.destination_intents.get(&p.unit_id);
-        let manual = self.relocation_owner(p.unit_id).is_some()
-            || intent.is_some_and(|i| {
-                i.status().is_active()
-                    && i.source() != (DestinationIntentSource::OffensivePlan { plan_id: plan.id })
-            })
-            || self.orders.get(&p.unit_id).is_some_and(|o| {
-                o.status().is_active()
-                    && matches!(
-                        o.source(),
-                        MovementPlanSource::Direct | MovementPlanSource::GroupArea
-                    )
-            });
-        if manual {
+        if self.has_offensive_manual_override(plan.id, p.unit_id) {
             self.offensive_recovery.end_avoidance(plan.id, p.unit_id);
             p.status = Status::ManualOverride;
             p.decision = Decision {

@@ -33,6 +33,7 @@ mod persistence;
 mod personnel;
 mod personnel_command;
 mod physical_frontage;
+mod player_order;
 pub(crate) mod progress;
 mod relocation;
 pub use relocation::PlayerMarchBatch;
@@ -155,6 +156,18 @@ enum AttackOrderProvenance {
 enum GroupOrderKind {
     Move,
     Advance,
+    PlayerMarch,
+    PlayerAdvance,
+}
+
+impl GroupOrderKind {
+    fn player(self) -> bool {
+        matches!(self, Self::PlayerMarch | Self::PlayerAdvance)
+    }
+
+    fn advance(self) -> bool {
+        matches!(self, Self::Advance | Self::PlayerAdvance)
+    }
 }
 
 /// Deterministic rejection from the authoritative unit-coordinate entry boundary.
@@ -590,6 +603,8 @@ pub struct GameState {
     #[serde(skip)]
     pub(crate) force_policy: intelligence::ForcePolicyState,
     #[serde(skip)]
+    pub(crate) player_orders: BTreeSet<UnitId>,
+    #[serde(skip)]
     pub(crate) tactical_advance_scopes: BTreeMap<FrontLineOrderId, TacticalAdvanceScope>,
     #[serde(skip)]
     strength: NonAuthoritative<strength::StrengthCache>,
@@ -813,6 +828,7 @@ impl GameState {
             production: Default::default(),
             opponent: None,
             force_policy: Default::default(),
+            player_orders: Default::default(),
             tactical_advance_scopes: Default::default(),
             strength: Default::default(),
             frontage_missions: Default::default(),
@@ -1980,6 +1996,11 @@ impl GameState {
                         crate::CommandHierarchyRejection::CountryAuthorityRequired,
                     ));
                 }
+                GameCommand::PlayerOrder { .. } | GameCommand::ResumePlan { .. } => {
+                    return CommandResult::HierarchyRejected(
+                        crate::CommandHierarchyRejection::CountryAuthorityRequired,
+                    );
+                }
                 GameCommand::FormArmyGroup { .. } => {
                     return CommandResult::ArmyGroupFormation(
                         crate::ArmyGroupFormationResult::Rejected(
@@ -2051,7 +2072,11 @@ impl GameState {
         self.relocation_manual_result(command, &result);
         self.note_mission_player_override(&result);
         self.encounter_manual_result(&result);
-        self.frontline_objective_manual_result(&result);
+        // A direct order temporarily masks the existing participant snapshot.
+        // Permanent removal here would prevent Resume plan from rejoining it.
+        if !matches!(command, GameCommand::PlayerOrder { .. }) {
+            self.frontline_objective_manual_result(&result);
+        }
         self.frontline_objective_operation_result(command, &result);
         self.note_intelligence_command(command, &result);
         self.publish_command_destinations();
@@ -2435,6 +2460,12 @@ impl GameState {
                 destination,
                 append,
             } => self.issue_advance_to(*unit_id, *destination, *append),
+            GameCommand::PlayerOrder {
+                unit_ids,
+                target,
+                append,
+            } => self.player_order(unit_ids, *target, *append),
+            GameCommand::ResumePlan { unit_ids } => self.resume_plan(unit_ids),
             GameCommand::IssueGroupAreaAdvance {
                 unit_ids,
                 target,
@@ -4513,7 +4544,9 @@ impl GameState {
                 .oob
                 .formation(formation_id)
                 .and_then(FormationRecord::hq_unit)
-                .is_some_and(|unit| self.relocation_owner(unit).is_some())
+                .is_some_and(|unit| {
+                    self.has_player_order(unit) || self.relocation_owner(unit).is_some()
+                })
             {
                 continue;
             }
@@ -5810,6 +5843,7 @@ impl GameState {
                 continue;
             }
             if !unit.is_organised_combat_unit()
+                || self.has_player_order(unit_id)
                 || self.relocation_owner(unit_id).is_some()
                 || self.offensive.controllers.contains_key(&unit_id)
                 || self.defensive_holds_unit(order_id, unit_id)
@@ -6655,7 +6689,12 @@ impl GameState {
         kind: GroupOrderKind,
         require_point: bool,
     ) -> GroupAreaMoveResult {
-        let config = GroupAreaMoveConfig::default();
+        let mut config = GroupAreaMoveConfig::default();
+        if kind.player() {
+            config.maximum_group_size = crate::RELOCATION_MAX_PARTICIPANTS;
+            config.maximum_candidate_radius = 7;
+            config.maximum_candidate_slots_per_unit = 128;
+        }
         let mut unit_ids = submitted.to_vec();
         unit_ids.sort_unstable();
         unit_ids.dedup();
@@ -6690,11 +6729,12 @@ impl GameState {
                 .collect();
             return result;
         }
+        let singleton = unit_ids.len() == 1;
         let mut known = Vec::new();
         for unit_id in unit_ids {
             let engagement = self.engagement_for_unit(unit_id);
             let may_append_waiting_intent = append
-                && kind == GroupOrderKind::Advance
+                && (kind.advance() || kind.player())
                 && engagement.is_some_and(|combat_id| {
                     matches!(
                         self.destination_intents
@@ -6715,7 +6755,7 @@ impl GameState {
                 }
                 Some(unit)
                     if !unit.may_manoeuvre()
-                        || (kind == GroupOrderKind::Advance
+                        || (kind.advance()
                             && unit.role() != UnitRole::Headquarters
                             && !unit.is_organised_combat_unit()) =>
                 {
@@ -6772,7 +6812,9 @@ impl GameState {
             let is_headquarters = unit.role() == UnitRole::Headquarters;
             let planning_origin = if append {
                 match kind {
-                    GroupOrderKind::Advance => self
+                    GroupOrderKind::Advance
+                    | GroupOrderKind::PlayerAdvance
+                    | GroupOrderKind::PlayerMarch => self
                         .destination_intents
                         .get(&unit_id)
                         .filter(|intent| {
@@ -6814,14 +6856,14 @@ impl GameState {
             } else {
                 unit.position()
             };
-            let area = if is_headquarters {
+            let area = if is_headquarters || (kind == GroupOrderKind::PlayerMarch && !append) {
                 reachable_friendly_area_from(
                     self,
                     unit_id,
                     planning_origin,
                     config.maximum_planning_horizon,
                 )
-            } else if kind == GroupOrderKind::Advance {
+            } else if kind.advance() {
                 projected_advance_reachable_area_from(
                     self,
                     unit_id,
@@ -6850,6 +6892,12 @@ impl GameState {
                 // sparse candidate sets from turning an otherwise valid group
                 // order into a misleading `NoRoute` result.
                 .filter(|slot| slot.coordinate != planning_origin)
+                .filter(|slot| !kind.player() || !singleton || slot.coordinate == target)
+                .filter(|slot| {
+                    kind != GroupOrderKind::PlayerMarch
+                        || self.control_at(slot.coordinate)
+                            == Some(TerritorialControl::Controlled(faction))
+                })
                 .filter_map(|slot| {
                     area.arrival_at(slot.coordinate)
                         .map(|arrival| (slot.clone(), arrival))
@@ -6885,6 +6933,18 @@ impl GameState {
         } else {
             None
         };
+        if kind == GroupOrderKind::PlayerAdvance && lead.is_none() {
+            result
+                .unassigned
+                .extend(feasible.into_iter().map(|(unit_id, _)| GroupUnitFailure {
+                    unit_id,
+                    reason: GroupUnitFailureReason::NoRoute,
+                }));
+            result
+                .unassigned
+                .sort_unstable_by_key(|failure| failure.unit_id);
+            return result;
+        }
         feasible.sort_unstable_by_key(|(unit_id, choices)| {
             (Some(*unit_id) != lead, choices.len(), *unit_id)
         });
@@ -6909,6 +6969,7 @@ impl GameState {
                 .min_by_key(|(slot, arrival)| {
                     (
                         Some(unit_id) == lead && slot.coordinate != target,
+                        if kind.player() { slot.ring } else { 0 },
                         *arrival,
                         slot.ring,
                         slot.coordinate,
@@ -6928,7 +6989,23 @@ impl GameState {
         }
         accepted.sort_unstable_by_key(|(unit_id, _, _)| *unit_id);
         for (unit_id, destination, arrival) in accepted {
-            let command_result = if kind == GroupOrderKind::Advance {
+            // A shift-click extends the player's queue, never an automatic route.
+            let queued_intent = append
+                && self.destination_intent(unit_id).is_some_and(|i| {
+                    i.status().is_active()
+                        && !matches!(i.source(), DestinationIntentSource::OffensivePlan { .. })
+                });
+            let append = append
+                && (!kind.player()
+                    || queued_intent
+                    || self.order(unit_id).is_some_and(|order| {
+                        order.status().is_active()
+                            && matches!(
+                                order.source(),
+                                MovementPlanSource::Direct | MovementPlanSource::GroupArea
+                            )
+                    }));
+            let command_result = if kind.advance() || (kind.player() && queued_intent) {
                 self.issue_advance_to_with_source(
                     unit_id,
                     destination,
@@ -6986,7 +7063,11 @@ impl GameState {
         config: GroupAreaMoveConfig,
         kind: GroupOrderKind,
     ) -> Vec<GroupDestinationSlot> {
-        let wanted = group_size.saturating_add(8);
+        let wanted = if kind.player() {
+            config.maximum_candidate_slots_per_unit.max(group_size)
+        } else {
+            group_size.saturating_add(8)
+        };
         let maximum = wanted.min(
             config
                 .maximum_candidate_slots_per_unit
@@ -7009,7 +7090,7 @@ impl GameState {
                 }
                 let available = match self.remaining_capacity(coordinate, faction) {
                     Some(available) => available,
-                    None if kind == GroupOrderKind::Advance
+                    None if kind.advance()
                         && self.occupants_at(coordinate).iter().any(|unit_id| {
                             self.units
                                 .get(unit_id)
@@ -7023,7 +7104,14 @@ impl GameState {
                     }
                     None => continue,
                 };
-                for index in 0..available.value() {
+                // Availability is tracked as remaining stack load, so one
+                // candidate per coordinate suffices for direct orders.
+                let count = if kind.player() {
+                    available.value().min(1)
+                } else {
+                    available.value()
+                };
+                for index in 0..count {
                     slots.push(GroupDestinationSlot {
                         coordinate,
                         ring: coordinate.distance_to(target),
@@ -8307,6 +8395,7 @@ impl GameState {
         self.occupancy_revision = self.occupancy_revision.saturating_add(1);
         self.wake_front_lines_waiting_on_occupancy(&[coordinate]);
         self.clear_order_for_engagement(unit_id);
+        self.player_orders.remove(&unit_id);
         self.fail_destination_intent(unit_id, DestinationIntentFailureReason::UnitDefeated);
         if let Some(unit) = self.units.get_mut(&unit_id) {
             unit.mark_defeated();

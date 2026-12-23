@@ -269,7 +269,8 @@ impl GameState {
                         DestinationIntentSource::OffensivePlan { .. }
                     )
             });
-        self.relocation_owner(unit).is_some()
+        self.has_player_order(unit)
+            || self.relocation_owner(unit).is_some()
             || manual_attack
             || self.destination_intents.get(&unit).is_some_and(|i| {
                 i.status().is_active()

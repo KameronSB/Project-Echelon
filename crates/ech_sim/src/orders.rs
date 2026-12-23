@@ -309,6 +309,16 @@ pub enum GameCommand {
         issuing_faction: FactionId,
         subordinate_formations: Vec<FormationId>,
     },
+    /// Direct march or advance over a stable selection. Accepted units hold until resumed.
+    PlayerOrder {
+        unit_ids: Vec<UnitId>,
+        target: MicroHexCoord,
+        append: bool,
+    },
+    /// Give routine automation back control of the selected units.
+    ResumePlan {
+        unit_ids: Vec<UnitId>,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -451,6 +461,10 @@ pub enum CommandResult {
     FrontageMission(crate::FrontageMissionResult),
     OffensiveRecovery(crate::OffensiveRecoveryResult),
     ArmyGroupFormation(crate::ArmyGroupFormationResult),
+    /// Only units whose manual protection was actually released.
+    PlanResumed {
+        unit_ids: Vec<UnitId>,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]

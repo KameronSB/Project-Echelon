@@ -168,7 +168,7 @@ mod tests {
         );
         let valid = encode_save(&metadata(&state), &snapshot).unwrap();
         let mut bytes = valid.clone();
-        let unsupported = crate::TACTICAL_ADVANCE_SAVE_FORMAT_VERSION + 1;
+        let unsupported = crate::PLAYER_ORDER_SAVE_FORMAT_VERSION + 1;
         bytes[8..12].copy_from_slice(&unsupported.to_le_bytes());
         assert!(matches!(
             decode_save(&bytes),
@@ -376,6 +376,15 @@ impl GameState {
                 .any(|f| f.technical_label().len() > 256)
         {
             return Err(invalid("OOB record/label budget exceeded"));
+        }
+        if self
+            .player_orders
+            .iter()
+            .any(|id| !self.unit(*id).is_some_and(Unit::is_on_map))
+        {
+            return Err(invalid(
+                "manual control references a missing or defeated unit",
+            ));
         }
         for (name, len) in [
             ("units", self.units.len()),
@@ -1602,6 +1611,7 @@ impl GameState {
             production: self.production.clone(),
             opponent: self.opponent.clone(),
             force_policy: self.force_policy.clone(),
+            player_orders: self.player_orders.clone(),
             tactical_advance_scopes: self.tactical_advance_scopes.clone(),
             strength: Default::default(),
             frontage_missions: self.frontage_missions.clone(),
