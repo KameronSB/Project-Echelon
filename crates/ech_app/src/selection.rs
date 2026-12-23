@@ -72,6 +72,8 @@ fn update_camera_gesture_motion(
 
 #[derive(SystemParam)]
 struct SelectionUiInput<'w> {
+    regions: Option<Res<'w, crate::units::micro_stacks::MicroCounterRegions>>,
+    overview: Option<Res<'w, crate::overview::Overview>>,
     hud: Option<Res<'w, crate::hud::HudLayout>>,
     relocation: Option<Res<'w, crate::relocation::RelocationUi>>,
     motion: Option<Res<'w, CameraGestureMotion>>,
@@ -1626,20 +1628,60 @@ fn apply_box(
     selection: &mut MapSelection,
     simulation: &SimulationResource,
     ids: &[UnitId],
-    additive: bool,
+    modifiers: SelectionModifiers,
     policy: CombatVisibilityPolicy,
 ) {
-    let visible = ids
+    let mut visible = ids
         .iter()
         .copied()
-        .filter(|id| {
-            simulation
-                .unit(*id)
-                .is_some_and(|unit| unit.is_on_map() && policy.permits(unit.faction()))
+        .filter_map(|id| {
+            let unit = simulation.unit(id)?;
+            (unit.is_on_map()
+                && policy.permits(unit.faction())
+                && simulation.can_command_faction(unit.faction()))
+            .then_some((id, unit.faction()))
         })
         .collect::<Vec<_>>();
-    selection.select_units(&visible, simulation, additive);
-    if visible.iter().any(|&id| selection.units.contains(id)) {
+    visible.sort_unstable_by_key(|&(id, _)| id);
+    visible.dedup();
+    if modifiers.unmodified() {
+        selection.units.replace_many(visible);
+        if selection.units.is_empty() {
+            selection.selected = None;
+            return;
+        }
+    } else {
+        let Some(faction) = selection
+            .units
+            .faction()
+            .or_else(|| visible.first().map(|v| v.1))
+        else {
+            return;
+        };
+        let mut changed = false;
+        let mut merged: std::collections::BTreeSet<_> = selection.units.iter().collect();
+        for (id, side) in visible {
+            if side != faction {
+                continue;
+            }
+            changed = true;
+            if !merged.insert(id) && modifiers.control {
+                merged.remove(&id);
+            }
+        }
+        if !changed {
+            return;
+        }
+        selection
+            .units
+            .replace_many(merged.into_iter().map(|id| (id, faction)));
+    }
+    selection.selected = selection
+        .units
+        .primary()
+        .and_then(|id| simulation.unit(id))
+        .map(Unit::position);
+    if !selection.units.is_empty() {
         selection.box_revision = selection.box_revision().saturating_add(1);
     }
 }
@@ -2258,7 +2300,9 @@ fn update_drag_selection_box(
         drag.start = cursor;
         drag.current = cursor;
     }
-    if mouse.pressed(MouseButton::Left) && drag.start.is_some() {
+    if (mouse.pressed(MouseButton::Left) || mouse.just_released(MouseButton::Left))
+        && drag.start.is_some()
+    {
         drag.current = cursor;
     }
 
@@ -2356,7 +2400,6 @@ fn resolve_pointer_selection(
         return;
     };
     let modifiers = captured.modifiers;
-    let additive = modifiers.shift;
     let toggled = modifiers.control || modifiers.shift;
     match scaled_pointer_release(start, end, ui) {
         PointerRelease::Click => {
@@ -2413,30 +2456,46 @@ fn resolve_pointer_selection(
         PointerRelease::Box => {
             clicks.cancel();
             order_feedback.clear();
-            let Ok((camera, camera_transform)) = cameras.single() else {
-                return;
+            let rect = Rect::from_corners(start, end);
+            let ids = if let Some(regions) = ui_scale.regions.as_deref()
+                && ui_scale.overview.as_deref().is_some_and(|overview| {
+                    overview.level == crate::overview::RepresentationLevel::Tactical
+                }) {
+                // Use the same visible, offset counter faces as pointer hits.
+                let Some(min) = ui.screen_to_ui(rect.min) else {
+                    return;
+                };
+                let Some(max) = ui.screen_to_ui(rect.max) else {
+                    return;
+                };
+                let bounds = Rect::from_corners(min, max);
+                regions
+                    .visible_units()
+                    .filter_map(|(id, face)| bounds.contains(face.center()).then_some(id))
+                    .collect::<Vec<_>>()
+            } else {
+                // At aggregate zoom only the physical occupants inside the
+                // rectangle are selected. Never expand an entire remote command.
+                let Ok((camera, camera_transform)) = cameras.single() else {
+                    return;
+                };
+                simulation
+                    .state()
+                    .units()
+                    .filter(|unit| unit.is_on_map() && policy.permits(unit.faction()))
+                    .filter_map(|unit| {
+                        let position = unit_world_position(unit, simulation.state())?;
+                        let projected =
+                            camera.world_to_viewport(camera_transform, position).ok()?;
+                        rect.contains(projected).then_some(unit.id())
+                    })
+                    .collect()
             };
-            let min = start.min(end);
-            let max = start.max(end);
-            let ids = simulation
-                .state()
-                .units()
-                .filter(|unit| unit.is_on_map() && policy.permits(unit.faction()))
-                .filter_map(|unit| {
-                    let position = unit_world_position(unit, simulation.state())?;
-                    let projected = camera.world_to_viewport(camera_transform, position).ok()?;
-                    (projected.x >= min.x
-                        && projected.x <= max.x
-                        && projected.y >= min.y
-                        && projected.y <= max.y)
-                        .then_some(unit.id())
-                })
-                .collect::<Vec<_>>();
-            apply_box(&mut selection, &simulation, &ids, additive, policy);
+            apply_box(&mut selection, &simulation, &ids, modifiers, policy);
             if let Some(inspector) = inspector.as_deref_mut() {
                 inspector.focus_unit();
             }
-            context.activate_unit_selection(!selection.units.is_empty());
+            context.activate_unit_context(!selection.units.is_empty(), !toggled);
         }
     }
 }
@@ -4346,20 +4405,74 @@ mod tests {
             &mut selection,
             &simulation,
             &[UnitId::new(2), UnitId::new(3), UnitId::new(1)],
-            false,
+            SelectionModifiers::default(),
             policy,
         );
         assert_eq!(
             selection.units().iter().collect::<Vec<_>>(),
             vec![UnitId::new(1), UnitId::new(3)]
         );
-        apply_box(&mut selection, &simulation, &[UnitId::new(2)], true, policy);
+        apply_box(
+            &mut selection,
+            &simulation,
+            &[UnitId::new(2)],
+            SelectionModifiers {
+                shift: true,
+                ..default()
+            },
+            policy,
+        );
         assert_eq!(
             selection.units().iter().collect::<Vec<_>>(),
             vec![UnitId::new(1), UnitId::new(3)]
         );
         assert_eq!(simulation.state(), &before);
     }
+    #[test]
+    fn rectangle_crosses_counter_faces_and_ctrl_toggles_each_visible_id_once() {
+        let mut capture = crate::ui_theme::UiInputCapture::default();
+        let mut mouse = ButtonInput::default();
+        mouse.press(MouseButton::Left);
+        mouse.clear();
+        capture.capture_counter_pointer(Some(&mouse));
+        assert!(!capture.blocks_map_pointer());
+        mouse.release(MouseButton::Left);
+        capture.capture_counter_pointer(Some(&mouse));
+        assert!(!capture.blocks_map_pointer());
+        capture.capture_pointer();
+        capture.capture_counter_pointer(Some(&mouse));
+        assert!(capture.blocks_map_pointer());
+
+        let sim = simulation();
+        let before = sim.state().clone();
+        let mut map = MapSelection::default();
+        let policy = CombatVisibilityPolicy::default();
+        apply_box(
+            &mut map,
+            &sim,
+            &[UnitId::new(1)],
+            SelectionModifiers::default(),
+            policy,
+        );
+        assert_eq!(map.box_revision(), 1);
+        apply_box(
+            &mut map,
+            &sim,
+            &[UnitId::new(3), UnitId::new(1), UnitId::new(1)],
+            SelectionModifiers {
+                control: true,
+                ..default()
+            },
+            policy,
+        );
+        assert_eq!(map.single_selected_unit(), Some(UnitId::new(3)));
+        assert_eq!(map.box_revision(), 2);
+        apply_box(&mut map, &sim, &[], SelectionModifiers::default(), policy);
+        assert!(map.units().is_empty() && map.selected().is_none());
+        assert_eq!(map.box_revision(), 2);
+        assert_eq!(sim.state(), &before);
+    }
+
     #[test]
     fn repeated_clicks_start_at_visible_top_and_cycle_a_stack() {
         let coordinate = MicroHexCoord::new(0, 0);
@@ -4733,7 +4846,7 @@ mod tests {
             &mut selection,
             &sim,
             &[UnitId::new(3), UnitId::new(1)],
-            false,
+            SelectionModifiers::default(),
             CombatVisibilityPolicy::default(),
         );
         assert_eq!(sim.state(), &before);
