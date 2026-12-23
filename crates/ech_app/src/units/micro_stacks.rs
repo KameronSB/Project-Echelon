@@ -717,6 +717,15 @@ pub(crate) struct MicroCounterRegions {
     pub(crate) hqs: Vec<(Vec2, Vec2)>,
     pub(crate) slots: crate::counter_access::CounterSlots,
     pub(crate) stacks: Vec<LocalStackRegion>,
+    pub(crate) projected_units: Vec<(UnitId, Rect)>,
+}
+
+impl MicroCounterRegions {
+    /// Current visible physical identities and their actual scaled UI faces.
+    /// Shared and overflow rows expose every member using the same rectangle.
+    pub(crate) fn visible_units(&self) -> impl Iterator<Item = (UnitId, Rect)> + '_ {
+        self.projected_units.iter().copied()
+    }
 }
 
 /// A real occupied faction/hex block; never a nearby screen-overlap group.
@@ -1254,6 +1263,7 @@ fn project_counters(
     regions.hqs.clear();
     regions.slots.clear();
     regions.stacks.clear();
+    regions.projected_units.clear();
     let Some((window, (camera, transform))) = windows.single().ok().zip(cameras.single().ok())
     else {
         for (_, _, mut node, mut visibility, _, _, _, _) in &mut labels {
@@ -1436,6 +1446,10 @@ fn project_counters(
     // faces cannot erase an eligible group's representation.
     let mut local_blocks = BTreeMap::<_, LocalStackRegion>::new();
     for (entry, rect, anchor) in &projected {
+        let face = Rect::from_corners(rect.min, rect.max);
+        regions
+            .projected_units
+            .extend(entry.members.iter().map(|&id| (id, face)));
         let hq = entry.content.symbol == CounterSymbol::Headquarters;
         if hq {
             regions.hqs.push((rect.min, rect.max));
