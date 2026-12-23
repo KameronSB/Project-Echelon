@@ -333,6 +333,8 @@ pub enum GroupUnitFailureReason {
     AlreadyEngaged,
     InvalidTarget,
     GroupSizeLimitExceeded,
+    /// Existing work was retained because the first step could not enter combat.
+    ContactRejected(crate::AttackUnitFailureReason),
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]

@@ -6,6 +6,7 @@ use ech_core::{SyntheticMapConfig, generate_synthetic_map};
 
 const SIDE: FactionId = FactionId::SideA;
 
+mod direct_orders;
 mod player_orders;
 
 fn fixture() -> GameState {

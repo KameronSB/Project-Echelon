@@ -6283,6 +6283,7 @@ impl GameState {
             destination,
             append,
             DestinationIntentSource::Direct,
+            false,
         )
     }
 
@@ -6292,6 +6293,7 @@ impl GameState {
         destination: MicroHexCoord,
         append: bool,
         source: DestinationIntentSource,
+        preflight_contact: bool,
     ) -> CommandResult {
         if let Some(combat_id) = self.engagement_for_unit(unit_id) {
             let appends_waiting_intent = append
@@ -6483,6 +6485,24 @@ impl GameState {
             }
             Ok(AdvanceRoutePlan::Found(planned)) => planned,
         };
+
+        // A contact on this very tick is part of admission. Do not surrender
+        // previous work or allocate a combat sequence for an invalid attack.
+        if preflight_contact
+            && active_player_plan_origin.is_none()
+            && planned.peaceful_route().path().len() == 1
+            && let Some(contact) = planned.immediate_contact()
+            && let Err(reason) = self.attack_eligibility(unit_id, contact)
+        {
+            return CommandResult::AttackOrder(AttackOrderResult {
+                combat_id: None,
+                accepted_active: Vec::new(),
+                accepted_reserve: Vec::new(),
+                rejected_attackers: vec![AttackUnitFailure { unit_id, reason }],
+                defenders: Vec::new(),
+                status: AttackOrderStatus::Rejected,
+            });
+        }
 
         let revision = self
             .destination_intents
@@ -7011,6 +7031,7 @@ impl GameState {
                     destination,
                     append,
                     DestinationIntentSource::GroupArea,
+                    kind.player(),
                 )
             } else if append {
                 self.append_movement_waypoint(
@@ -7039,6 +7060,16 @@ impl GameState {
                         result: Box::new(accepted),
                         estimated_arrival: Some(arrival),
                     })
+                }
+                CommandResult::AttackOrder(rejected) => {
+                    result
+                        .unassigned
+                        .extend(rejected.rejected_attackers.iter().map(|failure| {
+                            GroupUnitFailure {
+                                unit_id,
+                                reason: GroupUnitFailureReason::ContactRejected(failure.reason),
+                            }
+                        }))
                 }
                 _ => result.unassigned.push(GroupUnitFailure {
                     unit_id,
