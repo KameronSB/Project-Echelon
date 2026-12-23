@@ -385,7 +385,7 @@ fn subject(command: &C, state: &ech_sim::GameState) -> String {
     }
 }
 
-fn group_reason(reason: ech_sim::GroupUnitFailureReason) -> &'static str {
+fn group_reason(reason: ech_sim::GroupUnitFailureReason) -> String {
     use ech_sim::GroupUnitFailureReason::*;
     match reason {
         UnknownUnit => "unknown unit",
@@ -398,7 +398,9 @@ fn group_reason(reason: ech_sim::GroupUnitFailureReason) -> &'static str {
         AlreadyEngaged => "already engaged",
         InvalidTarget => "invalid target",
         GroupSizeLimitExceeded => "group size limit exceeded",
+        ContactRejected(reason) => return crate::operational_ui::attack_rejection_text(reason),
     }
+    .into()
 }
 
 pub(super) fn rejection_reason(result: &R, state: &ech_sim::GameState) -> Option<String> {
@@ -626,6 +628,36 @@ mod tests {
                 .receipt_detail()
                 .contains("contact attack did not start")
         );
+    }
+
+    #[test]
+    fn manual_contact_refusal_names_the_failed_unit_and_specific_cause() {
+        let unit = UnitId::new(1001);
+        let mut receipt = None;
+        record(
+            &mut receipt,
+            &C::PlayerOrder {
+                unit_ids: vec![unit],
+                target: MicroHexCoord::new(-1, 0),
+                append: false,
+            },
+            Ok(&R::GroupAreaAdvance(ech_sim::GroupAreaMoveResult {
+                assigned: Vec::new(),
+                unassigned: vec![ech_sim::GroupUnitFailure {
+                    unit_id: unit,
+                    reason: ech_sim::GroupUnitFailureReason::ContactRejected(
+                        AttackUnitFailureReason::ParticipationCapacityUnavailable,
+                    ),
+                }],
+            })),
+            crate::simulation::SimulationResource::provisional().state(),
+        );
+        let mut feedback = ContextualOrderFeedback::default();
+        receipt.unwrap().publish(&mut feedback, SimTick::ZERO, None);
+        let message = feedback.message();
+        assert!(message.starts_with("Rejected 0/1"));
+        assert!(message.contains("Participation capacity unavailable"));
+        assert!(message.contains(&format!("unit {unit}")));
     }
 
     #[test]
