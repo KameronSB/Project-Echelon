@@ -1944,17 +1944,14 @@ fn setup_selection(
 
 #[allow(clippy::too_many_arguments)]
 fn select_stack_tray_row(
-    mouse: Res<ButtonInput<MouseButton>>,
-    keyboard: Res<ButtonInput<KeyCode>>,
-    windows: Query<&Window, With<PrimaryWindow>>,
-    ui_scale: SelectionUiInput,
+    input: SelectionGestureInput,
     mut tray: ResMut<StackTrayState>,
     policy: Option<Res<crate::combat::CombatVisibilityPolicy>>,
     simulation: Res<SimulationResource>,
     mut selection: ResMut<MapSelection>,
     mut inspector: Option<ResMut<crate::operational_ui::InspectorState>>,
     mut context: SelectionContext,
-    mut gesture: Local<UiSelectionGesture<UnitId>>,
+    mut gesture: Local<CounterClickTracker>,
 ) {
     // A projected counter can open a tray beneath the same cursor this frame.
     // Browsing the group must not also activate its newly revealed member row.
@@ -1963,7 +1960,8 @@ fn select_stack_tray_row(
         gesture.cancel();
         return;
     }
-    let Some((window, cursor)) = windows
+    let Some((window, cursor)) = input
+        .windows
         .single()
         .ok()
         .and_then(|window| window.cursor_position().map(|cursor| (window, cursor)))
@@ -1971,7 +1969,10 @@ fn select_stack_tray_row(
         gesture.cancel();
         return;
     };
-    let ui = crate::ui_theme::UiScaleContext::from_window(window, ui_scale.scale());
+    let ui = crate::ui_theme::UiScaleContext::from_window(
+        window,
+        input.scale.as_deref().map_or(1., |scale| scale.0),
+    );
     if context
         .combat
         .as_deref()
@@ -1988,22 +1989,10 @@ fn select_stack_tray_row(
         .and_then(|rect| rect.row_at(cursor, tray.rows.len()))
         .and_then(|row| tray.rows.get(row))
         .copied();
-    let Some((unit_id, modifiers)) = gesture.observe(
-        &mouse,
-        target,
-        Some(cursor),
-        SelectionModifiers::from_keys(Some(&keyboard)),
-        window.focused
-            && ui_scale
-                .motion
-                .as_deref()
-                .is_none_or(|motion| !motion.moving)
-            && !selection_cancel_key(&keyboard)
-            && ui_scale
-                .scroll
-                .as_deref()
-                .is_none_or(|scroll| scroll.delta == Vec2::ZERO),
-    ) else {
+    let Some(click) = input.observe(&mut gesture, target.map(CounterClickTarget::Unit)) else {
+        return;
+    };
+    let Some(unit_id) = target else {
         return;
     };
     let Some(unit) = simulation.unit(unit_id).filter(|unit| {
@@ -2014,8 +2003,21 @@ fn select_stack_tray_row(
     }) else {
         return;
     };
-    let action = modifiers.unit_action(UnitSelectionAction::Toggle);
+    let action = click.modifiers.unit_action(UnitSelectionAction::Toggle);
     if let Some(inspector) = inspector.as_deref_mut() {
+        if click.click == CounterClick::Double
+            && let Some(formation) = formation_for_hq(&simulation, unit_id)
+            && context.promote_hq(
+                formation,
+                &simulation,
+                policy.as_deref().copied().unwrap_or_default(),
+                &mut selection,
+                inspector,
+                click.modifiers.control,
+            )
+        {
+            return;
+        }
         context.select_physical_unit(
             unit_id,
             &simulation,
@@ -4777,6 +4779,91 @@ mod tests {
         assert_eq!(
             app.world().resource::<SimulationResource>().state(),
             &before
+        );
+    }
+
+    #[test]
+    fn stack_hq_single_and_ctrl_double_click_reuse_manual_recipient_selection() {
+        use crate::operational_ui::{FormationSelection, InspectorState};
+        let mut app = App::new();
+        let hq = UnitId::new(1090);
+        let other = UnitId::new(1020);
+        let target = MicroHexCoord::new(-1, -1);
+        app.insert_resource(SimulationResource::provisional())
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<ButtonInput<MouseButton>>()
+            .init_resource::<MapSelection>()
+            .init_resource::<FormationSelection>()
+            .init_resource::<InspectorState>()
+            .init_resource::<ContextualOrderFeedback>()
+            .init_resource::<CommandQueue>()
+            .init_resource::<crate::oob_panel::OobPanelState>()
+            .insert_resource(StackTrayState {
+                rect: Some(StackTrayRect {
+                    min: Vec2::new(400., 100.),
+                    max: Vec2::new(740., 275.),
+                }),
+                rows: vec![hq],
+                ..default()
+            })
+            .add_systems(
+                Update,
+                (select_stack_tray_row, queue_movement_commands).chain(),
+            );
+        let mut window = Window::default();
+        window.resolution.set(1366., 768.);
+        window.set_cursor_position(Some(Vec2::new(440., 140.)));
+        let entity = app.world_mut().spawn((window, PrimaryWindow)).id();
+        app.world_mut()
+            .resource_mut::<MapSelection>()
+            .select_unit(other, FactionId::SideA, false);
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::ControlLeft);
+        for index in 0..2 {
+            let mut mouse = app.world_mut().resource_mut::<ButtonInput<MouseButton>>();
+            mouse.clear();
+            mouse.press(MouseButton::Left);
+            app.update();
+            release_pointer(&mut app);
+            if index == 0 {
+                let map = app.world().resource::<MapSelection>();
+                assert!(map.units().iter().eq([other, hq]));
+                assert!(app.world().resource::<FormationSelection>().is_empty());
+            }
+        }
+        let world = app.world_mut();
+        let formation = FormationId::new(110);
+        assert_eq!(
+            world.resource::<FormationSelection>().selected(),
+            Some(formation)
+        );
+        assert_eq!(
+            world.resource::<MapSelection>().single_selected_unit(),
+            Some(other)
+        );
+        let state = world.resource::<SimulationResource>().state();
+        let expected = player_order_recipients(state, [formation], [other]);
+        assert!(expected.contains(&hq) && expected.contains(&other));
+        world.resource_mut::<ButtonInput<KeyCode>>().reset_all();
+        world
+            .get_mut::<Window>(entity)
+            .unwrap()
+            .set_cursor_position(Some(Vec2::new(1100., 440.)));
+        world
+            .resource_mut::<MapSelection>()
+            .set_hovered(Some(target));
+        let mut mouse = world.resource_mut::<ButtonInput<MouseButton>>();
+        mouse.clear();
+        mouse.press(MouseButton::Right);
+        app.update();
+        assert_eq!(
+            app.world_mut().resource_mut::<CommandQueue>().drain(),
+            vec![GameCommand::PlayerOrder {
+                unit_ids: expected,
+                target,
+                append: false
+            }]
         );
     }
 
