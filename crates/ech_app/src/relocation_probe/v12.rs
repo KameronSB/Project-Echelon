@@ -13,6 +13,7 @@ pub(super) enum Step {
     Order(FormationId, Cell),
     Review(bool),
     OpenModePanel,
+    BeginPlan,
     Mode(TacticalAdvanceMode),
     ConfirmAdvance,
     Admission(FormationId, Option<TacticalAdvanceMode>),
@@ -212,14 +213,17 @@ pub(super) fn steps(route: &str) -> Vec<super::Step> {
     if route == "v12-vacant-running" {
         steps.extend([S::ContactSpeed, S::Pause]);
     }
+    // These historical trials exercise the reviewed tactical plan. A plain
+    // right-click now intentionally bypasses this workflow.
+    steps.push(S::V12(Step::OpenModePanel));
     if let Some(mode) = mode {
         steps.extend([
-            S::V12(Step::OpenModePanel),
             S::V12(Step::Mode(mode)),
             S::Snapshot("00-explicit-mode-selected"),
         ]);
     }
     steps.extend([
+        S::V12(Step::BeginPlan),
         S::Snapshot("01-whole-command-selected"),
         S::V12(Step::Order(owner, target(cell))),
         S::Snapshot("02-hostile-pointer-result"),
@@ -362,6 +366,9 @@ pub(super) fn point(world: &mut World, step: Step) -> Option<Vec2> {
         Step::OpenModePanel => Some(
             button_point(world, ToolbarAction::Relocate)
                 .expect("rendered Relocate command panel entry"),
+        ),
+        Step::BeginPlan => Some(
+            button_point(world, RelocationAction::Begin).expect("rendered planning tool"),
         ),
         Step::Mode(mode) => Some(
             button_point(world, RelocationAction::AdvanceMode(mode))

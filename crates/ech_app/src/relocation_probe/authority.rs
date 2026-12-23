@@ -224,7 +224,12 @@ fn locate(world: &mut World, step: Step) -> Option<Vec2> {
     match step {
         Open => tray::probe_badge(world),
         FirstDivision => tray::probe_row(world, owner),
-        SecondDivision => tray::probe_row(world, FormationId::new(owner.value() + 20)),
+        // On B the first two Divisions place the new Corps HQ on top of
+        // F210's HQ. Pair it with the third to exercise an exposed HQ face.
+        SecondDivision => tray::probe_row(
+            world,
+            FormationId::new(if owner.value() == 210 { 240 } else { 130 }),
+        ),
         Corps => tray::probe_create(world, HierarchyAction::CreateCorps),
         Confirm => {
             let entity = crate::hud_probe::rendered_button(world, "Confirm")?;

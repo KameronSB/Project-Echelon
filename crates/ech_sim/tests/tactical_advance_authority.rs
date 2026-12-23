@@ -118,6 +118,9 @@ fn piacenza_subordinate_review_preserves_parent_and_sibling_duties() {
         } else {
             MicroHexCoord::new(0, 4)
         };
+        // Exercise the same entrenched Corps roster through both distinct inputs.
+        // A direct order must not depend on the review or inherit its sector veto.
+        direct_at_active_front(game.clone(), faction, division, target);
         let before = game.clone();
         assert_ne!(
             game.control_at(target),
@@ -375,31 +378,122 @@ fn piacenza_subordinate_review_preserves_parent_and_sibling_duties() {
                 .iter()
                 .any(|id| roster.contains(id))
         );
-        // Replay the admitted order in a fresh process without sharing derived
-        // frontage caches, RNG state, or the parent's in-memory snapshot.
-        let digest = FrozenSimulation::capture(&game)
-            .unwrap()
-            .canonical_digest()
-            .unwrap();
-        let mut worker = Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                "delegated_replay_worker",
-                "--ignored",
-                "--nocapture",
-            ])
-            .env(
-                "ECH_DELEGATED_END_TICK",
-                game.clock().elapsed().value().to_string(),
-            )
-            .env("ECH_DELEGATED_DIGEST", &digest)
-            .stdin(Stdio::piped())
-            .spawn()
-            .unwrap();
-        worker.stdin.take().unwrap().write_all(&bytes).unwrap();
-        assert!(worker.wait().unwrap().success());
-        println!("{faction:?} fresh-process delegated replay matched {digest}");
+        replay_in_child(&game, &bytes, faction);
     }
+}
+
+fn direct_at_active_front(
+    mut game: GameState,
+    faction: FactionId,
+    division: FormationId,
+    target: MicroHexCoord,
+) {
+    let roster = game.player_order_units(division);
+    let fronts = game
+        .front_line_orders()
+        .map(|line| line.id())
+        .collect::<Vec<_>>();
+    let manual = GameCommand::PlayerOrder {
+        unit_ids: roster.clone(),
+        target,
+        append: false,
+    };
+    let before = game.clone();
+    let CommandResult::GroupAreaAdvance(group) = issue(&mut game, faction, manual.clone()) else {
+        panic!("expected a manual advance");
+    };
+    assert!(group.assigned.iter().any(|a| a.destination == target));
+    let actors: Vec<_> = group.assigned.iter().map(|a| a.unit_id).collect();
+    assert!(actors.iter().all(|&u| game.has_player_order(u)));
+    assert!(
+        actors
+            .iter()
+            .all(|&u| game.unit(u).unwrap().position() == before.unit(u).unwrap().position())
+    );
+    let mut repeat = before;
+    assert_eq!(
+        issue(&mut repeat, faction, manual),
+        CommandResult::GroupAreaAdvance(group)
+    );
+    assert!(game == repeat);
+    let frozen = FrozenSimulation::capture(&game).unwrap();
+    let bytes = encode_save(
+        &SaveMetadata {
+            name: "Direct order under Corps".into(),
+            scenario: "free-play".into(),
+            map_fingerprint: frozen.map_fingerprint().into(),
+            content_fingerprint: "a".repeat(64),
+            player_faction: Some(faction),
+            objective_demo: None,
+        },
+        &frozen,
+    )
+    .unwrap();
+    assert_eq!(
+        &bytes[8..12],
+        &PLAYER_ORDER_SAVE_FORMAT_VERSION.to_le_bytes()
+    );
+    let mut captured = None;
+    for tick in 0..450 {
+        game.advance_one_tick();
+        game.validate_combat_indexes().unwrap();
+        let occupied = game.control_at(target) == Some(TerritorialControl::Controlled(faction))
+            && game.occupants_at(target).iter().any(|u| actors.contains(u));
+        if occupied && captured.is_none() {
+            captured = Some(tick);
+        }
+        if captured.is_some_and(|start| tick >= start + 120) {
+            assert!(occupied);
+            break;
+        }
+    }
+    assert!(
+        captured.is_some(),
+        "no manual capture at {target:?} by {actors:?}"
+    );
+    assert!(game.front_line_orders().map(|line| line.id()).eq(fronts));
+    assert_eq!(game.offensive_plans().count(), 0);
+    assert!(actors.iter().all(|&u| game.has_player_order(u)));
+    println!(
+        "{faction:?} manual holder at {target:?} after tick {:?}, retained through {:?}",
+        captured.map(|t| t + 601),
+        game.clock().elapsed()
+    );
+    replay_in_child(&game, &bytes, faction);
+    assert_eq!(
+        issue(
+            &mut game,
+            faction,
+            GameCommand::ResumePlan { unit_ids: roster }
+        ),
+        CommandResult::PlanResumed { unit_ids: actors }
+    );
+}
+
+// Do not share derived frontage caches, RNG state, or the parent's in-memory snapshot.
+fn replay_in_child(game: &GameState, bytes: &[u8], faction: FactionId) {
+    let digest = FrozenSimulation::capture(game)
+        .unwrap()
+        .canonical_digest()
+        .unwrap();
+    let mut worker = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "delegated_replay_worker",
+            "--ignored",
+            "--nocapture",
+        ])
+        .env(
+            "ECH_DELEGATED_END_TICK",
+            game.clock().elapsed().value().to_string(),
+        )
+        .env("ECH_DELEGATED_DIGEST", &digest)
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    worker.stdin.take().unwrap().write_all(bytes).unwrap();
+    assert!(worker.wait().unwrap().success());
+    println!("{faction:?} fresh-process replay matched {digest}");
 }
 
 #[test]
