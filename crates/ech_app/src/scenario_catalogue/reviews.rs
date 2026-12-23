@@ -82,7 +82,7 @@ pub(crate) const REVIEWS: &[Review] = &[
     ),
     Review::march(
         "v12-piacenza",
-        "Request an attack through Corps 2",
+        "Attack while assigned to Corps 2",
         MarchReview::V12Piacenza,
     ),
     Review::march(
@@ -97,7 +97,7 @@ pub(crate) const REVIEWS: &[Review] = &[
     ),
     Review::march(
         "v12-review",
-        "Review a target outside the sector",
+        "Attack outside the assigned sector",
         MarchReview::V12Review,
     ),
     Review::march(
@@ -407,15 +407,15 @@ impl Review {
                 Tactical12,
                 "Tactical Formation AI V1.2",
                 "A 3rd Infantry Division (F140) is selected as a whole. Its nine Battalions hold part of Corps 2's sector for Army 1.",
-                "Right-click (1, 1). Check the superior and participants, click Approve advance, then resume.",
-                "The Army keeps its line. Corps 2 directs F140's limited advance. Watch for an A holder at (1, 1) and coverage on the flanks.",
+                "Right-click (1, 1) and resume. Check the coverage gap left by the Division. Resume plan returns control to the Corps.",
+                "The Army keeps its line. Manually ordered members of F140 advance and hold. The Corps cannot reclaim them during the order.",
                 3,
             ),
             "v12-broad" => (
                 Tactical12,
                 "Tactical Formation AI V1.2",
                 "A 1st Infantry Division is selected. The objective lies beyond a stretch of open front.",
-                "Open Relocate and select Broad front. Right-click (2, 5), accept any review and resume.",
+                "Open Relocate, select Broad front and choose Plan formation march. Right-click (2, 5), approve the planned advance and resume.",
                 "A broad order distributes effort over related edges. Observe distinct occupied gains, a reserve and the protected HQ.",
                 3,
             ),
@@ -423,7 +423,7 @@ impl Review {
                 Tactical12,
                 "Tactical Formation AI V1.2",
                 "A 1st Infantry Division is ready to advance in the same area as the broad attack.",
-                "Open Relocate and select Concentrated. Right-click (2, 5), accept any review and resume.",
+                "Open Relocate, select Concentrated and choose Plan formation march. Right-click (2, 5), approve the planned advance and resume.",
                 "The lead effort moves toward (2, 5). Neighbours secure its shoulders. Check actual positions and coverage while it advances.",
                 3,
             ),
@@ -431,8 +431,8 @@ impl Review {
                 Tactical12,
                 "Tactical Formation AI V1.2",
                 "F140 reports to Corps 2. The target (1, -4) faces a different Corps on Army 1's line.",
-                "Right-click (1, -4). Read the refusal. Click Review through superior twice to see the Army proposal, then cancel.",
-                "F140 has no authority in that sector. A separate superior review needs consent. Cancelling leaves both Corps and their orders in place.",
+                "Right-click (1, -4). Check the manual order receipt, resume and inspect coverage on the previous sector.",
+                "The Division may leave its assigned sector on a player order. Its parent and the existing line remain in place.",
                 3,
             ),
             "v12-loan" => (
@@ -583,8 +583,8 @@ impl Review {
                 Essential,
                 "Formation Movement V1.1 · ba16929",
                 "Independent Division selected.",
-                "Right-click friendly (-7, 6), confirm if reviewed, resume.",
-                "Eligible members march together and assemble. Inspect arrival counts.",
+                "Double-click the Division HQ, right-click friendly (-7, 6) and resume.",
+                "Eligible members march together and hold their destinations until redirected or returned to their plan.",
                 3,
             ),
             "march-join" => (
@@ -1011,7 +1011,7 @@ impl Review {
     fn matches(self, query: &str) -> bool {
         let guide = self.guide();
         let text = format!(
-            "{} {} {} {} country {} tick {} {} {} {} {}",
+            "{} {} {} {} country {} tick {} {} {} {} {} {}",
             self.title,
             self.key,
             guide.category.label(),
@@ -1029,7 +1029,12 @@ impl Review {
             },
             guide.start,
             guide.controls,
-            guide.expected
+            guide.expected,
+            if crate::session::guided::supports(self) {
+                "guided"
+            } else {
+                ""
+            }
         )
         .to_lowercase();
         query.split_whitespace().all(|word| text.contains(word))
@@ -1081,7 +1086,7 @@ pub(super) fn menu(
     active: bool,
 ) -> BrowserMenu {
     let state = &browser.reviews;
-    let mut details = vec!["Choose a paused test. Search by title, key, milestone or control. Select a row for its instructions, then Start test.".into()];
+    let mut details = vec!["Choose a paused test. Search for guided to find interactive lessons. Free play opens the same setup without prompts.".into()];
     if let Some(Err(reason)) = catalogue
         .0
         .iter()
@@ -1126,7 +1131,10 @@ pub(super) fn menu(
     }
     if let Some(review) = state.selected {
         details.push(review.briefing());
-        buttons.push(("Start test".into(), Action::Review(review)));
+        if crate::session::guided::supports(review) {
+            buttons.push(("Guided play".into(), Action::GuidedReview(review)));
+        }
+        buttons.push(("Free play".into(), Action::Review(review)));
     }
     let query = state.query.trim().to_lowercase();
     // One bounded pass over the immutable catalogue per dirty browser rebuild.
@@ -1162,7 +1170,17 @@ pub(super) fn menu(
         if expanded {
             buttons.extend(rows.into_iter().map(|review| {
                 (
-                    format!("{} · {} · tick {}", review.title, review.key, review.tick),
+                    format!(
+                        "{}{} · {} · tick {}",
+                        if crate::session::guided::supports(review) {
+                            "Guided · "
+                        } else {
+                            ""
+                        },
+                        review.title,
+                        review.key,
+                        review.tick
+                    ),
                     Action::SelectReview(review),
                 )
             }));
