@@ -1,15 +1,16 @@
 //! A delayed, non-interactive map hint. Persistent inspection belongs to the sidebar.
 use std::time::Duration;
 
+use crate::counter_access::{MemberFacts, member_label};
 use bevy::{prelude::*, window::PrimaryWindow};
-use ech_sim::{SimTick, UnitId};
+use ech_sim::UnitId;
 
 use super::{HeadquartersHover, MapSelection, SimulationResource, micro_stacks};
 use crate::{macro_units::MacroKey, ui_theme::UiScaleContext};
 
 const DELAY: Duration = Duration::from_millis(350);
-const WIDTH: f32 = 260.;
-const HEIGHT: f32 = 66.;
+const WIDTH: f32 = 330.;
+const HINT_MEMBERS: usize = 4;
 const GAP: f32 = 10.;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -29,7 +30,7 @@ pub(super) struct HoverMemory {
     entered: Duration,
     mode: Option<crate::overview::RepresentationLevel>,
     camera: Option<(Mat4, f32)>,
-    text_key: Option<(Target, u64, SimTick)>,
+    text_key: Option<(Target, MemberFacts)>,
     text: String,
 }
 
@@ -58,8 +59,11 @@ impl HoverMemory {
     }
 }
 
-fn hint_rect(target: Rect, viewport: Vec2) -> Option<Rect> {
-    let size = Vec2::new(WIDTH.min(viewport.x - 8.), HEIGHT.min(viewport.y - 8.));
+fn hint_rect(target: Rect, viewport: Vec2, lines: usize) -> Option<Rect> {
+    let size = Vec2::new(
+        WIDTH.min(viewport.x - 8.),
+        (12. + 18. * lines as f32).min(viewport.y - 8.),
+    );
     if size.min_element() <= 0. {
         return None;
     }
@@ -94,20 +98,28 @@ fn brief_lines(text: &str) -> String {
         .join("\n")
 }
 
-fn group_hint(text: &str) -> String {
-    let identity = text
-        .lines()
-        .find(|line| !line.trim().is_empty())
-        .unwrap_or("Local stack");
-    let activity = text
-        .lines()
-        .find(|line| line.starts_with("Activity:"))
-        .unwrap_or("Mixed local activities");
-    let readiness = text
-        .lines()
-        .find(|line| line.starts_with("Group STR"))
-        .unwrap_or("Members in inspector");
-    brief_lines(&format!("{identity}\n{activity}\n{readiness}"))
+fn stack_hint(
+    state: &ech_sim::GameState,
+    ids: &[UnitId],
+    policy: crate::combat::CombatVisibilityPolicy,
+) -> String {
+    let mut labels = ids
+        .iter()
+        .filter_map(|&id| state.unit(id))
+        .filter(|unit| unit.is_on_map() && policy.permits(unit.faction()))
+        .take(HINT_MEMBERS)
+        .map(|unit| member_label(state, unit))
+        .collect::<Vec<_>>();
+    match ids.len() {
+        0 => {}
+        1 => labels.push("Click to select   Ctrl toggles   2x HQ for command".to_owned()),
+        n if n > HINT_MEMBERS => labels.push(format!(
+            "{} more   Click for all {n} members",
+            n - HINT_MEMBERS
+        )),
+        _ => labels.push("Click to browse members or select all".to_owned()),
+    }
+    labels.join("\n")
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -203,16 +215,9 @@ pub(super) fn update(
         || mouse.pressed(MouseButton::Right)
         || camera_changed;
     let ready = memory.ready(target, time.elapsed(), dismiss, mode);
-    let placement = ready
-        .then(|| bounds.and_then(|rect| hint_rect(rect, ui.logical_size())))
-        .flatten();
-    let Some(rect) = placement else {
-        visibility.set_if_neq(Visibility::Hidden);
-        node.display = Display::None;
-        return;
-    };
-    if let Some(target) = target {
-        let key = (target, generation, state.clock().elapsed());
+    let placement = target.filter(|_| ready).and_then(|target| {
+        let policy = policy.as_deref().copied().unwrap_or_default();
+        let key = (target, MemberFacts::new(state, generation, policy));
         if memory.text_key != Some(key) {
             memory.text = match target {
                 Target::Macro(_) => macros
@@ -221,15 +226,8 @@ pub(super) fn update(
                 Target::Formation(_) => formations
                     .as_deref()
                     .map_or_else(String::new, |hover| brief_lines(&hover.summary)),
-                Target::Micro(_) => micro.as_deref().map_or_else(String::new, |hover| {
-                    if hover.group_summary {
-                        group_hint(&hover.description)
-                    } else {
-                        hover
-                            .unit
-                            .and_then(|id| state.unit(id))
-                            .map_or_else(String::new, |unit| super::unit_hover_text(unit, state))
-                    }
+                Target::Micro(filter) => micro_cache.as_deref().map_or_else(String::new, |cache| {
+                    stack_hint(state, &cache.members(filter), policy)
                 }),
                 Target::Unit(id) => state
                     .unit(id)
@@ -237,21 +235,60 @@ pub(super) fn update(
             };
             memory.text_key = Some(key);
         }
-    }
+        if memory.text.is_empty() {
+            return None;
+        }
+        hint_rect(bounds?, ui.logical_size(), memory.text.lines().count())
+    });
+    let Some(rect) = placement else {
+        visibility.set_if_neq(Visibility::Hidden);
+        if node.display != Display::None {
+            node.display = Display::None;
+        }
+        return;
+    };
     if text.as_str() != memory.text {
         text.0.clone_from(&memory.text);
     }
-    node.display = Display::Flex;
-    node.left = px(rect.min.x);
-    node.top = px(rect.min.y);
-    node.width = px(rect.width());
-    node.height = px(rect.height());
+    if (node.display, node.left, node.top, node.width, node.height)
+        != (
+            Display::Flex,
+            px(rect.min.x),
+            px(rect.min.y),
+            px(rect.width()),
+            px(rect.height()),
+        )
+    {
+        node.display = Display::Flex;
+        node.max_width = px(WIDTH);
+        node.left = px(rect.min.x);
+        node.top = px(rect.min.y);
+        node.width = px(rect.width());
+        node.height = px(rect.height());
+    }
     visibility.set_if_neq(Visibility::Visible);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stack_hint_is_bounded_and_excludes_hidden_units() {
+        let sim = SimulationResource::provisional();
+        let ids = [1090, 1001, 1002, 1003, 1004].map(UnitId::new);
+        let hint = stack_hint(
+            sim.state(),
+            &ids,
+            crate::combat::CombatVisibilityPolicy::default(),
+        );
+        assert!(hint.contains("HQ") && hint.contains("#U1090 ") && hint.contains("Parent"));
+        assert!(hint.contains("STR") && hint.contains("ORG") && hint.contains("1 more"));
+        assert!(!hint.contains("#U1004 "));
+        let hidden = crate::combat::CombatVisibilityPolicy::for_factions(false, true);
+        let hint = stack_hint(sim.state(), &[ids[0], UnitId::new(2090)], hidden);
+        assert!(!hint.contains("#U1090 ") && hint.contains("#U2090 "));
+    }
 
     #[test]
     fn hover_delay_click_latch_leave_and_reentry_are_independent_of_selection() {
@@ -372,7 +409,7 @@ mod tests {
                 viewport - Vec2::new(108., 40.),
             ] {
                 let target = Rect::from_corners(point, point + Vec2::new(104., 36.));
-                let rect = hint_rect(target, viewport).unwrap();
+                let rect = hint_rect(target, viewport, 3 * HINT_MEMBERS + 1).unwrap();
                 assert!(rect.min.cmpge(Vec2::ZERO).all());
                 assert!(rect.max.cmple(viewport).all());
                 assert!(rect.width() <= WIDTH + 0.001);

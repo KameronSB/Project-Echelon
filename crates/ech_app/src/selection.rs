@@ -72,6 +72,7 @@ fn update_camera_gesture_motion(
 
 #[derive(SystemParam)]
 struct SelectionUiInput<'w> {
+    rapid: Option<Res<'w, RapidClick>>,
     regions: Option<Res<'w, crate::units::micro_stacks::MicroCounterRegions>>,
     overview: Option<Res<'w, crate::overview::Overview>>,
     hud: Option<Res<'w, crate::hud::HudLayout>>,
@@ -144,8 +145,8 @@ impl Plugin for MapSelectionPlugin {
             .init_session_resource::<DragSelection>()
             .init_session_resource::<RapidClick>()
             .add_session_systems(
-                PostUpdate,
-                read_rapid_click.before(PointerUiGeometryResolved),
+                PreUpdate,
+                read_rapid_click.after(crate::ui_theme::route_ui_input),
             )
             .init_session_resource::<DirectFormationMove>()
             .init_session_resource::<StackTrayState>()
@@ -654,7 +655,17 @@ impl CounterClickTracker {
 /// boolean edges, so verify the raw press/release sequence and cursor motion.
 /// Normal target hit testing and panel capture still apply.
 #[derive(Default, Resource)]
-struct RapidClick(bool);
+pub(crate) struct RapidClick {
+    double: bool,
+    pub(crate) drag_origin: Option<Vec2>,
+    cancel_drag: bool,
+}
+
+impl RapidClick {
+    pub(crate) fn dragged(&self) -> bool {
+        self.cancel_drag || self.drag_origin.is_some()
+    }
+}
 
 fn read_rapid_click(
     windows: Query<(Entity, &Window), With<PrimaryWindow>>,
@@ -662,40 +673,74 @@ fn read_rapid_click(
     mut reader: Local<bevy::ecs::message::MessageCursor<bevy::window::WindowEvent>>,
     mut last: Local<Option<(Entity, Vec2)>>,
     mut rapid: ResMut<RapidClick>,
+    scale: Option<Res<bevy::ui::UiScale>>,
 ) {
     use bevy::window::WindowEvent;
-    rapid.0 = false;
+    *rapid = RapidClick::default();
     let (Some(messages), Ok((id, window))) = (messages, windows.single()) else {
         return;
     };
     let mut edges = 0_usize;
     let mut interrupted = false;
     let cursor = window.cursor_position();
+    let ui =
+        crate::ui_theme::UiScaleContext::from_window(window, scale.as_deref().map_or(1., |s| s.0));
+    let mut press = None;
+    let mut moved_after_press = false;
+    let mut invalid = false;
     for event in reader.read(&messages) {
         match event {
             WindowEvent::CursorMoved(moved) if moved.window == id => {
                 *last = Some((id, moved.position));
+                if edges == 1
+                    && let Some(origin) = press
+                {
+                    moved_after_press |=
+                        scaled_pointer_release(origin, moved.position, ui) == PointerRelease::Box;
+                }
                 if edges > 0 && cursor != Some(moved.position) {
                     interrupted = true;
                 }
             }
             WindowEvent::CursorLeft(_) | WindowEvent::WindowFocused(_) => {
                 interrupted = true;
+                invalid = true;
                 *last = None;
             }
             WindowEvent::KeyboardInput(_) | WindowEvent::MouseWheel(_) if edges > 0 => {
                 interrupted = true;
+                invalid = true;
             }
             WindowEvent::MouseButtonInput(button) if button.window == id => {
-                interrupted |= button.button != MouseButton::Left
-                    || button.state.is_pressed() != edges.is_multiple_of(2)
-                    || *last != cursor.map(|position| (id, position));
+                invalid |= button.button != MouseButton::Left
+                    || button.state.is_pressed() != edges.is_multiple_of(2);
+                if edges == 0 {
+                    press = last
+                        .filter(|(window, _)| *window == id)
+                        .map(|(_, point)| point);
+                } else if edges == 1 {
+                    invalid |= *last != cursor.map(|position| (id, position));
+                }
+                interrupted |= invalid || *last != cursor.map(|position| (id, position));
                 edges += 1;
             }
             _ => {}
         }
     }
-    rapid.0 = edges == 4 && !interrupted && cursor.is_some() && window.focused;
+    rapid.double = edges == 4 && !interrupted && cursor.is_some() && window.focused;
+    // A fast rectangle can arrive in one frame. Never infer the start from
+    // the previous frame alone, or turn an excursion back into a click.
+    if moved_after_press {
+        rapid.drag_origin = press.filter(|&origin| {
+            edges <= 2
+                && !invalid
+                && window.focused
+                && cursor.is_some_and(|end| {
+                    scaled_pointer_release(origin, end, ui) == PointerRelease::Box
+                })
+        });
+        rapid.cancel_drag = rapid.drag_origin.is_none();
+    }
 }
 
 /// Pointer selection adapters share focus/cancellation and modifier sampling.
@@ -737,6 +782,10 @@ impl SelectionGestureInput<'_, '_> {
         target: Option<CounterClickTarget>,
     ) -> Option<CompletedSelectionClick> {
         let mouse = self.mouse.as_deref()?;
+        if self.rapid.as_deref().is_some_and(RapidClick::dragged) {
+            clicks.cancel();
+            return None;
+        }
         let cursor = self.windows.single().ok().and_then(|window| {
             crate::ui_theme::UiScaleContext::from_window(
                 window,
@@ -752,7 +801,7 @@ impl SelectionGestureInput<'_, '_> {
             self.modifiers(),
             self.allowed(),
         )?;
-        if self.rapid.as_deref().is_some_and(|frame| frame.0)
+        if self.rapid.as_deref().is_some_and(|frame| frame.double)
             && matches!(target, Some(CounterClickTarget::Unit(_)))
             && !completed.modifiers.shift
         {
@@ -767,6 +816,10 @@ impl SelectionGestureInput<'_, '_> {
         target: Option<T>,
     ) -> Option<(T, SelectionModifiers)> {
         let mouse = self.mouse.as_deref()?;
+        if self.rapid.as_deref().is_some_and(RapidClick::dragged) {
+            gesture.cancel();
+            return None;
+        }
         let cursor = self.windows.single().ok().and_then(|window| {
             crate::ui_theme::UiScaleContext::from_window(
                 window,
@@ -855,6 +908,8 @@ impl<T: Copy + Eq> UiSelectionGesture<T> {
 pub(crate) struct CounterOverlapState {
     layers: [Vec<(crate::operational_ui::LocalInspection, Rect)>; 3],
     pending: Option<crate::operational_ui::LocalInspection>,
+    /// Completed face click for this frame only. Reopening a stack need not change the choices.
+    pub(crate) clicked: Option<crate::operational_ui::LocalInspection>,
     pub(crate) choices: Vec<crate::operational_ui::LocalInspection>,
     pub(crate) revision: u64,
 }
@@ -884,7 +939,7 @@ impl CounterOverlapState {
         self.pending = Some(selected);
     }
 
-    fn resolve(&mut self) -> Option<crate::operational_ui::LocalInspection> {
+    pub(crate) fn resolve(&mut self) -> Option<crate::operational_ui::LocalInspection> {
         let selected = self.pending.take()?;
         let mut choices = vec![selected];
         if let Some((_, selected_rect)) = self
@@ -912,11 +967,12 @@ impl CounterOverlapState {
     }
 }
 
-fn resolve_counter_overlaps(
+pub(crate) fn resolve_counter_overlaps(
     mut overlaps: ResMut<CounterOverlapState>,
     mut inspector: ResMut<crate::operational_ui::InspectorState>,
 ) {
-    if let Some(selected) = overlaps.resolve() {
+    overlaps.clicked = overlaps.resolve();
+    if let Some(selected) = overlaps.clicked {
         inspector.remember_local(selected);
     }
 }
@@ -2310,6 +2366,69 @@ fn update_hovered_hex(
     }
 }
 
+#[derive(SystemParam)]
+#[allow(clippy::type_complexity)]
+struct ShortDragInput<'w, 's> {
+    combat: Option<Res<'w, crate::combat::CombatPanelState>>,
+    tool: Option<Res<'w, crate::toolbar::ActiveMapTool>>,
+    access: Option<Res<'w, crate::counter_access::CounterAccess>>,
+    faces: Option<Res<'w, CounterOverlapState>>,
+    surfaces: Query<
+        'w,
+        's,
+        (
+            &'static ComputedNode,
+            &'static UiGlobalTransform,
+            Option<&'static bevy::ui::CalculatedClip>,
+            &'static Node,
+            &'static InheritedVisibility,
+            &'static Visibility,
+        ),
+        (
+            Or<(
+                With<crate::ui_theme::UiPointerSurface>,
+                With<crate::units::CounterLabelObstacle>,
+            )>,
+            Without<SelectionBox>,
+        ),
+    >,
+}
+
+impl ShortDragInput<'_, '_> {
+    fn blocked(&self, point: Vec2, window: &Window, ui: crate::ui_theme::UiScaleContext) -> bool {
+        self.tool
+            .as_deref()
+            .is_some_and(|tool| *tool != crate::toolbar::ActiveMapTool::None)
+            || self
+                .combat
+                .as_deref()
+                .is_some_and(|panel| panel.contains_pointer(Some(point), ui))
+            || self
+                .access
+                .as_deref()
+                .is_some_and(|panel| panel.blocks_map_pointer())
+            || ui.screen_to_ui(point).is_none_or(|p| {
+                self.faces
+                    .as_deref()
+                    .is_some_and(|faces| faces.published().any(|(_, rect)| rect.contains(p)))
+            })
+            || self
+                .surfaces
+                .iter()
+                .any(|(computed, transform, clip, node, inherited, visible)| {
+                    node.display != Display::None
+                        && inherited.get()
+                        && *visible != Visibility::Hidden
+                        && crate::ui_theme::ui_node_contains_point(
+                            computed,
+                            transform,
+                            clip,
+                            point * window.scale_factor(),
+                        )
+                })
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn update_drag_selection_box(
     mouse: Res<ButtonInput<MouseButton>>,
@@ -2322,6 +2441,7 @@ fn update_drag_selection_box(
     front_line_tool: Option<Res<crate::frontline::FrontLineToolState>>,
     toolbar_capture: Option<Res<crate::toolbar::ToolbarPointerCapture>>,
     ui_scale: SelectionUiInput,
+    short: ShortDragInput,
     mut drag: ResMut<DragSelection>,
     mut boxes: Query<(&mut Node, &mut Visibility), With<SelectionBox>>,
 ) {
@@ -2355,7 +2475,26 @@ fn update_drag_selection_box(
             ui_scale.hud.as_deref(),
         );
     if mouse.just_pressed(MouseButton::Left) && !over_ui {
-        drag.start = cursor;
+        drag.start = if let Some(origin) = ui_scale
+            .rapid
+            .as_deref()
+            .and_then(|frame| frame.drag_origin)
+        {
+            (drag.start.is_none()
+                && !short.blocked(origin, window, ui)
+                && !cursor_over_ui(
+                    Some(origin),
+                    &panel,
+                    stack_tray.as_deref(),
+                    command_cards.as_deref(),
+                    ui,
+                    ui_scale.hud.as_deref(),
+                )
+                && cursor.is_some_and(|end| !short.blocked(end, window, ui)))
+            .then_some(origin)
+        } else {
+            cursor
+        };
         drag.current = cursor;
     }
     if (mouse.pressed(MouseButton::Left) || mouse.just_released(MouseButton::Left))
@@ -2407,6 +2546,9 @@ fn resolve_pointer_selection(
     mut captured: Local<CapturedSelection>,
 ) {
     if ui_scale.captured()
+        || ui_scale.rapid.as_deref().is_some_and(|frame| {
+            frame.cancel_drag || (frame.drag_origin.is_some() && drag.start.is_none())
+        })
         || ui_scale
             .motion
             .as_deref()
@@ -3542,6 +3684,7 @@ mod tests {
             FactionId::SideA,
         ));
         let formation = LocalInspection::Formation(crate::macro_units::LocalFormationKey {
+            tier: crate::overview::ZoomTier::Regiment,
             faction: FactionId::SideA,
             formation: Some(ech_sim::FormationId::new(111)),
             component: UnitId::new(1001),
@@ -3637,6 +3780,7 @@ mod tests {
         let mut clicks = CounterClickTracker::default();
         let mut mouse = ButtonInput::default();
         let before = crate::macro_units::LocalFormationKey {
+            tier: crate::overview::ZoomTier::Regiment,
             faction: FactionId::SideA,
             formation: Some(ech_sim::FormationId::new(111)),
             component: UnitId::new(1001),
@@ -4524,13 +4668,11 @@ mod tests {
         );
         assert_eq!(simulation.state(), &before);
     }
-    #[test]
-    fn scaled_tactical_drag_switches_from_a_formation_to_visible_physical_recipients() {
-        use crate::operational_ui::{FormationSelection, InspectorFocus, InspectorState};
+    fn scaled_drag_fixture() -> (App, Entity) {
+        use crate::operational_ui::{FormationSelection, InspectorState};
         use crate::units::micro_stacks::MicroCounterRegions;
         let mut app = App::new();
         let sim = SimulationResource::provisional();
-        let before = sim.state().clone();
         app.insert_resource(sim)
             .insert_resource(bevy::ui::UiScale(1.25))
             .init_resource::<MapSelection>()
@@ -4565,6 +4707,15 @@ mod tests {
                 Rect::from_center_size(Vec2::new(750., 245.), Vec2::splat(16.)),
             ),
         ];
+        (app, window_id)
+    }
+
+    #[test]
+    fn scaled_tactical_drag_switches_from_a_formation_to_visible_physical_recipients() {
+        use crate::operational_ui::{FormationSelection, InspectorFocus, InspectorState};
+        let (mut app, window_id) = scaled_drag_fixture();
+        let world = app.world_mut();
+        let before = world.resource::<SimulationResource>().state().clone();
         world
             .resource_mut::<ButtonInput<MouseButton>>()
             .press(MouseButton::Left);
@@ -4592,6 +4743,138 @@ mod tests {
             InspectorFocus::Unit
         );
         assert_eq!(world.resource::<SimulationResource>().state(), &before);
+    }
+
+    #[test]
+    fn windows_coalesced_rectangle_uses_raw_press_and_rejects_ui_and_interruption() {
+        use bevy::{
+            input::{ButtonState, mouse::MouseButtonInput},
+            window::{CursorMoved, WindowEvent, WindowFocused},
+        };
+        fn no_endpoint_click(
+            input: SelectionGestureInput,
+            mut click: Local<CounterClickTracker>,
+            mut row: Local<UiSelectionGesture<UnitId>>,
+        ) {
+            let id = UnitId::new(1090);
+            assert!(
+                input
+                    .observe(&mut click, Some(CounterClickTarget::Unit(id)))
+                    .is_none()
+            );
+            assert!(input.complete_action(&mut row, Some(id)).is_none());
+        }
+        for case in [
+            "pair", "held", "panel", "counter", "return", "focus", "camera", "tool", "extra",
+        ] {
+            let (mut app, window) = scaled_drag_fixture();
+            app.init_resource::<RapidClick>()
+                .add_message::<WindowEvent>()
+                .add_systems(PreUpdate, read_rapid_click)
+                .add_systems(Update, no_endpoint_click);
+            let world = app.world_mut();
+            let before = world.resource::<SimulationResource>().state().clone();
+            let origin = Vec2::new(775., 275.);
+            let end = Vec2::new(850., 325.);
+            match case {
+                "counter" => {
+                    let mut faces = CounterOverlapState::default();
+                    let filter = crate::units::micro_stacks::StackFilter::local(
+                        MicroHexCoord::new(-2, 1),
+                        ech_sim::FactionId::SideA,
+                    );
+                    faces.publish(
+                        crate::overview::RepresentationLevel::Tactical,
+                        [(
+                            crate::operational_ui::LocalInspection::Micro(filter),
+                            Rect::from_center_size(end / 1.25, Vec2::splat(20.)),
+                        )],
+                    );
+                    world.insert_resource(faces);
+                }
+                "panel" => {
+                    world.spawn((
+                        crate::ui_theme::UiPointerSurface,
+                        Node::default(),
+                        Visibility::Visible,
+                        InheritedVisibility::VISIBLE,
+                        ComputedNode {
+                            size: Vec2::splat(50.),
+                            ..default()
+                        },
+                        UiGlobalTransform::from_xy(origin.x, origin.y),
+                    ));
+                }
+                "camera" => {
+                    world.init_resource::<CameraGestureMotion>();
+                    world.resource_mut::<CameraGestureMotion>().moving = true;
+                }
+                "tool" => world.insert_resource(crate::toolbar::ActiveMapTool::Attack),
+                _ => {}
+            }
+            let moved = |position| {
+                WindowEvent::CursorMoved(CursorMoved {
+                    window,
+                    position,
+                    delta: None,
+                })
+            };
+            let edge = |state| {
+                WindowEvent::MouseButtonInput(MouseButtonInput {
+                    window,
+                    button: MouseButton::Left,
+                    state,
+                })
+            };
+            world.write_message(moved(origin));
+            world.write_message(edge(ButtonState::Pressed));
+            world.write_message(moved(end));
+            if case == "focus" {
+                world.write_message(WindowEvent::WindowFocused(WindowFocused {
+                    window,
+                    focused: false,
+                }));
+            }
+            if case == "return" {
+                world.write_message(moved(origin));
+            } else {
+                world
+                    .get_mut::<Window>(window)
+                    .unwrap()
+                    .set_cursor_position(Some(end));
+            }
+            world
+                .resource_mut::<ButtonInput<MouseButton>>()
+                .press(MouseButton::Left);
+            if case == "held" {
+                app.update();
+                app.world_mut()
+                    .resource_mut::<ButtonInput<MouseButton>>()
+                    .clear();
+            }
+            let world = app.world_mut();
+            world.write_message(edge(ButtonState::Released));
+            if case == "extra" {
+                world.write_message(edge(ButtonState::Pressed));
+                world.write_message(edge(ButtonState::Released));
+            }
+            world
+                .resource_mut::<ButtonInput<MouseButton>>()
+                .release(MouseButton::Left);
+            app.update();
+            let world = app.world();
+            let map = world.resource::<MapSelection>();
+            let accepted = matches!(case, "pair" | "held");
+            assert_eq!(map.box_revision(), u64::from(accepted), "{case}");
+            assert_eq!(
+                world
+                    .resource::<crate::operational_ui::FormationSelection>()
+                    .is_empty(),
+                accepted,
+                "{case}"
+            );
+            assert_eq!(world.resource::<SimulationResource>().state(), &before);
+        }
     }
 
     #[test]
@@ -5949,9 +6232,9 @@ mod tests {
                 }
             }
             app.update();
-            assert_eq!(app.world().resource::<RapidClick>().0, expected);
+            assert_eq!(app.world().resource::<RapidClick>().double, expected);
             app.update();
-            assert!(!app.world().resource::<RapidClick>().0);
+            assert!(!app.world().resource::<RapidClick>().double);
         }
     }
 

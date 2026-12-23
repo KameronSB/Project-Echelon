@@ -14,6 +14,7 @@ use ech_sim::{
 use crate::{
     combat::CombatVisibilityPolicy,
     map_layout::{HEX_SIDE, SQRT_3, micro_hex_center_xz},
+    overview::ZoomTier,
     session::ImportedTerrain,
     simulation::SimulationResource,
     terrain::elevation_to_world_height,
@@ -77,6 +78,7 @@ pub(crate) struct MacroSummary {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct RegionalCommand {
+    pub(crate) total_battalions: usize,
     pub(crate) label: String,
     pub(crate) kind: FormationKind,
     pub(crate) battalions: usize,
@@ -85,6 +87,7 @@ pub(crate) struct RegionalCommand {
 /// Identity of one bounded local presence. Components never depend on viewport.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub(crate) struct LocalFormationKey {
+    pub(crate) tier: ZoomTier,
     pub(crate) faction: FactionId,
     pub(crate) formation: Option<FormationId>,
     pub(crate) component: UnitId,
@@ -126,12 +129,63 @@ struct CountKey {
     visibility: CombatVisibilityPolicy,
 }
 
-/// One bounded rebuild for relevant authoritative changes, shared by all badges.
+/// A Battalion contributes to one local row per tier. A physical HQ only
+/// contributes to its actual region. The slot does not depend on the camera.
+#[derive(Clone, Copy, Debug)]
+struct Occupant {
+    coordinate: MicroHexCoord,
+    region: MacroKey,
+    battalion: Option<Battalion>,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Battalion {
+    profile: CombatProfileId,
+    regiment: Option<FormationId>,
+    division: Option<FormationId>,
+    corps: Option<FormationId>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+enum Partition {
+    Regiment(FactionId, Option<FormationId>),
+    Region(MacroKey),
+}
+
+impl Occupant {
+    fn partitions(self) -> impl Iterator<Item = Partition> {
+        std::iter::once(Partition::Region(self.region)).chain(
+            self.battalion
+                .map(|bn| Partition::Regiment(self.region.faction, bn.regiment)),
+        )
+    }
+}
+
+#[derive(Default)]
+struct PartitionRows {
+    members: BTreeSet<UnitId>,
+    published: Vec<LocalFormationKey>,
+}
+
+/// Index authoritative observations once. The derived partitions retain no
+/// gameplay authority and can be discarded and reproduced from the same save.
+#[derive(Default)]
+struct PresenceIndex {
+    occupants: BTreeMap<UnitId, Occupant>,
+    totals: BTreeMap<(FactionId, FormationId), usize>,
+    partitions: BTreeMap<Partition, PartitionRows>,
+    higher: BTreeMap<LocalFormationKey, LocalFormationPresence>,
+}
+
+type Anchors = BTreeMap<(ZoomTier, MicroHexCoord), BTreeSet<LocalFormationKey>>;
+
 #[derive(Resource, Default)]
 pub(crate) struct MacroUnitCache {
     pub(crate) summaries: BTreeMap<MacroKey, MacroSummary>,
     pub(crate) local_formations: BTreeMap<LocalFormationKey, LocalFormationPresence>,
-    /// Source visits occur only during a revision-keyed cache rebuild.
+    index: PresenceIndex,
+    pub(crate) anchors: Anchors,
+    /// Source visits count physical simulation observations, not cached rows.
     pub(crate) source_visits: u64,
     pub(crate) last_update_micros: u128,
     pub(crate) geometry: BTreeMap<MacroId, MacroGeometry>,
@@ -145,11 +199,22 @@ impl MacroUnitCache {
     /// Refreshes cached counts without mutating simulation or running any solver.
     /// Imported geometry is immutable for a session; its resource-change hook
     /// invalidates the map key if an asset is explicitly replaced.
+    #[cfg(test)]
     pub(crate) fn refresh(
         &mut self,
         state: &GameState,
         imported: Option<&ImportedMap>,
         visibility: CombatVisibilityPolicy,
+    ) -> bool {
+        self.refresh_changed(state, imported, visibility, None)
+    }
+
+    fn refresh_changed(
+        &mut self,
+        state: &GameState,
+        imported: Option<&ImportedMap>,
+        visibility: CombatVisibilityPolicy,
+        changed: Option<&BTreeSet<UnitId>>,
     ) -> bool {
         self.last_update_micros = 0;
         let started = std::time::Instant::now();
@@ -169,15 +234,350 @@ impl MacroUnitCache {
         if self.count_key == Some(key) {
             return false;
         }
-        self.summaries = aggregate(state, &self.membership, visibility);
-        self.local_formations = aggregate_local_formations(state, visibility);
-        self.source_visits = self
-            .source_visits
-            .saturating_add((state.units().len() as u64).saturating_mul(2));
+        let focused = self.count_key.is_some_and(|old| {
+            CountKey {
+                occupancy: key.occupancy,
+                ..old
+            } == key
+        }) && changed
+            .is_some_and(|ids| !ids.is_empty() && self.refresh_moves(state, visibility, ids));
+        if !focused {
+            self.rebuild_sources(state, visibility);
+        }
         self.count_key = Some(key);
         self.generation = self.generation.saturating_add(1);
         self.last_update_micros = started.elapsed().as_micros();
         true
+    }
+
+    /// Count visible physical units per loaded cell around the camera target.
+    /// Sample the actual stored footprint, including clipped and negative cells.
+    pub(crate) fn density_at(&self, target: Vec2) -> f32 {
+        let Some(axial) = crate::map_layout::world_xz_to_fractional_axial(target) else {
+            return 0.;
+        };
+        let coordinate = MicroHexCoord::new(axial.x.round() as i32, axial.y.round() as i32);
+        let Some(&macro_id) = self.membership.get(&coordinate) else {
+            return 0.;
+        };
+        let Some(area) = self.geometry.get(&macro_id) else {
+            return 0.;
+        };
+        let count = [FactionId::SideA, FactionId::SideB]
+            .into_iter()
+            .filter_map(|faction| self.summaries.get(&MacroKey { macro_id, faction }))
+            .map(|summary| summary.units.len())
+            .sum::<usize>();
+        (count as f32 / area.member_count.max(1) as f32).min(1.)
+    }
+
+    pub(crate) fn local_presence(
+        &self,
+        key: &LocalFormationKey,
+    ) -> Option<&LocalFormationPresence> {
+        match key.tier {
+            ZoomTier::Regiment => self.local_formations.get(key),
+            _ => self.index.higher.get(key),
+        }
+    }
+
+    fn rebuild_sources(&mut self, state: &GameState, visibility: CombatVisibilityPolicy) {
+        self.index = PresenceIndex::default();
+        self.summaries.clear();
+        self.local_formations.clear();
+        self.anchors.clear();
+        let oob = state.oob();
+        for unit in state.units() {
+            self.source_visits += 1;
+            if !visibility.permits(unit.faction())
+                || !unit.is_on_map()
+                || !state.occupants_at(unit.position()).contains(&unit.id())
+            {
+                continue;
+            }
+            let Some(&macro_id) = self.membership.get(&unit.position()) else {
+                continue;
+            };
+            let faction = unit.faction();
+            let battalion = (unit.role() == UnitRole::Battalion).then(|| {
+                let mut cursor = oob.battalion_formation_for_unit(unit.id());
+                let mut corps = None;
+                for _ in 0..oob.formations().len() {
+                    let Some(record) = cursor else {
+                        break;
+                    };
+                    if !record.is_active() || record.faction() != faction {
+                        break;
+                    }
+                    if record.kind() == FormationKind::ArmyCorps {
+                        corps = Some(record.id());
+                    }
+                    *self.index.totals.entry((faction, record.id())).or_default() += 1;
+                    cursor = oob.effective_parent(record.id(), state.clock().elapsed());
+                }
+                let division = formation_group(state, unit.id());
+                Battalion {
+                    profile: unit.combat_profile_id(),
+                    regiment: local_formation_group(state, unit.id()),
+                    division,
+                    corps: corps.or(division),
+                }
+            });
+            let occupant = Occupant {
+                coordinate: unit.position(),
+                region: MacroKey { macro_id, faction },
+                battalion,
+            };
+            self.index.occupants.insert(unit.id(), occupant);
+            for key in occupant.partitions() {
+                self.index
+                    .partitions
+                    .entry(key)
+                    .or_default()
+                    .members
+                    .insert(unit.id());
+            }
+        }
+        let partitions = self.index.partitions.keys().copied().collect::<Vec<_>>();
+        for key in partitions {
+            self.rebuild_partition(state, key);
+        }
+    }
+
+    /// Only an occupancy change with a focused change set can use this path.
+    /// Insertion, removal or an unknown source requires a full denominator pass.
+    fn refresh_moves(
+        &mut self,
+        state: &GameState,
+        visibility: CombatVisibilityPolicy,
+        changed: &BTreeSet<UnitId>,
+    ) -> bool {
+        let mut dirty = BTreeSet::new();
+        for &id in changed {
+            self.source_visits += 1;
+            let current = state.unit(id).filter(|u| {
+                u.is_on_map()
+                    && visibility.permits(u.faction())
+                    && state.occupants_at(u.position()).contains(&id)
+            });
+            let cached = self.index.occupants.get_mut(&id);
+            let (unit, old) = match (current, cached) {
+                (None, None) => continue,
+                (Some(unit), Some(old)) if old.region.faction == unit.faction() => (unit, old),
+                _ => return false,
+            };
+            if unit.position() == old.coordinate {
+                continue;
+            }
+            let Some(&macro_id) = self.membership.get(&unit.position()) else {
+                return false;
+            };
+            let next = Occupant {
+                coordinate: unit.position(),
+                region: MacroKey {
+                    macro_id,
+                    ..old.region
+                },
+                ..*old
+            };
+            for (from, to) in old.partitions().zip(next.partitions()) {
+                if from != to {
+                    if let Some(rows) = self.index.partitions.get_mut(&from) {
+                        rows.members.remove(&id);
+                    }
+                    self.index
+                        .partitions
+                        .entry(to)
+                        .or_default()
+                        .members
+                        .insert(id);
+                    dirty.insert(from);
+                }
+                dirty.insert(to);
+            }
+            *old = next;
+        }
+        // The first stable member of a presence may move into a partition
+        // that sorts before its old one. Retract all old rows before publishing.
+        for &key in &dirty {
+            self.retract_partition(key);
+        }
+        for key in dirty {
+            self.rebuild_partition(state, key);
+        }
+        true
+    }
+
+    fn retract_partition(&mut self, partition: Partition) {
+        let Some(rows) = self.index.partitions.get_mut(&partition) else {
+            return;
+        };
+        for key in rows.published.drain(..) {
+            let removed = if key.tier == ZoomTier::Regiment {
+                self.local_formations.remove(&key)
+            } else {
+                self.index.higher.remove(&key)
+            };
+            if let Some(presence) = removed {
+                let at = (key.tier, presence.anchor);
+                if let Some(keys) = self.anchors.get_mut(&at) {
+                    keys.remove(&key);
+                    if keys.is_empty() {
+                        self.anchors.remove(&at);
+                    }
+                }
+            }
+        }
+    }
+
+    fn rebuild_partition(&mut self, state: &GameState, partition: Partition) {
+        let Some(mut rows) = self.index.partitions.remove(&partition) else {
+            return;
+        };
+        if rows.members.is_empty() {
+            if let Partition::Region(region) = partition {
+                self.summaries.remove(&region);
+            }
+            return;
+        }
+        match partition {
+            Partition::Regiment(faction, formation) => {
+                let mut cells = BTreeMap::<_, Vec<_>>::new();
+                for &id in &rows.members {
+                    if let Some(unit) = self.index.occupants.get(&id) {
+                        cells.entry(unit.coordinate).or_default().push(id);
+                    }
+                }
+                for group in bounded_local_presences(&cells) {
+                    if let Some(key) =
+                        self.publish_presence(state, ZoomTier::Regiment, faction, formation, group)
+                    {
+                        rows.published.push(key);
+                    }
+                }
+            }
+            Partition::Region(region) => {
+                self.publish_region(state, region, &mut rows);
+            }
+        }
+        self.index.partitions.insert(partition, rows);
+    }
+
+    fn publish_region(&mut self, state: &GameState, region: MacroKey, rows: &mut PartitionRows) {
+        let mut summary = MacroSummary::default();
+        let mut groups =
+            BTreeMap::<(ZoomTier, Option<FormationId>), BTreeMap<MicroHexCoord, Vec<UnitId>>>::new(
+            );
+        for &id in &rows.members {
+            let Some(unit) = self.index.occupants.get(&id) else {
+                continue;
+            };
+            summary.units.push(id);
+            let Some(bn) = unit.battalion else {
+                summary.headquarters += 1;
+                continue;
+            };
+            summary.battalions += 1;
+            *summary.profile_counts.entry(bn.profile).or_default() += 1;
+            summary.combat_units.push(id);
+            for owner in [
+                (ZoomTier::Division, bn.division),
+                (ZoomTier::Corps, bn.corps),
+            ] {
+                groups
+                    .entry(owner)
+                    .or_default()
+                    .entry(unit.coordinate)
+                    .or_default()
+                    .push(id);
+            }
+        }
+        for ((tier, formation), cells) in groups {
+            let Some(key) = self.publish_presence(state, tier, region.faction, formation, cells)
+            else {
+                continue;
+            };
+            rows.published.push(key);
+            if tier != ZoomTier::Division {
+                continue;
+            }
+            let Some(local) = self.local_presence(&key) else {
+                continue;
+            };
+            if let Some(command) =
+                formation.and_then(|id| strategic_command(state, id, region.faction))
+            {
+                summary
+                    .commands
+                    .entry(command.id())
+                    .or_insert_with(|| RegionalCommand {
+                        label: command.technical_label().to_owned(),
+                        kind: command.kind(),
+                        battalions: 0,
+                        total_battalions: self
+                            .index
+                            .totals
+                            .get(&(region.faction, command.id()))
+                            .copied()
+                            .unwrap_or_default(),
+                    })
+                    .battalions += local.units.len();
+            }
+            summary.formations.push(FormationPresence {
+                formation,
+                label: local.label.clone(),
+                local_battalions: local.units.len(),
+                total_battalions: local.total_battalions,
+                units: local.units.clone(),
+            });
+        }
+        self.summaries.insert(region, summary);
+    }
+
+    fn publish_presence(
+        &mut self,
+        state: &GameState,
+        tier: ZoomTier,
+        faction: FactionId,
+        formation: Option<FormationId>,
+        cells: BTreeMap<MicroHexCoord, Vec<UnitId>>,
+    ) -> Option<LocalFormationKey> {
+        let anchor = occupied_anchor(&cells)?;
+        let mut units = cells.into_values().flatten().collect::<Vec<_>>();
+        units.sort_unstable();
+        let key = LocalFormationKey {
+            tier,
+            faction,
+            formation,
+            component: *units.first()?,
+        };
+        let mut profile_counts = BTreeMap::new();
+        for id in &units {
+            let profile = self.index.occupants.get(id)?.battalion?.profile;
+            *profile_counts.entry(profile).or_default() += 1;
+        }
+        let record = formation.and_then(|id| state.oob().formation(id));
+        let point = micro_hex_center_xz(anchor);
+        let height = elevation_to_world_height(state.map().get(anchor)?.elevation());
+        let presence = LocalFormationPresence {
+            units,
+            label: record
+                .map_or("Unassigned battalions", |r| r.technical_label())
+                .to_owned(),
+            anchor,
+            world_anchor: Vec3::new(point.x, height, point.y),
+            total_battalions: formation
+                .and_then(|id| self.index.totals.get(&(faction, id)).copied()),
+            echelon: record.map(|r| crate::military::symbol(r.kind())),
+            profile_counts,
+        };
+        self.anchors.entry((tier, anchor)).or_default().insert(key);
+        if tier == ZoomTier::Regiment {
+            self.local_formations.insert(key, presence);
+        } else {
+            self.index.higher.insert(key, presence);
+        }
+        Some(key)
     }
 
     fn rebuild_geometry(&mut self, state: &GameState, imported: Option<&ImportedMap>) {
@@ -228,87 +628,17 @@ pub(crate) fn update_macro_cache(
     imported: Res<ImportedTerrain>,
     visibility: Res<CombatVisibilityPolicy>,
     mut cache: ResMut<MacroUnitCache>,
+    changes: Option<Res<crate::simulation::PresentationInvalidations>>,
 ) {
     if imported.is_changed() {
         cache.map_key = None;
     }
-    cache.refresh(simulation.state(), imported.0.as_ref(), *visibility);
-}
-
-fn aggregate(
-    state: &GameState,
-    membership: &BTreeMap<MicroHexCoord, MacroId>,
-    visibility: CombatVisibilityPolicy,
-) -> BTreeMap<MacroKey, MacroSummary> {
-    let mut summaries = BTreeMap::<MacroKey, MacroSummary>::new();
-    let mut groups = BTreeMap::<(MacroKey, Option<FormationId>), Vec<UnitId>>::new();
-    let mut totals = BTreeMap::<(FactionId, FormationId), usize>::new();
-    for unit in state.units() {
-        if !visibility.permits(unit.faction())
-            || !unit.is_on_map()
-            || !state.occupants_at(unit.position()).contains(&unit.id())
-        {
-            continue;
-        }
-        let group = (unit.role() == UnitRole::Battalion)
-            .then(|| formation_group(state, unit.id()))
-            .flatten();
-        if let Some(group) = group {
-            *totals.entry((unit.faction(), group)).or_default() += 1;
-        }
-        let Some(&macro_id) = membership.get(&unit.position()) else {
-            continue;
-        };
-        let key = MacroKey {
-            macro_id,
-            faction: unit.faction(),
-        };
-        let summary = summaries.entry(key).or_default();
-        summary.units.push(unit.id());
-        match unit.role() {
-            UnitRole::Headquarters => summary.headquarters += 1,
-            UnitRole::Battalion => {
-                summary.battalions += 1;
-                *summary
-                    .profile_counts
-                    .entry(unit.combat_profile_id())
-                    .or_default() += 1;
-                summary.combat_units.push(unit.id());
-                groups.entry((key, group)).or_default().push(unit.id());
-            }
-        }
-    }
-    for ((key, formation), units) in groups {
-        let Some(summary) = summaries.get_mut(&key) else {
-            continue;
-        };
-        // Current visibility grants a whole faction's roster, as in the OOB.
-        // A future contact-only policy must explicitly withhold this denominator.
-        let total_battalions = formation.and_then(|id| totals.get(&(key.faction, id)).copied());
-        let label = formation
-            .and_then(|id| state.oob().formation(id))
-            .map_or("Unassigned battalions", |record| record.technical_label())
-            .to_owned();
-        if let Some(command) = formation.and_then(|id| strategic_command(state, id, key.faction)) {
-            summary
-                .commands
-                .entry(command.id())
-                .or_insert_with(|| RegionalCommand {
-                    label: command.technical_label().to_owned(),
-                    kind: command.kind(),
-                    battalions: 0,
-                })
-                .battalions += units.len();
-        }
-        summary.formations.push(FormationPresence {
-            formation,
-            label,
-            local_battalions: units.len(),
-            total_battalions,
-            units,
-        });
-    }
-    summaries
+    cache.refresh_changed(
+        simulation.state(),
+        imported.0.as_ref(),
+        *visibility,
+        changes.as_deref().map(|changes| changes.changed_units()),
+    );
 }
 
 /// Resolve only the already grouped local row, at the same tick as its
@@ -510,92 +840,6 @@ fn small_local_presences(
             }
         }
         result.push(component);
-    }
-    result
-}
-
-fn aggregate_local_formations(
-    state: &GameState,
-    visibility: CombatVisibilityPolicy,
-) -> BTreeMap<LocalFormationKey, LocalFormationPresence> {
-    let mut groups =
-        BTreeMap::<(FactionId, Option<FormationId>), BTreeMap<MicroHexCoord, Vec<UnitId>>>::new();
-    // Denominators are whole effective rosters, even when a parent's directly
-    // attached Battalion and a child Regiment receive distinct display groups.
-    // Accumulate once during this source rebuild; camera projection never walks
-    // command ancestry or rebuilds a per-owner descendant index.
-    let mut totals = BTreeMap::<(FactionId, FormationId), usize>::new();
-    for unit in state.units() {
-        if unit.role() != UnitRole::Battalion
-            || !unit.is_on_map()
-            || !visibility.permits(unit.faction())
-            || !state.occupants_at(unit.position()).contains(&unit.id())
-        {
-            continue;
-        }
-        let oob = state.oob();
-        let mut cursor = oob.battalion_formation_for_unit(unit.id());
-        for _ in 0..oob.formations().len() {
-            let Some(record) = cursor else {
-                break;
-            };
-            if !record.is_active() {
-                break;
-            }
-            *totals.entry((unit.faction(), record.id())).or_default() += 1;
-            cursor = oob.effective_parent(record.id(), state.clock().elapsed());
-        }
-        groups
-            .entry((unit.faction(), local_formation_group(state, unit.id())))
-            .or_default()
-            .entry(unit.position())
-            .or_default()
-            .push(unit.id());
-    }
-    let mut result = BTreeMap::new();
-    for ((faction, formation), cells) in groups {
-        let total = formation.and_then(|id| totals.get(&(faction, id)).copied());
-        let record = formation.and_then(|id| state.oob().formation(id));
-        let echelon = record.map(|formation| crate::military::symbol(formation.kind()));
-        for component_cells in bounded_local_presences(&cells) {
-            let Some(anchor) = occupied_anchor(&component_cells) else {
-                continue;
-            };
-            let mut units = component_cells.into_values().flatten().collect::<Vec<_>>();
-            units.sort_unstable();
-            let Some(&component) = units.first() else {
-                continue;
-            };
-            let mut profile_counts = BTreeMap::new();
-            for id in &units {
-                if let Some(unit) = state.unit(*id) {
-                    *profile_counts.entry(unit.combat_profile_id()).or_default() += 1;
-                }
-            }
-            let point = micro_hex_center_xz(anchor);
-            let height = state
-                .map()
-                .get(anchor)
-                .map_or(0., |t| elevation_to_world_height(t.elevation()));
-            result.insert(
-                LocalFormationKey {
-                    faction,
-                    formation,
-                    component,
-                },
-                LocalFormationPresence {
-                    units,
-                    label: record
-                        .map_or("Unassigned battalions", |r| r.technical_label())
-                        .to_owned(),
-                    anchor,
-                    world_anchor: Vec3::new(point.x, height, point.y),
-                    total_battalions: total,
-                    echelon,
-                    profile_counts,
-                },
-            );
-        }
     }
     result
 }
@@ -852,6 +1096,74 @@ mod tests {
     }
 
     #[test]
+    fn macro_hierarchy_partitions_real_occupants_by_tier_and_command() {
+        let (mut state, imported) = fixture();
+        let side = FactionId::SideA;
+        let corps = crate::simulation::create_test_corps(&mut state, side);
+        let mut cache = MacroUnitCache::default();
+        let before = state.clone();
+        cache.refresh(&state, Some(&imported), CombatVisibilityPolicy::default());
+        let battalions = state
+            .units()
+            .filter(|u| u.is_on_map() && u.role() == UnitRole::Battalion)
+            .map(|u| u.id())
+            .collect::<BTreeSet<_>>();
+        for tier in [ZoomTier::Regiment, ZoomTier::Division, ZoomTier::Corps] {
+            let mut seen = BTreeSet::new();
+            for (&(level, anchor), keys) in &cache.anchors {
+                if level != tier {
+                    continue;
+                }
+                for key in keys {
+                    let presence = cache.local_presence(key).unwrap();
+                    assert_eq!(presence.anchor, anchor);
+                    assert!(
+                        presence
+                            .units
+                            .iter()
+                            .any(|id| state.unit(*id).unwrap().position() == anchor)
+                    );
+                    for &id in &presence.units {
+                        assert!(seen.insert(id), "duplicate {tier:?} member");
+                        let unit = state.unit(id).unwrap();
+                        assert_eq!(unit.faction(), key.faction);
+                        if tier != ZoomTier::Regiment {
+                            assert_eq!(
+                                cache.membership[&unit.position()],
+                                cache.membership[&anchor]
+                            );
+                        }
+                        if (1001..=1009).contains(&id.value()) && tier != ZoomTier::Regiment {
+                            let expected = if tier == ZoomTier::Division {
+                                FormationId::new(110)
+                            } else {
+                                corps
+                            };
+                            assert_eq!(key.formation, Some(expected));
+                            assert_eq!(
+                                presence.total_battalions,
+                                Some(
+                                    state
+                                        .effective_operational_manoeuvre_battalion_ids(expected)
+                                        .len()
+                                )
+                            );
+                        }
+                    }
+                }
+            }
+            assert_eq!(seen, battalions);
+        }
+        assert_eq!(
+            cache.summaries[&key(71, side)].commands[&corps].total_battalions,
+            state
+                .effective_operational_manoeuvre_battalion_ids(corps)
+                .len()
+        );
+        assert_eq!(state, before);
+    }
+
+    #[test]
     fn macro_force_totals_retain_hq_only_areas_and_never_make_hqs_combat_members() {
         let map = ech_core::generate_synthetic_map(ech_core::SyntheticMapConfig::demonstration())
             .unwrap();
@@ -867,12 +1179,9 @@ mod tests {
                 UnitRole::Headquarters,
             ))
             .unwrap();
-        let summaries = aggregate(
-            &state,
-            &BTreeMap::from([(position, MacroId::Imported(8))]),
-            CombatVisibilityPolicy::default(),
-        );
-        let summary = &summaries[&key(8, FactionId::SideB)];
+        let mut cache = MacroUnitCache::default();
+        cache.refresh(&state, None, CombatVisibilityPolicy::default());
+        let summary = cache.summaries.values().next().unwrap();
         assert_eq!((summary.battalions, summary.headquarters), (0, 1));
         assert_eq!(summary.units, vec![UnitId::new(7)]);
         assert!(summary.combat_units.is_empty());
@@ -1224,7 +1533,20 @@ mod tests {
         }
         assert_eq!(state.unit(unit).unwrap().position(), destination);
         let before = state.clone();
-        assert!(cache.refresh(&state, Some(&imported), CombatVisibilityPolicy::default()));
+        let visits = cache.source_visits;
+        assert!(cache.refresh_changed(
+            &state,
+            Some(&imported),
+            CombatVisibilityPolicy::default(),
+            Some(&BTreeSet::from([unit]))
+        ));
+        assert_eq!(cache.source_visits - visits, 1);
+        let mut fresh = MacroUnitCache::default();
+        fresh.refresh(&state, Some(&imported), CombatVisibilityPolicy::default());
+        assert_eq!(cache.summaries, fresh.summaries);
+        assert_eq!(cache.local_formations, fresh.local_formations);
+        assert_eq!(cache.index.higher, fresh.index.higher);
+        assert_eq!(cache.anchors, fresh.anchors);
         assert_eq!(presence(&cache, 71, 110).local_battalions, 5);
         assert_eq!(presence(&cache, 888, 110).local_battalions, 1);
         assert_eq!(presence(&cache, 888, 110).total_battalions, Some(9));
@@ -1667,7 +1989,9 @@ mod tests {
                 }
             }
         }
-        let groups = aggregate_local_formations(&state, CombatVisibilityPolicy::default());
+        let mut cache = MacroUnitCache::default();
+        cache.refresh(&state, None, CombatVisibilityPolicy::default());
+        let groups = cache.local_formations;
         let actual = groups
             .values()
             .flat_map(|p| p.units.iter().copied())

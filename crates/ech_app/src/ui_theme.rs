@@ -301,6 +301,7 @@ pub(crate) struct UiInputCapture {
     captured: bool,
     blocked: bool,
     panel_press: bool,
+    wheel_over_counter: bool,
     counter_click_blocked: bool,
     focused: Option<Entity>,
     keyboard_pressed: Option<Entity>,
@@ -317,6 +318,11 @@ impl UiInputCapture {
     pub(crate) const fn blocks_map_pointer(&self) -> bool {
         self.blocked
     }
+    /// Wheel zoom may pass through map faces, but never a panel or held gesture.
+    pub(crate) const fn blocks_wheel(&self) -> bool {
+        self.blocked && !self.wheel_over_counter
+    }
+
     /// Projected counters may use their own pointer surfaces. Only a press
     /// originating on ordinary UI blocks their gesture for its full lifetime.
     pub(crate) const fn blocks_counter_click(&self) -> bool {
@@ -399,8 +405,9 @@ fn continuing_left_gesture(mouse: &ButtonInput<MouseButton>) -> bool {
         && (mouse.pressed(MouseButton::Left) || mouse.just_released(MouseButton::Left))
 }
 
-#[allow(clippy::type_complexity)]
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
 pub(crate) fn route_ui_input(
+    wheel: Option<Res<bevy::input::mouse::AccumulatedMouseScroll>>,
     windows: Query<&Window, With<PrimaryWindow>>,
     mouse: Res<ButtonInput<MouseButton>>,
     keys: Res<ButtonInput<KeyCode>>,
@@ -445,6 +452,11 @@ pub(crate) fn route_ui_input(
     let drafting = crate::selection::terrain_drafting(map_tool.as_deref());
     let direct_order = crate::selection::direct_order_pointer(&mouse, Some(&keys));
     let continuing_drag = continuing_left_gesture(&mouse);
+    // Middle-drag uses the same map surface as wheel zoom. Never convert
+    // a middle press over a face into a captured panel gesture.
+    let panning = mouse.pressed(MouseButton::Middle)
+        && !mouse.pressed(MouseButton::Left)
+        && !mouse.pressed(MouseButton::Right);
     let over = cursor.is_some_and(|point| {
         surfaces.iter().any(
             |(_, computed, transform, node, inherited, visible, _, clip, counter, marker)| {
@@ -452,7 +464,7 @@ pub(crate) fn route_ui_input(
                     && *visible != Visibility::Hidden
                     && inherited.get()
                     && ui_node_contains_point(computed, transform, clip, point)
-                    && !((drafting || continuing_drag) && (counter || marker)
+                    && !((drafting || continuing_drag || panning) && (counter || marker)
                         || direct_order && counter)
             },
         )
@@ -486,8 +498,12 @@ pub(crate) fn route_ui_input(
     // A modal can rebuild or close its retained node in Update, between the
     // early input pass and map counter projection. Preserve its press origin
     // independently of current visibility and ordinary decorative counter hits.
-    let panel_pressed = over
-        && mouse.just_pressed(MouseButton::Left)
+    let wheel_candidate = over
+        && !capture.captured
+        && mouse.get_pressed().next().is_none()
+        && wheel.is_some_and(|wheel| wheel.delta.y != 0.);
+    let over_panel = over
+        && (wheel_candidate || mouse.just_pressed(MouseButton::Left))
         && cursor.is_some_and(|point| {
             surfaces.iter().any(
                 |(_, computed, transform, node, inherited, visible, _, clip, counter, marker)| {
@@ -500,7 +516,11 @@ pub(crate) fn route_ui_input(
                 },
             )
         });
-    capture.counter_pointer_frame(panel_pressed, mouse.pressed(MouseButton::Left));
+    capture.wheel_over_counter = wheel_candidate && !over_panel;
+    capture.counter_pointer_frame(
+        over_panel && mouse.just_pressed(MouseButton::Left),
+        mouse.pressed(MouseButton::Left),
+    );
     capture.pointer_frame(
         over,
         mouse.get_just_pressed().next().is_some(),

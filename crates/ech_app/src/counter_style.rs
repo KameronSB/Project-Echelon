@@ -7,7 +7,11 @@ use bevy::{
     ui::FocusPolicy,
 };
 use ech_sim::FactionId;
-use std::collections::BTreeMap;
+pub(crate) mod batch;
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, Weak},
+};
 
 pub(crate) const TACTICAL_SIZE: Vec2 = Vec2::new(64.0, 34.0);
 pub(crate) const OPERATIONAL_SIZE: Vec2 = Vec2::new(88.0, 38.0);
@@ -314,9 +318,14 @@ struct TemplateKey {
 }
 
 #[derive(Resource, Default)]
-struct CounterTemplates(BTreeMap<TemplateKey, Image>);
+struct CounterTemplates(
+    BTreeMap<TemplateKey, Image>,
+    // Weak references let session teardown and pooled widget retirement free
+    // the GPU assets. Remove dead keys opportunistically on cache misses.
+    BTreeMap<FaceKey, Weak<Handle<Image>>>,
+);
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
 struct FaceKey {
     template: TemplateKey,
     // Exact readiness rectangle endpoints in 4x raster pixels.
@@ -333,6 +342,7 @@ struct CounterFace {
     activity: Entity,
     artwork: Entity,
     image: Option<Handle<Image>>,
+    lease: Option<Arc<Handle<Image>>>,
     last: Option<FaceKey>,
     size: Vec2,
     nominal_size: Vec2,
@@ -351,6 +361,7 @@ pub(crate) struct CounterUploadDiagnostics {
 pub(crate) struct CounterStylePlugin;
 impl Plugin for CounterStylePlugin {
     fn build(&self, app: &mut App) {
+        batch::register(app);
         app.init_resource::<CounterTemplates>()
             .init_resource::<CounterUploadDiagnostics>()
             .add_systems(
@@ -436,6 +447,7 @@ pub(crate) fn spawn_counter(commands: &mut Commands, size: Vec2) -> Entity {
                 activity,
                 artwork,
                 image: None,
+                lease: None,
                 last: None,
                 size,
                 nominal_size: size,
@@ -691,9 +703,15 @@ fn update_faces(
     mut fonts: Query<&mut TextFont>,
     mut images: Query<&mut ImageNode>,
     mut diagnostics: Option<ResMut<CounterUploadDiagnostics>>,
+    mut batch: Option<ResMut<batch::CounterBatch>>,
 ) {
     if let Some(value) = diagnostics.as_deref_mut() {
         *value = CounterUploadDiagnostics::default();
+        if let Some(b) = batch.as_mut().filter(|b| b.uploaded) {
+            value.uploads = 1;
+            value.bytes = b.uploaded_bytes();
+            b.uploaded = false;
+        }
     }
     for (entity, content, layout, mut face) in &mut faces {
         if content.count.is_empty() {
@@ -814,43 +832,65 @@ fn update_faces(
         if face.last.as_ref() == Some(&key) {
             continue;
         }
-        // The base and selection artwork are unchanged for readiness-only
-        // updates. Overwrite both existing meter tracks and selection corners
-        // in place and retain the same asset and allocation.
-        let reused = face.last.as_ref().is_some_and(|last| {
-            last.template == key.template
-                && last.selected == key.selected
-                && last.bars.is_some()
-                && key.bars.is_some()
-        });
-        if reused
-            && let Some(handle) = &face.image
-            && let Some(mut image) = assets.get_mut(handle)
-        {
-            paint_face_overlays(&mut image, &key, metrics);
-            if let Some(value) = diagnostics.as_deref_mut() {
-                value.uploads += 1;
-                value.bytes += image.data.as_ref().map_or(0, |data| data.len() as u64);
-            }
+        // Count and activity are separate native labels. Equal painted faces
+        // share one immutable GPU texture until a widget changes its artwork.
+        if let Some(lease) = templates.1.get(&key).and_then(Weak::upgrade) {
+            face.image = Some(lease.as_ref().clone());
+            face.lease = Some(lease);
         } else {
-            let mut image = templates
-                .0
-                .entry(key.template.clone())
-                .or_insert_with(|| template(&key.template))
-                .clone();
-            paint_face_overlays(&mut image, &key, metrics);
-            if let Some(value) = diagnostics.as_deref_mut() {
-                let bytes = image.data.as_ref().map_or(0, |data| data.len() as u64);
-                value.uploads += 1;
-                value.bytes += bytes;
-                value.cloned_bytes += bytes;
+            if templates.1.len() > 256 && templates.1.len().is_multiple_of(64) {
+                templates.1.retain(|_, handle| handle.strong_count() > 0);
             }
-            if let Some(handle) = &face.image
-                && let Some(mut existing) = assets.get_mut(handle)
+            let exclusive = face
+                .lease
+                .take()
+                .is_some_and(|lease| Arc::strong_count(&lease) == 1);
+            if !exclusive {
+                face.image = None;
+            }
+            // The base and selection artwork are unchanged for readiness-only
+            // updates. Overwrite both existing meter tracks and selection corners
+            // in place and retain the same asset and allocation.
+            let reused = face.last.as_ref().is_some_and(|last| {
+                last.template == key.template
+                    && last.selected == key.selected
+                    && last.bars.is_some()
+                    && key.bars.is_some()
+            });
+            if reused
+                && let Some(handle) = &face.image
+                && let Some(mut image) = assets.get_mut(handle)
             {
-                *existing = image;
+                paint_face_overlays(&mut image, &key, metrics);
+                if let Some(value) = diagnostics.as_deref_mut() {
+                    value.uploads += 1;
+                    value.bytes += image.data.as_ref().map_or(0, |data| data.len() as u64);
+                }
             } else {
-                face.image = Some(assets.add(image));
+                let mut image = templates
+                    .0
+                    .entry(key.template.clone())
+                    .or_insert_with(|| template(&key.template))
+                    .clone();
+                paint_face_overlays(&mut image, &key, metrics);
+                if let Some(value) = diagnostics.as_deref_mut() {
+                    let bytes = image.data.as_ref().map_or(0, |data| data.len() as u64);
+                    value.uploads += 1;
+                    value.bytes += bytes;
+                    value.cloned_bytes += bytes;
+                }
+                if let Some(handle) = &face.image
+                    && let Some(mut existing) = assets.get_mut(handle)
+                {
+                    *existing = image;
+                } else {
+                    face.image = Some(assets.add(image));
+                }
+            }
+            if let Some(handle) = &face.image {
+                let lease = Arc::new(handle.clone());
+                templates.1.insert(key.clone(), Arc::downgrade(&lease));
+                face.lease = Some(lease);
             }
         }
         if let Some(handle) = &face.image
@@ -1194,6 +1234,51 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn counter_style_shares_painted_art_and_isolates_widget_edits() {
+        let content = CounterContent {
+            symbol: CounterSymbol::Infantry,
+            count: "2".into(),
+            bars: Some((1., 1.)),
+            ..default()
+        };
+        let (mut app, first) = fixture(content.clone());
+        app.init_resource::<CounterUploadDiagnostics>();
+        let mut commands = app.world_mut().commands();
+        let second = spawn_counter(&mut commands, TACTICAL_SIZE);
+        commands.entity(second).insert(CounterContent {
+            count: "3".into(),
+            ..content
+        });
+        app.world_mut().flush();
+        app.update();
+        let handle = |app: &App, root| app.world().get::<CounterFace>(root).unwrap().image.clone();
+        let original = handle(&app, first);
+        assert_eq!(original, handle(&app, second));
+        assert_eq!(
+            app.world().resource::<CounterUploadDiagnostics>().uploads,
+            0
+        );
+        app.world_mut()
+            .get_mut::<CounterContent>(second)
+            .unwrap()
+            .bars = Some((0.25, 0.5));
+        app.update();
+        assert_ne!(original, handle(&app, second));
+        assert_eq!(pixel(face_image(&app, first), 50, 26), STRENGTH);
+        assert_eq!(pixel(face_image(&app, second), 50, 26), TRACK);
+        app.world_mut()
+            .get_mut::<CounterContent>(second)
+            .unwrap()
+            .bars = Some((1., 1.));
+        app.update();
+        assert_eq!(original, handle(&app, second));
+        assert_eq!(
+            app.world().resource::<CounterUploadDiagnostics>().uploads,
+            0
+        );
     }
 
     #[test]
