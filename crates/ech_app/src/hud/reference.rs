@@ -33,6 +33,18 @@ const GROUPS: &[(&str, &[(&str, &str)])] = &[
     (
         "Select a command",
         &[
+            (
+                "Left-click",
+                "Replace the selection. Click empty ground to clear it. Ctrl-click toggles one unit.",
+            ),
+            (
+                "Left-drag",
+                "Start on open ground and enclose counters. Shift adds to the selection. Ctrl toggles.",
+            ),
+            (
+                "Parent",
+                "Step up the operational chain through Regiment, Division, Corps and Army. Shared commands count once.",
+            ),
             ("HQ click", "Select the physical HQ alone."),
             (
                 "HQ double-click",
@@ -54,12 +66,16 @@ const GROUPS: &[(&str, &[(&str, &str)])] = &[
         &[
             (
                 "Right-click",
-                "March on friendly ground. Independent commands get separate assembly areas. For a tactical advance, choose a hostile point within four hexes of the front.",
+                "Move to friendly ground or advance and attack on hostile ground. Manual orders can leave coverage gaps. Units hold on arrival.",
             ),
             ("Shift + right", "Queue a leg. A plain order redirects."),
             (
+                "Resume plan",
+                "Release selected manual orders and holds. Existing duties can resume. Combat continues.",
+            ),
+            (
                 "Relocate",
-                "Preview assembly or cancel a march or arrival hold.",
+                "Review assembly and facing or choose an advanced tactical plan. Draw front creates a new frontline.",
             ),
             ("Space", "Pause or resume. Orders work while paused."),
             (
@@ -73,13 +89,13 @@ const GROUPS: &[(&str, &[(&str, &str)])] = &[
         &[
             (
                 "Ctrl + right",
-                "On a Corps, Army or Army Group portrait or HQ, change command. On a friendly line, review joining that sector.",
+                "On a friendly HQ or portrait, reassign selected commands or propose a temporary Battalion loan. On a friendly line, review joining that sector.",
             ),
             ("V", "Review leaving the front. Keep the parent command."),
             ("U", "Make independent. The organic parent stays on record."),
             (
                 "Portrait right-click",
-                "Right-click the selected command for parent navigation, transfer, independence or frontline release.",
+                "Right-click a destination portrait to review assignment. Right-click the selected command for hierarchy and duty options.",
             ),
             (
                 "Inspect",

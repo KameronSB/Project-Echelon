@@ -820,6 +820,7 @@ fn shelf_right_click_keyboard_and_selected_card_drop_only_open_a_proposal() {
     #[derive(Clone, Copy)]
     enum Gesture {
         Right,
+        Waypoint,
         Context,
         Keyboard,
         Drop,
@@ -827,6 +828,7 @@ fn shelf_right_click_keyboard_and_selected_card_drop_only_open_a_proposal() {
     }
     for gesture in [
         Gesture::Right,
+        Gesture::Waypoint,
         Gesture::Context,
         Gesture::Keyboard,
         Gesture::Drop,
@@ -914,6 +916,11 @@ fn shelf_right_click_keyboard_and_selected_card_drop_only_open_a_proposal() {
             keys.press(KeyCode::ShiftLeft);
             keys.press(KeyCode::Enter);
         } else {
+            if matches!(gesture, Gesture::Waypoint) {
+                world
+                    .resource_mut::<ButtonInput<KeyCode>>()
+                    .press(KeyCode::ShiftLeft);
+            }
             world
                 .resource_mut::<ButtonInput<MouseButton>>()
                 .press(MouseButton::Right);
@@ -926,7 +933,7 @@ fn shelf_right_click_keyboard_and_selected_card_drop_only_open_a_proposal() {
         let world = app.world();
         assert_eq!(
             world.resource::<HudLayout>().visible(HudPanel::Assignment),
-            !clipped && !matches!(gesture, Gesture::Context)
+            !clipped && !matches!(gesture, Gesture::Context | Gesture::Waypoint)
         );
         assert!(
             world

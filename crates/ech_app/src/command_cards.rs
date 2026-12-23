@@ -1626,7 +1626,7 @@ fn show_card_tip(
     if let Some(hint) = card.and_then(|card| card.assignment.as_ref()) {
         message = match hint {
             Ok((summary, _)) => format!(
-                "{}{summary}\nCtrl-right-click (or right-click a card), drop or Shift+Enter to review.",
+                "{}{summary}\nRight-click this card to review a transfer. Ctrl-right for quick assignment or a Battalion loan.",
                 Availability::of(hint).mark()
             ),
             Err(reason) => format!("×  {reason}\nChoose another command or use Organise."),

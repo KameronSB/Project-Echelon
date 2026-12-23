@@ -1120,11 +1120,20 @@ pub(crate) fn assignment_pointer(world: &mut World, card: Option<FormationId>) {
     let mouse = world.resource::<ButtonInput<MouseButton>>();
     let right = mouse.just_pressed(MouseButton::Right);
     let left = mouse.just_pressed(MouseButton::Left);
-    // The completed Ctrl gesture also needs current projected counter geometry.
+    // Only an unmodified right-click proposes a portrait assignment.
+    // Ctrl needs current HQ geometry in rapid::route. Other chords must
+    // never turn an interrupted waypoint or camera gesture into a transfer.
     if right
-        && world
-            .resource::<ButtonInput<KeyCode>>()
-            .any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight])
+        && world.resource::<ButtonInput<KeyCode>>().any_pressed([
+            KeyCode::ControlLeft,
+            KeyCode::ControlRight,
+            KeyCode::ShiftLeft,
+            KeyCode::ShiftRight,
+            KeyCode::AltLeft,
+            KeyCode::AltRight,
+            KeyCode::SuperLeft,
+            KeyCode::SuperRight,
+        ])
     {
         return;
     }

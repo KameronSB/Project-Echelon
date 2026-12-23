@@ -914,7 +914,7 @@ impl ToolbarAction {
                 "Draw a connected friendly rear line or inspect the current withdrawal. Movement requires explicit execution."
             }
             Self::Relocate => {
-                "Right-click to march or advance; Shift-right queues. Ctrl-right a command portrait/HQ to change reporting, or a frontline to assign duty. U: Make independent. V: Leave Frontline. Relocate offers optional facing."
+                "Review a march with facing or an advanced tactical plan. For a manual order, simply right-click the map. Shift-right queues a waypoint."
             }
             Self::Organise => "Manage operational reporting lines or create new commands.",
             Self::Capture => {
