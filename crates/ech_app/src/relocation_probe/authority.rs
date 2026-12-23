@@ -2,7 +2,11 @@
 //! and toolbar. In passive mode the HQ and all later input belong to the OS.
 use super::*;
 use crate::{
-    command_tray as tray, hierarchy_input::HierarchyAction, selection::ContextualOrderFeedback,
+    command_tray as tray,
+    counter_access::AccessAction,
+    counter_ui_probe::command_input::{access_point, unit_group},
+    hierarchy_input::HierarchyAction,
+    selection::ContextualOrderFeedback,
     simulation::CommandOutcome,
 };
 use ech_core::MicroHexCoord as Cell;
@@ -21,11 +25,18 @@ enum Step {
     Draw,
     Stroke,
     Commit,
+    OpenStack,
+    StackGroup,
+    CloseStack,
+    SelectOne,
+    Rectangle,
+    Clear,
     Hq,
     Target,
     Speed,
     Resume,
     Observe,
+    HandBack,
     Finish,
 }
 
@@ -37,6 +48,7 @@ struct Gate {
     directory: PathBuf,
     passive: bool,
     assigned: bool,
+    stacked: bool,
     point: Option<Vec2>,
     before: Option<GameState>,
     contact: bool,
@@ -46,8 +58,12 @@ struct Gate {
 
 pub(super) fn install(app: &mut App, directory: PathBuf, mode: &str) {
     use Step::*;
-    assert!(matches!(mode, "assigned" | "unassigned"));
-    let assigned = mode == "assigned";
+    assert!(matches!(
+        mode,
+        "assigned" | "unassigned" | "stacked" | "selection"
+    ));
+    let stacked = mode == "stacked";
+    let assigned = mode == "assigned" || stacked;
     let passive = std::env::var_os("ECH_AUTHORITY_PASSIVE").is_some();
     let mut steps = VecDeque::from([Warmup]);
     if assigned {
@@ -63,7 +79,19 @@ pub(super) fn install(app: &mut App, directory: PathBuf, mode: &str) {
             Commit,
         ]);
     }
-    steps.extend([Hq, Target, Speed, Resume, Observe, Finish]);
+    if stacked {
+        steps.extend([OpenStack, StackGroup, Hq, CloseStack]);
+    } else {
+        if mode == "selection" {
+            steps.extend([SelectOne, Rectangle, Clear]);
+        }
+        steps.push_back(Hq);
+    }
+    steps.extend([Target, Speed, Resume, Observe]);
+    if mode == "selection" {
+        steps.push_back(HandBack);
+    }
+    steps.push_back(Finish);
     fs::create_dir_all(&directory).unwrap();
     app.insert_resource(Gate {
         steps,
@@ -72,6 +100,7 @@ pub(super) fn install(app: &mut App, directory: PathBuf, mode: &str) {
         directory,
         passive,
         assigned,
+        stacked,
         point: None,
         before: None,
         contact: false,
@@ -155,7 +184,7 @@ fn setup(world: &mut World, mut first: Local<bool>) {
     if gate.phase != 0 {
         return;
     }
-    if step == Step::Hq {
+    if matches!(step, Step::Hq | Step::OpenStack | Step::SelectOne) && gate.before.is_none() {
         let (owner, hq, target) = subjects(world);
         let state = game(world);
         let side = state.unit(hq).unwrap().faction();
@@ -228,7 +257,13 @@ fn locate(world: &mut World, step: Step) -> Option<Vec2> {
         // F210's HQ. Pair it with the third to exercise an exposed HQ face.
         SecondDivision => tray::probe_row(
             world,
-            FormationId::new(if owner.value() == 210 { 240 } else { 130 }),
+            FormationId::new(if owner.value() != 210 {
+                130
+            } else if world.resource::<Gate>().stacked {
+                230
+            } else {
+                240
+            }),
         ),
         Corps => tray::probe_create(world, HierarchyAction::CreateCorps),
         Confirm => {
@@ -240,13 +275,25 @@ fn locate(world: &mut World, step: Step) -> Option<Vec2> {
         Close => tray::probe_close(world),
         Draw => button_point(world, ToolbarAction::FrontLine),
         Commit => button_point(world, ToolbarAction::ConfirmFrontLine),
-        Hq => world
+        OpenStack => {
+            let key = unit_group(world, hq)?;
+            access_point(world, AccessAction::Open(key))
+        }
+        StackGroup => {
+            let key = unit_group(world, hq)?;
+            access_point(world, AccessAction::Group(key))
+        }
+        CloseStack => access_point(world, AccessAction::Close),
+        Hq if world.resource::<Gate>().stacked => access_point(world, AccessAction::Unit(hq)),
+        SelectOne | Hq => world
             .resource::<MicroCounterDiagnostics>()
             .counters
             .iter()
             .find(|c| c.headquarters == Some(hq))
             .map(|c| c.rect.center()),
         Target => map_point(world, target),
+        Clear => map_point(world, Cell::new(-3, -6)),
+        HandBack => button_point(world, ToolbarAction::ResumePlan),
         Speed => button_point(world, ClockButtonAction::SelectSpeed(SpeedLevel::Three)),
         Resume => button_point(world, ClockButtonAction::PauseToggle),
         _ => None,
@@ -267,10 +314,17 @@ fn pointer(world: &mut World) {
     {
         return;
     }
+    if step == StackGroup && access_point(world, AccessAction::Unit(subjects(world).1)).is_some() {
+        return;
+    }
+    let stroke = matches!(step, Stroke | Rectangle);
     let press = phase == 8 || step == Hq && phase == 10;
-    let release =
-        phase == 9 && step != Stroke || step == Hq && phase == 11 || step == Stroke && phase == 16;
-    let point = if step == Stroke && (8..=16).contains(&phase) {
+    let release = phase == 9 && !stroke || step == Hq && phase == 11 || stroke && phase == 16;
+    let point = if step == Rectangle && (8..=16).contains(&phase) {
+        let start = map_point(world, Cell::new(-3, -6)).unwrap();
+        let end = map_point(world, Cell::new(-7, 2)).unwrap();
+        Some(start.lerp(end, (phase - 8) as f32 / 8.))
+    } else if step == Stroke && (8..=16).contains(&phase) {
         Some(boundary(world, -4, -1).lerp(boundary(world, 3, 0), (phase - 8) as f32 / 8.))
     } else if press {
         let point = locate(world, step).unwrap_or_else(|| panic!("missing rendered {step:?}"));
@@ -347,6 +401,7 @@ fn observe(world: &mut World) -> bool {
             .front_line_orders()
             .all(|o| state.front_line_order(o.id()).is_some())
     );
+    assert_eq!(state.offensive_plans().count(), 0);
     assert!(
         tick < 1000,
         "no durable occupied capture at {target:?}, contact={} holder={holder:?}",
@@ -440,13 +495,43 @@ fn verify(world: &mut World) {
     } else if phase < 20 {
         return;
     }
-    if step == Hq {
+    if step == SelectOne {
+        assert_eq!(
+            world.resource::<MapSelection>().single_selected_unit(),
+            Some(subjects(world).1)
+        );
+        assert!(world.resource::<FormationSelection>().is_empty());
+        snapshot(world, "00-single");
+    } else if step == Rectangle {
+        let map = world.resource::<MapSelection>();
+        assert!(map.box_revision() > 0 && map.units().len() > 1, "{map:?}");
+        eprintln!("Project Echelon box selection {map:?}");
+        snapshot(world, "00-box");
+    } else if step == Clear {
+        assert!(world.resource::<MapSelection>().units().is_empty());
+        assert!(world.resource::<FormationSelection>().is_empty());
+    } else if step == HandBack {
+        let result = &world.resource::<CommandOutcome>().result;
+        assert!(
+            matches!(result, Some(CommandResult::PlanResumed {unit_ids}) if !unit_ids.is_empty()),
+            "{result:?}"
+        );
+        assert!(
+            world
+                .resource::<Gate>()
+                .admitted
+                .iter()
+                .all(|&id| !game(world).has_player_order(id))
+        );
+        snapshot(world, "07-resumed");
+    } else if step == Hq {
         let selected = world.resource::<FormationSelection>();
         assert!(
             selected.iter().eq([subjects(world).0]),
             "HQ double-click selected {selected:?}"
         );
         assert!(world.resource::<MapSelection>().units().is_empty());
+        assert!(world.resource::<Gate>().before.as_ref() == Some(game(world)));
     } else if step == Target {
         eprintln!(
             "Project Echelon released target hover={:?} receipt={:?} message={} front count={}",
@@ -474,12 +559,19 @@ fn verify(world: &mut World) {
                 .iter()
                 .any(|a| a.destination == target && members.contains(&a.unit_id))
         );
-        let admitted = group
+        let mut admitted = group
             .assigned
             .iter()
             .map(|a| a.unit_id)
-            .filter(|u| members.contains(u))
             .collect::<Vec<_>>();
+        admitted.sort_unstable();
+        assert_eq!(admitted.len(), 10);
+        assert_eq!(admitted, game(world).player_order_units(owner));
+        assert!(group.unassigned.is_empty());
+        assert_eq!(outcome.player_order_target, Some(target));
+        let before = world.resource::<Gate>().before.as_ref().unwrap();
+        assert!(admitted.iter().all(|&id| game(world).has_player_order(id)
+            && before.unit(id).unwrap().position() == game(world).unit(id).unwrap().position()));
         eprintln!("Project Echelon admission {admitted:?} target={target:?}");
         world.resource_mut::<Gate>().admitted = admitted;
     } else if step == Finish {

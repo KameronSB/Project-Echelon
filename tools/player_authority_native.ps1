@@ -5,13 +5,15 @@ param(
     [Parameter(Mandatory)][string]$Binary,
     [Parameter(Mandatory)][string]$OutputDirectory,
     [ValidateSet('A','B')][string[]]$Side = @('A','B'),
-    [ValidateSet('assigned','unassigned')][string[]]$Mode = @('unassigned','assigned'),
+    [ValidateSet('assigned','unassigned','stacked','selection')][string[]]$Mode = @('unassigned','assigned'),
     [switch]$Passive
 )
 $Binary = (Resolve-Path -LiteralPath $Binary -ErrorAction Stop).Path
 $OutputDirectory = [IO.Path]::GetFullPath($OutputDirectory)
 if (Test-Path -LiteralPath $OutputDirectory) { throw 'Choose a fresh evidence directory.' }
 if (Get-ChildItem Env:ECH_*) { throw 'Use a fresh shell with no ECH_ settings.' }
+if ($Mode -contains 'stacked' -and ($Side -contains 'A' -or $Passive)) { throw 'Use -Side B for the scripted shared HQ case.' }
+if ($Mode -contains 'selection' -and ($Side -contains 'B' -or $Passive)) { throw 'Use -Side A for the scripted rectangle case.' }
 $failed = 0
 try {
     foreach ($faction in $Side) {
