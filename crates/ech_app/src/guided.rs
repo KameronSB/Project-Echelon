@@ -16,10 +16,7 @@ use crate::{
 };
 use bevy::{prelude::*, ui::FocusPolicy};
 use ech_core::MicroHexCoord as Cell;
-use ech_sim::{
-    CommandResult, FactionId, FormationId, GameState, TacticalAdvanceMode, TerritorialControl,
-    UnitId,
-};
+use ech_sim::{FactionId, FormationId, GameState, TacticalAdvanceMode, TerritorialControl, UnitId};
 
 const FIRST: FormationId = FormationId::new(110);
 const SECOND: FormationId = FormationId::new(130);
@@ -194,6 +191,7 @@ pub(super) struct Requested(pub(super) Review);
 
 #[derive(Clone, Copy, Component, PartialEq, Eq)]
 enum Control {
+    Locate,
     Back,
     Skip,
     Pause,
@@ -207,7 +205,10 @@ pub(super) struct Guide {
     index: usize,
     observed: Vec<bool>,
     paused: bool,
+    shown: Option<(usize, bool)>,
     box_revision: u64,
+    order_revision: u64,
+    admitted: Vec<UnitId>,
     owner: Option<FormationId>,
     root: Entity,
     heading: Entity,
@@ -231,21 +232,33 @@ impl Guide {
                 self.index = 0;
                 self.observed.fill(false);
                 self.paused = false;
+                self.admitted.clear();
             }
             Control::Pause => self.paused = !self.paused,
-            Control::Exit => return,
+            Control::Exit | Control::Locate => return,
         }
         self.box_revision = box_revision;
     }
     fn advance(&mut self, world: &World) {
-        if !self.paused
-            && let Some(goal) = self.current()
-            && self.reached(world, goal)
-        {
+        if self.paused {
+            return;
+        }
+        let Some(goal) = self.current() else {
+            return;
+        };
+        let reached = self.reached(world, goal);
+        let outcome = world.resource::<CommandOutcome>();
+        if reached {
+            if let Goal::Order(..) = goal
+                && let Some(group) = &outcome.player_order
+            {
+                self.admitted = group.assigned.iter().map(|a| a.unit_id).collect();
+            }
             self.observed[self.index] = true;
             self.index += 1;
             self.box_revision = world.resource::<MapSelection>().box_revision();
         }
+        self.order_revision = outcome.player_order_revision;
     }
 
     fn reached(&self, world: &World, goal: Goal) -> bool {
@@ -262,16 +275,14 @@ impl Guide {
             Order(id, cell) => {
                 // A previous manual receipt cannot complete a restarted lesson
                 // or a step reached later by selecting a different formation.
-                let Some(outcome) = world
-                    .get_resource_ref::<CommandOutcome>()
-                    .filter(|o| o.is_changed())
-                else {
+                let outcome = world.resource::<CommandOutcome>();
+                if outcome.player_order_revision <= self.order_revision
+                    || outcome.player_order_target != Some(cell)
+                {
                     return false;
-                };
-                let group = match &outcome.result {
-                    Some(CommandResult::GroupAreaMove(g)) if cell == MARCH => g,
-                    Some(CommandResult::GroupAreaAdvance(g)) if cell != MARCH => g,
-                    _ => return false,
+                }
+                let Some(group) = &outcome.player_order else {
+                    return false;
                 };
                 let members = state.player_order_units(id);
                 formations.iter().eq([id])
@@ -289,7 +300,9 @@ impl Guide {
             Occupy(id, cell) => {
                 state.control_at(cell) == Some(TerritorialControl::Controlled(FactionId::SideA))
                     && state.occupants_at(cell).iter().any(|u| {
-                        state.has_player_order(*u) && state.player_order_units(id).contains(u)
+                        self.admitted.contains(u)
+                            && state.has_player_order(*u)
+                            && state.player_order_units(id).contains(u)
                     })
             }
             Draw => tool().blocks_map_orders() && tool().draft_owner() == self.owner,
@@ -416,9 +429,10 @@ pub(super) fn start(world: &mut World, review: Review) {
     world.entity_mut(root).add_children(&[heading, copy, row]);
     let mut pause_label = Entity::PLACEHOLDER;
     for (action, title) in [
+        (Control::Locate, "Find"),
         (Control::Back, "Back"),
         (Control::Skip, "Skip"),
-        (Control::Pause, "Pause guide"),
+        (Control::Pause, "Pause"),
         (Control::Restart, "Restart"),
         (Control::Exit, "Exit"),
     ] {
@@ -429,7 +443,7 @@ pub(super) fn start(world: &mut World, review: Review) {
                 UiButtonEnabled(true),
                 UiPointerSurface,
                 Node {
-                    padding: UiRect::axes(px(7.), px(6.)),
+                    padding: UiRect::axes(px(6.), px(6.)),
                     ..default()
                 },
                 BackgroundColor(theme.button_normal),
@@ -467,8 +481,11 @@ pub(super) fn start(world: &mut World, review: Review) {
         index: 0,
         observed: vec![false; steps.len()],
         paused: false,
+        shown: None,
         owner: world.resource::<FormationSelection>().selected(),
         box_revision: world.resource::<MapSelection>().box_revision(),
+        order_revision: world.resource::<CommandOutcome>().player_order_revision,
+        admitted: vec![],
         root,
         heading,
         copy,
@@ -482,10 +499,17 @@ fn update(world: &mut World) {
         && !world
             .get_resource::<crate::save_load::SaveLoad>()
             .is_some_and(|s| s.blocks_gameplay());
-    let action = world
-        .query_filtered::<(&Control, &Interaction), Changed<Interaction>>()
-        .iter(world)
-        .find_map(|(a, i)| (*i == Interaction::Pressed).then_some(*a));
+    let theme = world.resource::<OperationalUiTheme>().clone();
+    let mut action = None;
+    for (control, interaction, mut color) in world
+        .query_filtered::<(&Control, &Interaction, &mut BackgroundColor), Changed<Interaction>>()
+        .iter_mut(world)
+    {
+        color.0 = theme.button_color(*interaction, true, false);
+        if *interaction == Interaction::Pressed {
+            action = Some(*control);
+        }
+    }
     let guide = world.resource::<Guide>();
     let (root, marker) = (guide.root, guide.marker);
     if visible && action == Some(Control::Exit)
@@ -515,11 +539,56 @@ fn set_visible(world: &mut World, entity: Entity, visible: bool) {
 }
 
 fn refresh(world: &mut World, guide: &mut Guide, action: Option<Control>) {
-    if let Some(action) = action {
+    if action == Some(Control::Locate) {
+        if let Some(goal) = guide.current() {
+            let state = world.resource::<SimulationResource>().state();
+            let hq = |id| state.oob().formation(id)?.hq_unit();
+            let cell = match goal {
+                Goal::Select(id) => state.unit(id).map(|u| u.position()),
+                Goal::Box => state.unit(UnitId::new(1002)).map(|u| u.position()),
+                Goal::Command(id) => hq(id).and_then(|id| state.unit(id)).map(|u| u.position()),
+                Goal::Order(_, cell) | Goal::Occupy(_, cell) => Some(cell),
+                Goal::Draw | Goal::Stroke | Goal::Commit => Some(Cell::new(0, -1)),
+                Goal::Transfer => parent(state, SECOND)
+                    .and_then(hq)
+                    .and_then(|id| state.unit(id))
+                    .map(|u| u.position()),
+                Goal::Lend | Goal::Return => state.unit(HQ).map(|u| u.position()),
+                _ => Some(BROAD),
+            };
+            if let Some(anchor) = cell.and_then(|cell| crate::offensive::world_cell(state, cell)) {
+                world.resource_mut::<crate::camera::CameraFocusRequest>().0 = Some(anchor);
+            }
+        }
+    } else if let Some(action) = action {
         guide.navigate(action, world.resource::<MapSelection>().box_revision());
+        guide.order_revision = world.resource::<CommandOutcome>().player_order_revision;
     } else {
         guide.advance(world);
     }
+    let next = (guide.index, guide.paused);
+    if guide.shown != Some(next) {
+        guide.shown = Some(next);
+        update_text(world, guide);
+    }
+    let rect = guide.current().and_then(|goal| highlight(world, goal));
+    if let Some(rect) = rect
+        && let Some(mut node) = world.get_mut::<Node>(guide.marker)
+    {
+        let next = (
+            px(rect.min.x - 4.),
+            px(rect.min.y - 4.),
+            px(rect.width() + 8.),
+            px(rect.height() + 8.),
+        );
+        if (node.left, node.top, node.width, node.height) != next {
+            (node.left, node.top, node.width, node.height) = next;
+        }
+    }
+    set_visible(world, guide.marker, rect.is_some());
+}
+
+fn update_text(world: &mut World, guide: &Guide) {
     let count = guide.steps.len();
     let (heading, body) = if let Some(Step(_, title, body)) = guide.steps.get(guide.index) {
         let status = if guide.paused { "Paused" } else { "Guide" };
@@ -544,11 +613,7 @@ fn refresh(world: &mut World, guide: &mut Guide, action: Option<Control>) {
         (guide.copy, body),
         (
             guide.pause_label,
-            if guide.paused {
-                "Continue"
-            } else {
-                "Pause guide"
-            },
+            if guide.paused { "Continue" } else { "Pause" },
         ),
     ] {
         if let Some(mut text) = world.get_mut::<Text>(entity)
@@ -557,59 +622,38 @@ fn refresh(world: &mut World, guide: &mut Guide, action: Option<Control>) {
             text.0 = value.to_owned();
         }
     }
-    let rect = guide.current().and_then(|goal| highlight(world, goal));
-    if let Some(rect) = rect
-        && let Some(mut node) = world.get_mut::<Node>(guide.marker)
-    {
-        let next = (
-            px(rect.min.x - 4.),
-            px(rect.min.y - 4.),
-            px(rect.width() + 8.),
-            px(rect.height() + 8.),
-        );
-        if (node.left, node.top, node.width, node.height) != next {
-            (node.left, node.top, node.width, node.height) = next;
-        }
-    }
-    set_visible(world, guide.marker, rect.is_some());
 }
 
 // Convert physical retained button geometry, viewport positions and counter
 // regions to one logical UI space. Hidden or clipped buttons get no marker.
 fn button_rect<T: Component + PartialEq>(world: &mut World, wanted: T) -> Option<Rect> {
+    let id = world
+        .query::<(Entity, &T, &InheritedVisibility)>()
+        .iter(world)
+        .find_map(|(id, action, visible)| (*action == wanted && visible.get()).then_some(id))?;
+    entity_rect(world, id)
+}
+
+fn entity_rect(world: &mut World, id: Entity) -> Option<Rect> {
     let window = world.query::<&Window>().single(world).ok()?;
     let scale = window.scale_factor() * world.resource::<bevy::ui::UiScale>().0;
     let view = Vec2::new(
         window.physical_width() as f32,
         window.physical_height() as f32,
     );
-    world
-        .query::<(
-            &T,
-            &UiGlobalTransform,
-            &ComputedNode,
-            &InheritedVisibility,
-            Option<&bevy::ui::CalculatedClip>,
-        )>()
-        .iter(world)
-        .find_map(|(action, transform, node, visible, clip)| {
-            (*action == wanted
-                && visible.get()
-                && crate::ui_clipping::fully_visible(node, transform, clip, view))
-            .then(|| {
-                Rect::from_center_size(transform.affine().translation / scale, node.size() / scale)
-            })
-        })
+    let node = world.get::<ComputedNode>(id)?;
+    let transform = world.get::<UiGlobalTransform>(id)?;
+    let clip = world.get::<bevy::ui::CalculatedClip>(id);
+    (world.get::<InheritedVisibility>(id)?.get()
+        && crate::ui_clipping::fully_visible(node, transform, clip, view))
+    .then(|| Rect::from_center_size(transform.affine().translation / scale, node.size() / scale))
 }
 
 fn unit_rect(world: &World, id: UnitId) -> Option<Rect> {
-    let unit = world.resource::<SimulationResource>().state().unit(id)?;
     world
         .resource::<MicroCounterRegions>()
-        .stacks
-        .iter()
-        .find(|s| s.filter.coordinate == unit.position() && s.filter.faction() == unit.faction())
-        .map(|s| s.rect)
+        .visible_units()
+        .find_map(|(unit, rect)| (unit == id).then_some(rect))
 }
 
 fn cell_rect(world: &mut World, cell: Cell) -> Option<Rect> {
@@ -677,24 +721,135 @@ fn highlight(world: &mut World, goal: Goal) -> Option<Rect> {
         }
         Transfer => {
             let state = world.resource::<SimulationResource>().state();
-            let hq = state.oob().formation(parent(state, SECOND)?)?.hq_unit()?;
-            unit_rect(world, hq)
+            let corps = parent(state, SECOND)?;
+            let hq = state.oob().formation(corps)?.hq_unit()?;
+            button_rect(world, crate::personnel_ui::TransferChoice::Target(corps))
+                .or_else(|| {
+                    crate::personnel_ui::assignment_confirmation(world)
+                        .and_then(|id| entity_rect(world, id))
+                })
+                .or_else(|| {
+                    crate::command_cards::card_entity(world, corps)
+                        .and_then(|id| entity_rect(world, id))
+                })
+                .or_else(|| unit_rect(world, hq))
         }
-        Lend => button_rect(world, GroupAction::Confirm).or_else(|| unit_rect(world, HQ)),
+        Lend => button_rect(world, crate::personnel_ui::TransferChoice::Target(FIRST))
+            .or_else(|| button_rect(world, GroupAction::Confirm))
+            .or_else(|| unit_rect(world, HQ)),
         Return => button_rect(world, GroupAction::Dissolve)
             .or_else(|| button_rect(world, GroupAction::Confirm)),
     }
 }
 
-/// Native smoke uses the existing browser's framework pointer driver. It
-/// never advances the guide, applies a command or sets the simulation clock.
+#[derive(Clone, Copy)]
+pub(super) enum Edge {
+    Down,
+    Held,
+    Up,
+}
+
+fn probe_point(world: &mut World, point: Vec2, gesture: Option<(MouseButton, Edge)>) {
+    let scale = world.resource::<bevy::ui::UiScale>().0
+        * world
+            .query::<&Window>()
+            .single(world)
+            .unwrap()
+            .scale_factor();
+    let mut probe = world.resource_mut::<super::ReviewBrowserProbe>();
+    probe.pointer = Some(point * scale);
+    probe.click = gesture.is_none();
+    probe.gesture = gesture;
+}
+
+fn march_input(world: &mut World, step: u8, directory: &std::path::Path) {
+    use Edge::*;
+    let guide = world.resource::<Guide>();
+    match step {
+        10..=13 | 24 => {
+            let control = match step {
+                10 => Control::Pause,
+                11 => {
+                    assert!(guide.paused);
+                    Control::Skip
+                }
+                12 => {
+                    assert_eq!(guide.current(), Some(Goal::Box));
+                    assert!(!guide.observed[0]);
+                    Control::Back
+                }
+                13 => {
+                    assert_eq!(guide.index, 0);
+                    assert!(guide.paused);
+                    Control::Restart
+                }
+                _ => {
+                    assert_eq!(guide.current(), Some(Goal::Order(FIRST, MARCH)));
+                    Control::Locate
+                }
+            };
+            let point = button_rect(world, control)
+                .expect("visible guide control")
+                .center();
+            probe_point(world, point, None);
+        }
+        14 | 15 | 20..=23 => {
+            if step == 14 {
+                assert!(!guide.paused && guide.index == 0);
+            }
+            let point = unit_rect(world, HQ).expect("visible physical HQ").center();
+            let edge = if step.is_multiple_of(2) { Down } else { Up };
+            probe_point(world, point, Some((MouseButton::Left, edge)));
+        }
+        16..=18 => {
+            assert_eq!(guide.current(), Some(Goal::Box));
+            let area = highlight(world, Goal::Box).expect("visible demonstration Battalions");
+            let (point, edge) = match step {
+                16 => (area.min - Vec2::splat(10.), Down),
+                17 => (area.max + Vec2::splat(10.), Held),
+                _ => (area.max + Vec2::splat(10.), Up),
+            };
+            probe_point(world, point, Some((MouseButton::Left, edge)));
+        }
+        19 => {
+            assert_eq!(guide.current(), Some(Goal::Command(FIRST)));
+            let selection = world.resource::<MapSelection>();
+            assert!(selection.units().len() >= 2 && selection.box_revision() > 0);
+            eprintln!(
+                "Project Echelon guided box selection {:?}",
+                selection.units()
+            );
+            crate::hud_probe::save_screenshot(world, directory.join("02-box.ppm"));
+        }
+        _ => unreachable!(),
+    }
+}
+
+/// This smoke path drives the rendered browser and map. It never advances
+/// the guide, applies commands or sets the simulation clock.
 pub(super) fn smoke(world: &mut World, step: u8, directory: &std::path::Path) -> bool {
     use super::{Action, ReviewBrowserProbe, review_probe_click};
     use crate::clock::SpeedLevel;
-    let review = Review::from_launch("v12-defended", FactionId::SideA, false).unwrap();
+    let march = std::env::var("ECH_GUIDED_LESSON").as_deref() == Ok("march-direct");
+    let review = Review::from_launch(
+        if march {
+            "march-direct"
+        } else {
+            "v12-defended"
+        },
+        FactionId::SideA,
+        false,
+    )
+    .unwrap();
+    let target = if march { MARCH } else { DEFENDED };
     let shot = |world: &mut World, stage: &str| {
         crate::hud_probe::save_screenshot(world, directory.join(format!("{stage}.ppm")))
     };
+    if march && (10..=24).contains(&step) {
+        march_input(world, step, directory);
+        return true;
+    }
+    let step = if march && step > 24 { step - 15 } else { step };
     match step {
         6 => world.resource_mut::<ReviewBrowserProbe>().text = Some(review.key),
         7 => return review_probe_click(world, Action::SelectReview(review)),
@@ -706,7 +861,14 @@ pub(super) fn smoke(world: &mut World, step: u8, directory: &std::path::Path) ->
             let Some(guide) = world.get_resource::<Guide>() else {
                 return false;
             };
-            assert_eq!(guide.current(), Some(Goal::Order(FIRST, DEFENDED)));
+            assert_eq!(
+                guide.current(),
+                Some(if march {
+                    Goal::Select(HQ)
+                } else {
+                    Goal::Order(FIRST, target)
+                })
+            );
             assert!(world.resource::<ClockControl>().is_paused());
             assert_eq!(
                 world.get::<Visibility>(guide.marker),
@@ -716,31 +878,25 @@ pub(super) fn smoke(world: &mut World, step: u8, directory: &std::path::Path) ->
         }
         10..=13 => {
             let Some(rect) = (match step {
-                10 | 11 => cell_rect(world, DEFENDED),
+                10 | 11 => cell_rect(world, target),
                 12 => button_rect(world, ClockButtonAction::SelectSpeed(SpeedLevel::Three)),
                 _ => button_rect(world, ClockButtonAction::PauseToggle),
             }) else {
                 return false;
             };
+            if step == 10 && march {
+                shot(world, "02-march");
+            }
             if step == 12 {
                 let guide = world.resource::<Guide>();
-                assert_eq!(guide.current(), Some(Goal::Occupy(FIRST, DEFENDED)));
+                assert_eq!(guide.current(), Some(Goal::Occupy(FIRST, target)));
                 shot(world, "03-resume");
             }
-            let point = rect.center()
-                * world.resource::<bevy::ui::UiScale>().0
-                * world
-                    .query::<&Window>()
-                    .single(world)
-                    .unwrap()
-                    .scale_factor();
-            let mut probe = world.resource_mut::<ReviewBrowserProbe>();
-            probe.pointer = Some(point);
-            if step < 12 {
-                probe.right = Some(step == 10);
-            } else {
-                probe.click = true;
-            }
+            let gesture = (step < 12).then_some((
+                MouseButton::Right,
+                if step == 10 { Edge::Down } else { Edge::Up },
+            ));
+            probe_point(world, rect.center(), gesture);
         }
         14 => {
             let guide = world.resource::<Guide>();
@@ -752,17 +908,25 @@ pub(super) fn smoke(world: &mut World, step: u8, directory: &std::path::Path) ->
             }
             assert!(guide.observed.iter().all(|&seen| seen));
             assert_eq!(
-                state.control_at(DEFENDED),
+                state.control_at(target),
                 Some(TerritorialControl::Controlled(FactionId::SideA))
             );
             eprintln!(
-                "Project Echelon guided capture tick={} occupants={:?}",
+                "Project Echelon guided {} tick={} occupants={:?}",
+                review.key,
                 state.clock().elapsed().value(),
-                state.occupants_at(DEFENDED)
+                state.occupants_at(target)
             );
             shot(world, "04-complete");
         }
         15 => {
+            let point = button_rect(world, Control::Exit)
+                .expect("visible exit")
+                .center();
+            probe_point(world, point, None);
+        }
+        16 => {
+            assert!(!world.contains_resource::<Guide>());
             eprintln!("Project Echelon guided smoke PASS");
             world.write_message(bevy::app::AppExit::Success);
         }
@@ -852,17 +1016,28 @@ mod tests {
                 append: false,
             })
             .unwrap();
-        assert!(matches!(result, CommandResult::GroupAreaAdvance(_)));
+        let ech_sim::CommandResult::GroupAreaAdvance(group) = result else {
+            panic!("expected direct advance");
+        };
         // Admission alone must not satisfy physical occupation. A stale
         // receipt or a different command must not trigger even the first step.
-        world.resource_mut::<CommandOutcome>().result = Some(result.clone());
+        let mut receipt = world.resource_mut::<CommandOutcome>();
+        receipt.player_order = Some(group);
+        receipt.player_order_revision = 1;
+        receipt.player_order_target = Some(DEFENDED);
         world.resource_mut::<FormationSelection>().select(SECOND);
         observe(&mut world);
-        world.clear_trackers();
         world.resource_mut::<FormationSelection>().select(FIRST);
         observe(&mut world);
         assert_eq!(world.resource::<Guide>().index, 0);
-        world.resource_mut::<CommandOutcome>().result = Some(result);
+        let mut receipt = world.resource_mut::<CommandOutcome>();
+        receipt.player_order_revision = 2;
+        receipt.player_order_target = Some(ASSIGNED);
+        observe(&mut world);
+        assert_eq!(world.resource::<Guide>().index, 0);
+        let mut receipt = world.resource_mut::<CommandOutcome>();
+        receipt.player_order_revision = 3;
+        receipt.player_order_target = Some(DEFENDED);
         observe(&mut world);
         observe(&mut world);
         assert_eq!(world.resource::<Guide>().index, 1);

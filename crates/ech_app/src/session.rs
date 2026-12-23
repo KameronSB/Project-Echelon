@@ -2601,7 +2601,7 @@ struct ReviewBrowserProbe {
     attempts: u16,
     pointer: Option<Vec2>,
     click: bool,
-    right: Option<bool>,
+    gesture: Option<(MouseButton, guided::Edge)>,
     guided: bool,
     wheel: f32,
     text: Option<&'static str>,
@@ -2646,12 +2646,14 @@ fn review_browser_probe_input(world: &mut World) {
             .resource_mut::<ButtonInput<MouseButton>>()
             .press(MouseButton::Left);
     }
-    if let Some(press) = world.resource_mut::<ReviewBrowserProbe>().right.take() {
+    if let Some((button, edge)) = world.resource_mut::<ReviewBrowserProbe>().gesture.take() {
         let mut mouse = world.resource_mut::<ButtonInput<MouseButton>>();
-        mouse.press(MouseButton::Right);
-        if !press {
+        mouse.press(button);
+        if !matches!(edge, guided::Edge::Down) {
             mouse.clear();
-            mouse.release(MouseButton::Right);
+            if matches!(edge, guided::Edge::Up) {
+                mouse.release(button);
+            }
         }
     }
     world
@@ -2726,7 +2728,7 @@ fn review_browser_probe(world: &mut World) {
         run.attempts += 1;
         assert!(
             run.attempts
-                < if run.guided && run.step == 14 {
+                < if run.guided && matches!(run.step, 14 | 29) {
                     2400
                 } else {
                     160
@@ -2823,7 +2825,15 @@ fn review_browser_probe(world: &mut World) {
         let mut run = world.resource_mut::<ReviewBrowserProbe>();
         run.step += 1;
         run.attempts = 0;
-        run.settle = if run.guided && run.step == 11 { 0 } else { 8 };
+        run.settle = if run
+            .gesture
+            .is_some_and(|(_, edge)| !matches!(edge, guided::Edge::Up))
+            || (run.guided && run.step == 22)
+        {
+            0
+        } else {
+            8
+        };
     }
 }
 fn native_probe(world: &mut World) {
