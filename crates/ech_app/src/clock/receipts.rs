@@ -90,8 +90,21 @@ pub(super) fn record(
             receipt.batch = true;
             receipt.accepted = group.assigned.len();
             receipt.rejected = group.unassigned.len();
-            receipt.progress = if matches!(command, C::PlayerOrder { .. }) {
-                "Manual orders override assigned duties. Units hold on arrival."
+            receipt.progress = if let C::PlayerOrder { target, append, .. } = command {
+                let action = match (*append, admission) {
+                    (true, _) => "Manual waypoint",
+                    (_, Ok(R::GroupAreaMove(_))) => "Manual move",
+                    _ => "Manual advance",
+                };
+                receipt.subject = format!("{action} ({}, {})", target.q(), target.r());
+                if group
+                    .assigned
+                    .iter()
+                    .any(|member| state.unit_frontline_participation(member.unit_id).is_some())
+                {
+                    receipt.subject.push_str(" | Front may have gaps");
+                }
+                "Units hold on arrival. Choose Resume plan to release manual control."
             } else {
                 "Travel uses simulation ticks."
             };
@@ -105,6 +118,18 @@ pub(super) fn record(
             if group.assigned.is_empty() && group.unassigned.is_empty() {
                 receipt.first_reason = Some("no recipients".into());
             }
+        }
+        Ok(R::PlanResumed { unit_ids }) => {
+            receipt.batch = true;
+            receipt.accepted = unit_ids.len();
+            receipt.rejected = match command {
+                C::ResumePlan { unit_ids } => unit_ids.len().saturating_sub(receipt.accepted),
+                _ => 0,
+            };
+            if receipt.rejected > 0 {
+                receipt.first_reason = Some("Manual control changed. Reselect and retry.".into());
+            }
+            receipt.progress = "Manual holds released. Existing duties can resume.";
         }
         Ok(R::AttackOrder(attack)) => {
             receipt.batch = true;
@@ -391,13 +416,13 @@ fn group_reason(reason: ech_sim::GroupUnitFailureReason) -> String {
         UnknownUnit => "unknown unit",
         WrongFaction => "wrong faction",
         AuthorityRejected => "outside command authority",
-        NoAvailableStackSlot => "no free stack slot",
-        NoRoute => "no route",
-        OutsidePlanningHorizon => "beyond the planning horizon",
-        CannotMove => "cannot move",
-        AlreadyEngaged => "already engaged",
-        InvalidTarget => "invalid target",
-        GroupSizeLimitExceeded => "group size limit exceeded",
+        NoAvailableStackSlot => "no free stack slot ? choose less crowded ground",
+        NoRoute => "no route ? choose reachable terrain",
+        OutsidePlanningHorizon => "beyond the planning horizon ? choose a closer waypoint",
+        CannotMove => "cannot move ? inspect readiness",
+        AlreadyEngaged => "already engaged ? wait for disengagement",
+        InvalidTarget => "invalid target ? choose passable ground",
+        GroupSizeLimitExceeded => "group size limit exceeded ? select fewer units",
         ContactRejected(reason) => return crate::operational_ui::attack_rejection_text(reason),
     }
     .into()
