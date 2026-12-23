@@ -1,9 +1,29 @@
 # Architecture
 
+## Player Command Authority V1
+
+The [current controls](player-command-authority-v1.md) distinguish direct
+orders from the reviewed planning workflows below. A contextual click
+captures stable physical IDs from effective membership. The country command
+boundary checks each recipient. `PlayerOrder` classifies the destination
+from live control and allocates capacity through the bounded group allocator.
+The allocator favours the point and the near flank, using axial dot and cross
+products from queue origins. An HQ needs friendly ground. Travel, engagement,
+attack eligibility, capture and defeat stay in the existing execution systems.
+
+Successful recipients own a manual hold independent of route lifetime.
+Automatic planners consult that ownership even after completion or failed
+contact. `ResumePlan` releases selected holds, clears outstanding manual
+waypoints and wakes relevant work without cancelling a live battle.
+Only non-empty manual ownership requires save envelope V15. Older envelopes
+load with empty ownership. The guide observes ordinary controls, selection,
+receipts, hierarchy and physical occupancy in the presentation layer.
+
 ## Tactical Formation AI V1.2
 
-The [player guide](tactical-formation-ai-v12.md) describes the Free Play
-controls. A whole-command hostile click goes through formation advance
+The [historical player guide](tactical-formation-ai-v12.md) describes this
+reviewed path. Activate **Relocate → Plan formation march** before the
+whole-command hostile click to use formation advance
 preview. For a delegated local task the selected command, author of the
 line and executing formation can be three different identities. Follow the
 actual child line back to its source. Require a resolved, single open
@@ -868,7 +888,7 @@ The contextual formation inspector in the command dock uses a presentation-only 
 
 Visible clock, OOB, inspector, contextual actions, paged Corps/Army cards, battle-marker and combat-detail regions consume pointer input before ordinary map commands. The toolbar owns stable Bevy `Button` entities and one explicit latest-selection context: Hidden, Unit, Formation, Frontline, Combat, Frontline Drawing, or Frontline Editing. The exclusive None/Move/Attack/Frontline Draw/Frontline Edit map tool separates preview ownership from shared authoritative commands: None has no preview but resolves right-click contextually, Move exposes movement/reachability preview and move-only right-click, Attack exposes attack preview/rejection and attack-only right-click, and Draw/Edit owns frontline pointer input. Issued routes and combat arrows remain status geometry. Ordinary selection clears incompatible explicit tools. Runtime Corps cards and all selection/tool/click state remain client-local. The explicit `PostUpdate` schedule orders `MapHoverResolved -> MapToolInputResolved -> SelectionResolved`; visible blockers and active Corps-line assignment consume input before ordinary formation/HQ/unit selection, which precedes contextual right-click collection. This prevents incidental registration order from making one gesture perform both assignment and multi-selection or leak through UI.
 
-Contextual None-mode right-click on selected combat units always collects `IssueAdvanceTo` or `IssueGroupAreaAdvance` for the geographic target, with Shift preserving append semantics; cursor-time occupancy does not choose the command kind. The simulation later decides peaceful movement or current-state contact. HQ-only contextual input retains the friendly-only Move collector. Explicit Move and Attack tools remain separate compatibility workflows that constrain command kind and provide their respective previews. Explicit Attack collection evaluates every sorted selected stable ID through `GameState::attack_eligibilities`, submits the exact adjacent snapshot only when at least one is accepted, and rejects HQs. An active contextual advance presents the executable peaceful route plus its ultimate destination, never a guaranteed line through or beyond contact. All accepted commands enter the same deterministic queue boundary. Outside Frontline Draw/Edit, one terrain-anchored marker entity represents each visible active `CombatId`; clicking it changes only client-local `CombatPanelState`.
+Contextual None-mode right-click submits PlayerOrder, with Shift preserving append semantics. Explicit Move and Attack tools remain separate compatibility workflows that constrain command kind and provide their respective previews. Explicit Attack collection evaluates every sorted selected stable ID through `GameState::attack_eligibilities`, submits the exact adjacent snapshot only when at least one is accepted, and rejects HQs. An active contextual advance presents the executable peaceful route plus its ultimate destination, never a guaranteed line through or beyond contact. All accepted commands enter the same deterministic queue boundary. Outside Frontline Draw/Edit, one terrain-anchored marker entity represents each visible active `CombatId`; clicking it changes only client-local `CombatPanelState`.
 
 Combat-panel state is fully client-local: selected `CombatId`, pin, optional completion-retention timer, and visibility. Active selection remains open; an unpinned completed result closes after the configurable three-real-second default; pinned results remain. Close/pin/Escape never mutate authoritative combat history.
 
