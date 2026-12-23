@@ -6,7 +6,7 @@ use crate::{
     counter_style::{
         self, CounterAnchor, CounterContent, CounterSymbol, FORCE_TOTAL_SIZE, STACK_GAP,
     },
-    macro_units::{MacroKey, MacroSummary, MacroUnitCache, profile_composition},
+    macro_units::{MacroKey, MacroSummary, MacroUnitCache, RegionalCommand, profile_composition},
     operational_ui::{InspectorFocus, InspectorState, LocalInspection},
     overview::Overview,
     selection::{MapSelection, SelectionContext, SelectionGestureInput, UiSelectionGesture},
@@ -90,6 +90,7 @@ struct FactionSlot {
 #[derive(Default, Resource)]
 pub(crate) struct MacroCounterDiagnostics {
     pub(crate) visible: usize,
+    projection: Vec<(MacroKey, Region, bool)>,
     pub(crate) overlapping_pairs: usize,
     pub(crate) completely_covered: Vec<MacroKey>,
 }
@@ -103,17 +104,55 @@ struct MacroCounterPool {
     generation: Option<u64>,
 }
 
+/// Largest local higher command first, with stable-ID tie breaking. Remaining
+/// Battalions may be independent, never infer an Army from a regional total.
+fn leading_command(summary: &MacroSummary) -> Option<(ech_sim::FormationId, &RegionalCommand)> {
+    summary
+        .commands
+        .iter()
+        .min_by_key(|(id, command)| (std::cmp::Reverse(command.battalions), **id))
+        .map(|(&id, command)| (id, command))
+}
+
+fn command_label(key: MacroKey, command: &RegionalCommand) -> &str {
+    command
+        .label
+        .strip_prefix(key.faction.technical_label())
+        .and_then(|label| label.strip_prefix(' '))
+        .unwrap_or(&command.label)
+}
+
 pub(crate) fn total_content(key: MacroKey, summary: &MacroSummary) -> CounterContent {
+    let command = leading_command(summary);
     CounterContent {
         faction: key.faction,
         symbol: CounterSymbol::ForceTotal,
         echelon: None,
         count: if summary.battalions == 0 {
             "HQ only".into()
+        } else if command.is_some() && summary.headquarters != 0 {
+            format!("{} BN HQ{}", summary.battalions, summary.headquarters)
         } else {
             format!("{} BN", summary.battalions)
         },
-        supplement: {
+        supplement: if let Some((id, command)) = command {
+            let mixed = if command.battalions < summary.battalions {
+                " +"
+            } else {
+                ""
+            };
+            let label = command_label(key, command);
+            if label.chars().count() <= 9 {
+                format!("{label}{mixed}")
+            } else {
+                let grade = if command.kind == ech_sim::FormationKind::Army {
+                    "A"
+                } else {
+                    "C"
+                };
+                format!("{grade}{}{mixed}", id.value())
+            }
+        } else {
             let mut composition = profile_composition(&summary.profile_counts);
             if summary.headquarters > 0 {
                 if !composition.is_empty() {
@@ -130,6 +169,22 @@ pub(crate) fn total_content(key: MacroKey, summary: &MacroSummary) -> CounterCon
 }
 
 fn total_summary(key: MacroKey, summary: &MacroSummary) -> String {
+    if let Some((_, command)) = leading_command(summary) {
+        let others = summary.battalions.saturating_sub(command.battalions);
+        let suffix = if others == 0 {
+            "Click to inspect local forces".to_owned()
+        } else {
+            format!("Other forces · {others} BN · Inspect")
+        };
+        return format!(
+            "{} · {} BN · {} HQ\n{} BN · {}\n{suffix}",
+            key.faction,
+            summary.battalions,
+            summary.headquarters,
+            command.battalions,
+            command_label(key, command),
+        );
+    }
     let headquarters = if summary.headquarters == 0 {
         String::new()
     } else {
@@ -535,23 +590,30 @@ fn project_counters(
             }),
         );
     }
-    diagnostics.visible = projected.len();
-    diagnostics.overlapping_pairs = 0;
-    diagnostics.completely_covered.clear();
-    for (index, (key, _, _, region, selected, rank)) in projected.iter().enumerate() {
-        diagnostics.overlapping_pairs += projected[index + 1..]
-            .iter()
-            .filter(|(_, _, _, other, _, _)| region.overlaps(*other))
-            .count();
-        let higher = projected
-            .iter()
-            .filter(|(_, _, _, _, next_selected, next_rank)| {
-                (*next_selected, *next_rank) > (*selected, *rank)
-            })
-            .map(|(_, _, _, region, _, _)| *region)
-            .collect::<Vec<_>>();
-        if completely_covered(*region, &higher) {
-            diagnostics.completely_covered.push(*key);
+    let geometry = projected
+        .iter()
+        .map(|(key, _, _, rect, selected, _)| (*key, *rect, *selected));
+    if !diagnostics.projection.iter().copied().eq(geometry.clone()) {
+        diagnostics.projection.clear();
+        diagnostics.projection.extend(geometry);
+        diagnostics.visible = projected.len();
+        diagnostics.overlapping_pairs = 0;
+        diagnostics.completely_covered.clear();
+        for (index, (key, _, _, region, selected, rank)) in projected.iter().enumerate() {
+            diagnostics.overlapping_pairs += projected[index + 1..]
+                .iter()
+                .filter(|(_, _, _, other, _, _)| region.overlaps(*other))
+                .count();
+            let higher = projected
+                .iter()
+                .filter(|(_, _, _, other, next_selected, next_rank)| {
+                    (*next_selected, *next_rank) > (*selected, *rank) && region.overlaps(*other)
+                })
+                .map(|(_, _, _, region, _, _)| *region)
+                .collect::<Vec<_>>();
+            if !higher.is_empty() && completely_covered(*region, &higher) {
+                diagnostics.completely_covered.push(*key);
+            }
         }
     }
     let pointer_blocked = capture.blocks_counter_click()
@@ -600,15 +662,16 @@ fn project_counters(
         &mut context,
         &mut inspector,
     );
-    for entry in pool.entries.values() {
+    for (id, entry) in &pool.entries {
         let Ok((mut node, mut visible, mut border, mut content, mut anchor, mut z)) =
             widgets.get_mut(entry.entity)
         else {
             continue;
         };
         let found = projected
-            .iter()
-            .find(|(_, candidate, _, _, _, _)| candidate.entity == entry.entity);
+            .binary_search_by_key(id, |item| item.0)
+            .ok()
+            .and_then(|i| projected.get(i));
         if let Some((key, _, point, region, selected, rank)) = found {
             if node.left != px(region.min.x) {
                 node.left = px(region.min.x);
@@ -769,6 +832,33 @@ mod tests {
                 .is_empty()
         );
         assert!(app.world().resource::<MacroCounterHover>().target.is_none());
+    }
+
+    #[test]
+    fn macro_mixed_command_badge_keeps_regional_total_and_independent_remainder() {
+        let region = key(7, FactionId::SideA);
+        let mut summary = MacroSummary {
+            battalions: 13,
+            headquarters: 2,
+            ..default()
+        };
+        for id in [3, 2] {
+            summary.commands.insert(
+                ech_sim::FormationId::new(id),
+                RegionalCommand {
+                    label: format!("{} Corps {id}", region.faction.technical_label()),
+                    kind: ech_sim::FormationKind::ArmyCorps,
+                    battalions: 5,
+                },
+            );
+        }
+        let face = total_content(region, &summary);
+        assert_eq!(face.count, "13 BN HQ2");
+        assert_eq!(face.supplement, "Corps 2 +");
+        assert_eq!(face.echelon, None);
+        let hint = total_summary(region, &summary);
+        assert!(hint.contains("5 BN · Corps 2"));
+        assert!(hint.contains("Other forces · 8 BN"));
     }
 
     #[test]

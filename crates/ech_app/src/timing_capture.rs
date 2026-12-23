@@ -69,6 +69,8 @@ impl Plugin for TimingCapturePlugin {
             frames: Vec::new(),
             metadata: String::new(),
             fixed_room: std::env::var_os("ECH_ROOM_FIXED_BENCH").is_some(),
+            scale_views: std::env::var_os("ECH_SCALE_VIEWS").is_some()
+                && std::env::var_os("ECH_TACTICAL_SCALE").is_some(),
             render_diagnostics: std::env::var_os("ECH_TIMING_RENDER_DIAGNOSTICS").is_some(),
         })
         .add_systems(
@@ -167,11 +169,83 @@ fn room_benchmark(world: &mut World) {
     }
 }
 
+/// Drive four equal workloads. Use the regular orthographic projection and auto
+/// hysteresis except for the deliberately crowded tactical override at max zoom.
+fn scale_benchmark(world: &mut World, next: usize) {
+    use crate::clock::{ClockButtonAction as Action, ClockControl, apply_clock_button};
+    if next >= 600 {
+        world.write_message(bevy::app::AppExit::Success);
+        return;
+    }
+    let local = next % 150;
+    let block = next / 150;
+    if local == 0 {
+        let scale = match block {
+            1 => 0.85,
+            2 => 0.4,
+            _ => 2.5,
+        };
+        if let Ok(mut projection) = world
+            .query_filtered::<&mut Projection, With<Camera3d>>()
+            .single_mut(world)
+            && let Projection::Orthographic(camera) = &mut *projection
+        {
+            camera.scale = scale;
+        }
+        let mut overview = world.resource_mut::<crate::overview::Overview>();
+        overview.view_override = if block == 3 {
+            crate::overview::ViewOverride::Micro
+        } else {
+            crate::overview::ViewOverride::Auto
+        };
+        world
+            .resource_mut::<crate::hud::HudLayout>()
+            .close_browser();
+        let mut clock = world.resource_mut::<ClockControl>();
+        if !clock.is_paused() {
+            apply_clock_button(&mut clock, Action::PauseToggle);
+        }
+    }
+    // Centre the camera in occupied rows, including on the shallow 1k map.
+    if local == 0 || (30..=60).contains(&local) {
+        let rows = world.resource::<SimulationResource>().state().units().len() / 200;
+        let pan = if local == 0 {
+            0.0
+        } else {
+            ((local - 30) as f32 * std::f32::consts::TAU / 30.).sin()
+        };
+        let point = crate::map_layout::fractional_axial_to_world_xz(Vec2::new(
+            pan * 7.,
+            rows.saturating_sub(1) as f32 * 0.5,
+        ));
+        world.resource_mut::<crate::camera::CameraFocusRequest>().0 =
+            Some(Vec3::new(point.x, 0.8, point.y));
+    }
+    if (60..90).contains(&local) && local.is_multiple_of(5) {
+        let query = ["Division", "Regiment", ""][(local / 5) % 3];
+        world
+            .resource_mut::<crate::oob_panel::OobPanelState>()
+            .configure_hierarchy_probe_view(query);
+        world.resource_mut::<crate::hud::HudLayout>().open_browser();
+    }
+    if local == 90 {
+        world
+            .resource_mut::<crate::hud::HudLayout>()
+            .close_browser();
+        let mut clock = world.resource_mut::<ClockControl>();
+        apply_clock_button(&mut clock, Action::SelectSpeed(SpeedLevel::Four));
+        if clock.is_paused() {
+            apply_clock_button(&mut clock, Action::PauseToggle);
+        }
+    }
+}
+
 /// Same frames, camera positions, browser queries and 240 exact ordinary ticks in each run.
 fn fixed_room_benchmark(world: &mut World) {
     use crate::clock::{ClockButtonAction as Action, ClockControl, apply_clock_button};
     use bevy::window::PresentMode;
     let timing = world.resource::<TimingCapture>();
+    let scale_views = timing.scale_views;
     if timing.started.is_none() {
         let mut window = world.query::<&mut Window>().single_mut(world).unwrap();
         if window.physical_width() != 1920
@@ -183,12 +257,18 @@ fn fixed_room_benchmark(world: &mut World) {
         }
         window.present_mode = PresentMode::AutoNoVsync;
         window.set_cursor_position(None);
+        if scale_views {
+            return scale_benchmark(world, 0);
+        }
         world
             .resource_mut::<crate::overview::Overview>()
             .force_micro();
         return;
     }
     let next = timing.frames.len() + 1;
+    if scale_views {
+        return scale_benchmark(world, next);
+    }
     match next {
         120..240 => {
             let pan = (next as f32 * 0.105).sin();
@@ -245,6 +325,10 @@ fn after_measured_post_update(mut capture: ResMut<TimingCapture>) {
 
 #[derive(Default)]
 struct Frame {
+    level: &'static str,
+    visible_counters: usize,
+    entities: usize,
+    unix_ms: u128,
     started: Option<Instant>,
     stage_started: Option<Instant>,
     update_ns: u128,
@@ -290,6 +374,7 @@ pub(crate) struct TimingCapture {
     frames: Vec<Frame>,
     metadata: String,
     fixed_room: bool,
+    scale_views: bool,
     render_diagnostics: bool,
 }
 
@@ -307,6 +392,7 @@ impl TimingCapture {
             frames: Vec::new(),
             metadata: String::new(),
             fixed_room: false,
+            scale_views: false,
             render_diagnostics: false,
         }
     }
@@ -392,11 +478,18 @@ fn begin_frame(world: &mut World) {
             capture.previous_clock_change = None;
             capture.frames = Vec::with_capacity(MAX_FRAMES);
             capture.metadata = metadata(world, "start", capture.fixed_room);
+            // Digesting a large roster is outside the timed gameplay workload.
+            if capture.scale_views {
+                let ready = Instant::now();
+                capture.started = Some(ready);
+                capture.previous_frame = Some(ready);
+            }
             eprintln!("Timing capture started. Press F11 to stop.");
         }
         let Some(started) = capture.started else {
             return;
         };
+        let now = now.max(started);
         capture.current = Some(Frame {
             started: Some(now),
             elapsed_ns: now.duration_since(started).as_nanos(),
@@ -414,6 +507,24 @@ fn end_frame(world: &mut World) {
             frame.schedule_wall_ns = frame
                 .started
                 .map_or(0, |started| started.elapsed().as_nanos());
+            if capture.scale_views {
+                use crate::overview::RepresentationLevel as Level;
+                frame.level = match world.resource::<crate::overview::Overview>().level {
+                    Level::Macro => "strategic",
+                    Level::Formations => "operational",
+                    Level::Tactical if capture.frames.len() >= 450 => "crowded",
+                    Level::Tactical => "tactical",
+                };
+                frame.visible_counters = world
+                    .resource::<crate::selection::CounterOverlapState>()
+                    .published()
+                    .count();
+                frame.entities = world.entities().len() as usize;
+                frame.unix_ms = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_millis();
+            }
             if let Some(cache) = world.get_resource::<crate::units::micro_stacks::MicroStackCache>()
             {
                 frame.micro_update_us = cache.last_update_micros;
@@ -600,7 +711,7 @@ fn write_capture(capture: &TimingCapture) -> io::Result<PathBuf> {
     );
     writeln!(
         output,
-        "frame,elapsed_ns,inter_frame_ns,real_delta_ns,virtual_delta_ns,schedule_wall_ns,paused,speed,requested_ticks_per_second,tick_start,tick_end,ticks,batch_ns,tick_durations_ns,accumulator_ns,backlog_ticks,real_minus_virtual_ns,accumulator_discard_ns,clock_changed,clock_change_interval_ns,update_ns,post_update_ns,micro_update_us,micro_source_visits,macro_update_us,macro_source_visits_total,micro_projection_us,formation_projection_us,counter_uploads,counter_upload_bytes,counter_clone_bytes"
+        "frame,elapsed_ns,inter_frame_ns,real_delta_ns,virtual_delta_ns,schedule_wall_ns,paused,speed,requested_ticks_per_second,tick_start,tick_end,ticks,batch_ns,tick_durations_ns,accumulator_ns,backlog_ticks,real_minus_virtual_ns,accumulator_discard_ns,clock_changed,clock_change_interval_ns,update_ns,post_update_ns,micro_update_us,micro_source_visits,macro_update_us,macro_source_visits_total,micro_projection_us,formation_projection_us,counter_uploads,counter_upload_bytes,counter_clone_bytes,level,visible_counters,entities,unix_ms"
     )?;
     for (index, frame) in capture.frames.iter().enumerate() {
         let ticks = frame
@@ -611,7 +722,7 @@ fn write_capture(capture: &TimingCapture) -> io::Result<PathBuf> {
             .join(";");
         writeln!(
             output,
-            "{index},{},{},{},{},{},{},{},{},{},{},{},{},\"{ticks}\",{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
+            "{index},{},{},{},{},{},{},{},{},{},{},{},{},\"{ticks}\",{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
             frame.elapsed_ns,
             frame.inter_frame_ns,
             frame.real_delta_ns,
@@ -643,6 +754,10 @@ fn write_capture(capture: &TimingCapture) -> io::Result<PathBuf> {
             frame.counter_uploads,
             frame.counter_upload_bytes,
             frame.counter_clone_bytes,
+            frame.level,
+            frame.visible_counters,
+            frame.entities,
+            frame.unix_ms,
         )?;
     }
     output.flush()?;
