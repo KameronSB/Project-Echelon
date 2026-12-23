@@ -1445,3 +1445,73 @@ fn review_next_navigation_uses_replacement_confirmation() {
         &before
     );
 }
+
+#[test]
+fn guided_review_launch_is_optional_and_cancelled_replacement_preserves_play() {
+    let mut app = fixture(Scenario::Original, SimulationResource::provisional());
+    let before = app.world().resource::<SimulationResource>().state().clone();
+    app.world_mut()
+        .resource_mut::<ScenarioCatalogue>()
+        .0
+        .iter_mut()
+        .find(|e| e.definition.scenario == Scenario::ItalyFreePlay)
+        .unwrap()
+        .availability = Ok(());
+    click(&mut app, Action::Scenarios);
+    click(&mut app, Action::Group(ScenarioGroup::DeveloperLegacy));
+    click(&mut app, Action::Group(ScenarioGroup::Review));
+    let review = Review::from_launch("march-direct", FactionId::SideA, false).unwrap();
+    click(&mut app, Action::SelectReview(review));
+    assert!(has_text(&mut app, "Guided play"));
+    assert!(actions(&mut app).contains(&Action::Review(review)));
+    click(&mut app, Action::GuidedReview(review));
+    assert_eq!(app.world().resource::<guided::Requested>().0, review);
+    assert!(!app.world().contains_resource::<guided::Guide>());
+    click(&mut app, Action::Cancel);
+    assert!(!app.world().contains_resource::<guided::Requested>());
+    click(&mut app, Action::Review(review));
+    assert!(!app.world().contains_resource::<guided::Requested>());
+    click(&mut app, Action::Cancel);
+    assert_eq!(
+        app.world().resource::<SimulationResource>().state(),
+        &before
+    );
+}
+
+#[test]
+fn guided_review_coverage_and_explicit_plan_instructions() {
+    let get = |key| Review::from_launch(key, FactionId::SideA, false).unwrap();
+    for key in [
+        "march-direct",
+        "v12-defended",
+        "v12-piacenza",
+        "v12-broad",
+        "tactical-border",
+        "v12-transfer",
+        "v12-loan",
+    ] {
+        assert!(guided::supports(get(key)), "{key}");
+    }
+    assert!(!guided::supports(get("milan")));
+    for key in [
+        "v12-broad",
+        "v12-penetrate",
+        "ux-idle-army",
+        "march-army-move",
+        "tactical-advance",
+        "tactical-regiment",
+    ] {
+        let text = get(key).guide().controls;
+        assert!(
+            text.contains("Relocate") && text.contains("Plan formation march"),
+            "{key}"
+        );
+    }
+    for key in ["v12-defended", "v12-piacenza", "v12-review"] {
+        let text = get(key).guide().controls.to_lowercase();
+        assert!(
+            text.contains("right-click") && !text.contains("approve"),
+            "{key}"
+        );
+    }
+}

@@ -260,20 +260,31 @@ impl Guide {
             Box => map.box_revision() != self.box_revision && map.units().len() >= 2,
             Command(id) => formations.iter().eq([id]) && map.units().is_empty(),
             Order(id, cell) => {
-                let Some(result) = world.resource::<CommandOutcome>().result.as_ref() else {
+                // A previous manual receipt cannot complete a restarted lesson
+                // or a step reached later by selecting a different formation.
+                let Some(outcome) = world
+                    .get_resource_ref::<CommandOutcome>()
+                    .filter(|o| o.is_changed())
+                else {
                     return false;
                 };
-                let group = match result {
-                    CommandResult::GroupAreaMove(g) if cell == MARCH => g,
-                    CommandResult::GroupAreaAdvance(g) if cell != MARCH => g,
+                let group = match &outcome.result {
+                    Some(CommandResult::GroupAreaMove(g)) if cell == MARCH => g,
+                    Some(CommandResult::GroupAreaAdvance(g)) if cell != MARCH => g,
                     _ => return false,
                 };
+                let members = state.player_order_units(id);
                 formations.iter().eq([id])
-                    && group.assigned.iter().any(|a| {
-                        a.destination == cell
-                            && state.has_player_order(a.unit_id)
-                            && state.player_order_units(id).contains(&a.unit_id)
-                    })
+                    && group.assigned.len() + group.unassigned.len() == members.len()
+                    && group.assigned.iter().all(|a| members.contains(&a.unit_id))
+                    && group
+                        .unassigned
+                        .iter()
+                        .all(|a| members.contains(&a.unit_id))
+                    && group
+                        .assigned
+                        .iter()
+                        .any(|a| a.destination == cell && state.has_player_order(a.unit_id))
             }
             Occupy(id, cell) => {
                 state.control_at(cell) == Some(TerritorialControl::Controlled(FactionId::SideA))
@@ -703,7 +714,7 @@ pub(super) fn smoke(world: &mut World, step: u8, directory: &std::path::Path) ->
             );
             shot(world, "02-target");
         }
-        10 | 11 | 12 | 13 => {
+        10..=13 => {
             let Some(rect) = (match step {
                 10 | 11 => cell_rect(world, DEFENDED),
                 12 => button_rect(world, ClockButtonAction::SelectSpeed(SpeedLevel::Three)),
@@ -758,4 +769,127 @@ pub(super) fn smoke(world: &mut World, step: u8, directory: &std::path::Path) ->
         _ => unreachable!(),
     }
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::simulation::CommandQueue;
+    use ech_sim::GameCommand;
+
+    fn open(key: &str) -> World {
+        let mut world = World::new();
+        let mut sim = SimulationResource::provisional();
+        sim.set_player_faction(FactionId::SideA);
+        world.insert_resource(sim);
+        world.init_resource::<CommandQueue>();
+        world.init_resource::<CommandOutcome>();
+        world.init_resource::<MapSelection>();
+        world.init_resource::<FormationSelection>();
+        world.init_resource::<OperationalUiTheme>();
+        world.init_resource::<crate::overview::Overview>();
+        let review = Review::from_launch(key, FactionId::SideA, false).unwrap();
+        start(&mut world, review);
+        world
+    }
+
+    fn observe(world: &mut World) {
+        world.resource_scope(|world, mut guide: Mut<Guide>| guide.advance(world));
+    }
+
+    #[test]
+    fn guided_navigation_does_not_complete_skips_or_modify_selection_orders_or_time() {
+        let mut world = open("march-direct");
+        let before = world.resource::<SimulationResource>().state().clone();
+        let mut guide = world.resource_mut::<Guide>();
+        guide.navigate(Control::Skip, 0);
+        assert_eq!(guide.current(), Some(Goal::Box));
+        assert!(!guide.observed[0]);
+        guide.navigate(Control::Back, 0);
+        assert!(guide.paused);
+        world
+            .resource_mut::<MapSelection>()
+            .select_unit(HQ, FactionId::SideA, false);
+        observe(&mut world);
+        assert_eq!(world.resource::<Guide>().index, 0);
+        world.resource_mut::<Guide>().navigate(Control::Pause, 0);
+        observe(&mut world);
+        assert_eq!(world.resource::<Guide>().index, 1);
+        // Ctrl-selecting two units is not a completed rectangle gesture.
+        world
+            .resource_mut::<MapSelection>()
+            .select_unit(LOAN, FactionId::SideA, true);
+        observe(&mut world);
+        assert_eq!(world.resource::<Guide>().index, 1);
+        world.resource_mut::<Guide>().navigate(Control::Restart, 0);
+        assert!(world.resource::<Guide>().observed.iter().all(|met| !met));
+        let exit = world
+            .query::<(Entity, &Control)>()
+            .iter(&world)
+            .find_map(|(entity, control)| (*control == Control::Exit).then_some(entity))
+            .unwrap();
+        world.entity_mut(exit).insert(Interaction::Pressed);
+        update(&mut world);
+        assert!(!world.contains_resource::<Guide>());
+        assert_eq!(world.resource::<MapSelection>().units().len(), 2);
+        assert!(world.resource::<CommandQueue>().is_empty());
+        assert_eq!(world.resource::<SimulationResource>().state(), &before);
+    }
+
+    #[test]
+    fn guided_order_requires_exact_command_then_physical_occupation() {
+        let mut world = open("v12-defended");
+        world.resource_mut::<FormationSelection>().select(FIRST);
+        let members = world
+            .resource::<SimulationResource>()
+            .state()
+            .player_order_units(FIRST);
+        let result = world
+            .resource_mut::<SimulationResource>()
+            .apply_player_command(&GameCommand::PlayerOrder {
+                unit_ids: members,
+                target: DEFENDED,
+                append: false,
+            })
+            .unwrap();
+        assert!(matches!(result, CommandResult::GroupAreaAdvance(_)));
+        // Admission alone must not satisfy physical occupation. A stale
+        // receipt or a different command must not trigger even the first step.
+        world.resource_mut::<CommandOutcome>().result = Some(result.clone());
+        world.resource_mut::<FormationSelection>().select(SECOND);
+        observe(&mut world);
+        world.clear_trackers();
+        world.resource_mut::<FormationSelection>().select(FIRST);
+        observe(&mut world);
+        assert_eq!(world.resource::<Guide>().index, 0);
+        world.resource_mut::<CommandOutcome>().result = Some(result);
+        observe(&mut world);
+        observe(&mut world);
+        assert_eq!(world.resource::<Guide>().index, 1);
+        let before = world.resource::<SimulationResource>().state().clone();
+        for _ in 0..128 {
+            world
+                .resource_mut::<SimulationResource>()
+                .advance_one_tick();
+            observe(&mut world);
+            if world.resource::<Guide>().current().is_none() {
+                break;
+            }
+        }
+        let state = world.resource::<SimulationResource>().state();
+        assert_ne!(state.control_at(DEFENDED), before.control_at(DEFENDED));
+        assert!(world.resource::<Guide>().observed.iter().all(|v| *v));
+        assert_eq!(state.front_line_orders().count(), 0);
+        assert!(world.resource::<CommandQueue>().is_empty());
+    }
+
+    #[test]
+    fn guided_loan_cannot_be_returned_before_lending() {
+        let mut world = open("v12-loan");
+        let mut guide = world.resource_mut::<Guide>();
+        guide.navigate(Control::Skip, 0);
+        guide.navigate(Control::Skip, 0);
+        observe(&mut world);
+        assert_eq!(world.resource::<Guide>().current(), Some(Goal::Return));
+    }
 }
