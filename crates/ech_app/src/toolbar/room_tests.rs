@@ -698,6 +698,7 @@ fn resume_plan_button_releases_only_the_selected_command() {
     let mut app = room_fixture(simulation(), owner);
     let state = app.world().resource::<SimulationResource>().state();
     let unit_ids = state.player_order_units(owner);
+    let other = state.player_order_units(FormationId::new(112));
     let target = state
         .map()
         .iter()
@@ -718,13 +719,26 @@ fn resume_plan_button_releases_only_the_selected_command() {
             target,
             append: false,
         });
+    app.world_mut()
+        .resource_mut::<CommandQueue>()
+        .push(GameCommand::PlayerOrder {
+            unit_ids: other.clone(),
+            target,
+            append: false,
+        });
     app.update();
     let state = app.world().resource::<SimulationResource>().state();
+    let retained: Vec<_> = other
+        .into_iter()
+        .filter(|&id| state.has_player_order(id))
+        .collect();
+    assert!(!retained.is_empty());
     assert!(unit_ids.iter().any(|&id| state.has_player_order(id)));
     fitted_strip_count(&mut app);
     room_click(&mut app, ToolbarAction::ResumePlan);
     let state = app.world().resource::<SimulationResource>().state();
     assert!(unit_ids.iter().all(|&id| !state.has_player_order(id)));
+    assert!(retained.iter().all(|&id| state.has_player_order(id)));
     assert_eq!(
         app.world().resource::<FormationSelection>().selected(),
         Some(owner)

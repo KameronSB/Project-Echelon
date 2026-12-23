@@ -56,14 +56,20 @@ pub(super) fn controlled(
 }
 
 pub(super) fn status(state: &GameState, ids: &[UnitId]) -> String {
-    use ech_sim::{DestinationIntentStatus as Intent, MovementBlockReason as Block, OrderStatus};
+    use ech_sim::{
+        DestinationIntentSource as Source, DestinationIntentStatus as Intent,
+        MovementBlockReason as Block, OrderStatus,
+    };
     let mut executing = 0;
     let mut combat = 0;
     let mut blocked = 0;
     let mut warning = None;
     for &id in ids {
         let order = state.order(id);
-        let intent = state.destination_intent(id).map(|value| value.status());
+        let intent = state
+            .destination_intent(id)
+            .filter(|intent| matches!(intent.source(), Source::Direct | Source::GroupArea))
+            .map(ech_sim::DestinationIntent::status);
         if state.engagement_for_unit(id).is_some() {
             combat += 1;
         } else if let Some(move_order) = order.filter(|o| o.status() == OrderStatus::Blocked) {
