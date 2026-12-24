@@ -726,6 +726,7 @@ fn relocation_budget_failure_is_honest_bounded_and_non_mutating() {
         HQ,
         &[request().hq_destination],
         Some(1),
+        None,
     )
     .unwrap();
     assert!(exhausted);
@@ -739,6 +740,39 @@ fn relocation_budget_failure_is_honest_bounded_and_non_mutating() {
         }
         .to_string()
         .contains("budget exhausted")
+    );
+}
+
+#[test]
+fn specialised_reviewed_routes_share_mixed_pace_and_match_execution() {
+    let mut state = fixture(FormationKind::Division, &[3, 3, 3], false);
+    let id = UnitId::new(1);
+    let scout = state.units.get_mut(&id).unwrap();
+    *scout = Unit::new_battalion(
+        id,
+        scout.faction(),
+        "Motorised scout",
+        scout.position(),
+        crate::BattalionType::MotorisedRecon,
+    );
+    let reviewed = state.preview_formation_march(request()).unwrap();
+    assert_eq!(reviewed.routing_work.shared_searches, 1);
+    let legacy = state.preview_formation_relocation(request()).unwrap();
+    for preview in [&reviewed.preview, &legacy] {
+        let assignment = preview
+            .participants
+            .iter()
+            .find(|p| p.unit_id == id)
+            .unwrap();
+        let steps = assignment.route.path().len() as u64 - 1;
+        assert_eq!(assignment.route.total_duration().value(), 6 * steps);
+    }
+    admit(&mut state);
+    let order = state.order(id).unwrap();
+    assert_eq!(order.march_pace(), Some([6, 9, 18]));
+    assert_eq!(
+        order.estimated_remaining(&state),
+        order.active_route().unwrap().route().total_duration()
     );
 }
 

@@ -475,6 +475,7 @@ impl GameState {
         let mut used = BTreeSet::new();
         let mut participants = Vec::new();
         // The physical root HQ is fixed at the chosen command destination.
+        let pace = crate::movement::mixed_pace(units.keys().filter_map(|&id| self.unit(id)));
         let ordered = std::iter::once((headquarters, request.formation)).chain(
             units
                 .iter()
@@ -543,6 +544,7 @@ impl GameState {
                 id,
                 &candidates,
                 Some(remaining.min(RELOCATION_MAX_ROUTE_NODES_PER_UNIT)),
+                pace,
             )
             .map_err(|_| RelocationRejection::IneligibleParticipant(id))?;
             work.route_nodes += nodes;

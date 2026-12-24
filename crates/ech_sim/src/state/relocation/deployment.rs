@@ -252,6 +252,25 @@ impl<'a> AssemblyPlanner<'a> {
         }
     }
 
+    /// Excluded members cannot set the speed of the remaining column.
+    fn reprice_partial(&self, participants: &mut [RelocationAssignment]) {
+        if self.pace.is_none() {
+            return;
+        }
+        let pace = crate::movement::mixed_pace(
+            participants
+                .iter()
+                .filter_map(|p| self.state.unit(p.unit_id)),
+        );
+        if pace != self.pace {
+            for p in participants {
+                if let Some(unit) = self.state.unit(p.unit_id) {
+                    p.route.reprice(self.state, unit, pace);
+                }
+            }
+        }
+    }
+
     fn work(&self) -> RelocationPlanningWork {
         let routing = self.routing_work;
         RelocationPlanningWork {
@@ -625,6 +644,9 @@ impl GameState {
             });
         }
         participants.sort_by_key(|assignment| assignment.unit_id);
+        if !excluded.is_empty() {
+            planner.reprice_partial(&mut participants);
+        }
         let areas = planner
             .layout
             .centres

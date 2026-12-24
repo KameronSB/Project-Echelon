@@ -190,6 +190,14 @@ pub struct PlannedRoute {
 }
 
 impl PlannedRoute {
+    /// Refresh a partial column's estimate without searching or changing its path.
+    pub(crate) fn reprice(&mut self, state: &GameState, unit: &Unit, pace: Option<[u16; 3]>) {
+        self.total_duration = self.path.windows(2).fold(TravelTicks::ZERO, |total, edge| {
+            let step = paced_edge_duration(state, unit, edge[0], edge[1], pace);
+            TravelTicks::new(total.value().saturating_add(step.value()))
+        });
+    }
+
     #[must_use]
     pub fn path(&self) -> &[MicroHexCoord] {
         &self.path
@@ -857,7 +865,7 @@ pub(crate) fn plan_front_line_deployment_routes(
     unit_id: UnitId,
     destinations: &[MicroHexCoord],
 ) -> Result<FrontLineDeploymentRouteSearch, MovementQueryError> {
-    plan_deployment_routes_with_budget(state, unit_id, destinations, None)
+    plan_deployment_routes_with_budget(state, unit_id, destinations, None, None)
         .map(|(result, _, _)| result)
 }
 
@@ -867,6 +875,7 @@ pub(crate) fn plan_deployment_routes_with_budget(
     unit_id: UnitId,
     destinations: &[MicroHexCoord],
     maximum_nodes: Option<usize>,
+    pace: Option<[u16; 3]>,
 ) -> Result<(FrontLineDeploymentRouteSearch, usize, bool), MovementQueryError> {
     let unit = movement_query_unit(state, unit_id)?;
     let mut occupancy_dependencies = BTreeSet::new();
@@ -909,7 +918,7 @@ pub(crate) fn plan_deployment_routes_with_budget(
         UNBOUNDED_ROUTE_HORIZON,
         RouteSearchOptions {
             maximum_nodes,
-            pace: None,
+            pace,
             required_control: Some(unit.faction()),
             route_region: Some(&route_region),
             goal: SearchGoal::Remaining(destinations_to_search.clone()),
