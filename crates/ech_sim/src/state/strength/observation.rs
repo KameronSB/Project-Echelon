@@ -4,6 +4,11 @@ use crate::{
     OffensiveExecutionPhase as Phase, ReserveFormationState,
 };
 
+// Each position contributes at most a four-hex disk (61 cells). Overlapping
+// screens share the existing enemy footprint and cannot reveal private reserves.
+const MAX_SCREENS_PER_SECTOR: usize = 8;
+const MAX_SCREEN_RADIUS: u8 = 4;
+
 #[derive(Default)]
 struct FriendlyObservation {
     summary: FriendlyStrength,
@@ -43,6 +48,8 @@ struct Scope<'a> {
     roster: FriendlyObservation,
     enemy: StrengthPower,
     enemy_cells: usize,
+    screens: BTreeMap<MicroHexCoord, u8>,
+    recon_cells: usize,
     opportunities: Vec<StrengthOpportunity>,
 }
 
@@ -157,6 +164,39 @@ impl GameState {
                 }
             }
         }
+        let mut friendly = FriendlyObservation::default();
+        let roster_complete = self.observe_friendly_roster(
+            id,
+            side,
+            country,
+            army && source.is_some(),
+            &mut scopes,
+            &mut friendly,
+            &mut work,
+        );
+        // Preserve every original cell's sector. Only additional hostile ground
+        // can extend the sample. No new attack targets or frontage are created.
+        let original_cells = enemy_footprint.len();
+        if roster_complete {
+            for (index, scope) in scopes.iter_mut().enumerate().filter(|(_, s)| s.complete) {
+                for (&position, &radius) in &scope.screens {
+                    for cell in defensive::local_cells(position, u32::from(radius)) {
+                        if !matches!(self.control_at(cell),
+                            Some(TerritorialControl::Controlled(owner)) if owner != side)
+                        {
+                            continue;
+                        }
+                        if let std::collections::btree_map::Entry::Vacant(entry) =
+                            enemy_footprint.entry(cell)
+                        {
+                            entry.insert((position.distance_to(cell), index));
+                            scope.recon_cells += 1;
+                            watches.insert(cell);
+                        }
+                    }
+                }
+            }
+        }
         let mut enemy_total = StrengthPower::default();
         let mut defenders = BTreeMap::new();
         for (&cell, &(_, index)) in &enemy_footprint {
@@ -177,16 +217,6 @@ impl GameState {
             scopes[index].enemy.include(power);
         }
 
-        let mut friendly = FriendlyObservation::default();
-        let roster_complete = self.observe_friendly_roster(
-            id,
-            side,
-            country,
-            army && source.is_some(),
-            &mut scopes,
-            &mut friendly,
-            &mut work,
-        );
         let mut opportunities = Vec::new();
         for (index, scope) in scopes.iter_mut().enumerate() {
             if !scope.complete || !roster_complete {
@@ -241,7 +271,12 @@ impl GameState {
                     anchor: scope.edges.first().map(|edge| edge.friendly()),
                     reserve_commands: scope.roster.reserve_commands.iter().copied().collect(),
                     friendly: scope.roster.finish(roster_complete),
-                    enemy: enemy_observation(scope.enemy, scope.enemy_cells, scope.complete),
+                    enemy: enemy_observation(
+                        scope.enemy,
+                        scope.enemy_cells,
+                        scope.recon_cells,
+                        scope.complete,
+                    ),
                     coverage: scope.coverage,
                     opportunities: scope.opportunities,
                 }
@@ -255,7 +290,12 @@ impl GameState {
             sectors: if army { sectors } else { Vec::new() },
             reserve_commands: friendly.reserve_commands.iter().copied().collect(),
             friendly: friendly.finish(roster_complete),
-            enemy: enemy_observation(enemy_total, enemy_footprint.len(), scopes_complete),
+            enemy: enemy_observation(
+                enemy_total,
+                enemy_footprint.len(),
+                enemy_footprint.len() - original_cells,
+                scopes_complete,
+            ),
             coverage,
             opportunities,
         };
@@ -413,6 +453,8 @@ impl GameState {
             roster: FriendlyObservation::default(),
             enemy: StrengthPower::default(),
             enemy_cells: 0,
+            screens: BTreeMap::new(),
+            recon_cells: 0,
             opportunities: Vec::new(),
         }
     }
@@ -476,6 +518,27 @@ impl GameState {
                         transferring,
                         false,
                     );
+                    if let Some(radius) = unit
+                        .battalion_definition()
+                        .map(|def| def.observation_radius.min(MAX_SCREEN_RADIUS))
+                        .filter(|&radius| radius != 0)
+                        && sector_unit.local
+                        && sector_unit.ready
+                        && sector_unit.supports_current_operation
+                        && !sector_unit.reserve
+                        && self.engagement_for_unit(unit.id()).is_none()
+                        && self
+                            .order(unit.id())
+                            .is_none_or(|order| !order.status().is_active())
+                    {
+                        let screens = &mut scopes[index].screens;
+                        if screens.len() < MAX_SCREENS_PER_SECTOR
+                            || screens.contains_key(&unit.position())
+                        {
+                            let reach = screens.entry(unit.position()).or_default();
+                            *reach = (*reach).max(radius);
+                        }
+                    }
                     scopes[index].roster.include(sector_unit);
                 }
                 friendly.include(observation);
@@ -723,7 +786,12 @@ impl StrengthCoverage {
     }
 }
 
-fn enemy_observation(power: StrengthPower, cells: usize, complete: bool) -> EnemyStrength {
+fn enemy_observation(
+    power: StrengthPower,
+    cells: usize,
+    recon_cells: usize,
+    complete: bool,
+) -> EnemyStrength {
     if cells == 0 {
         return EnemyStrength::default();
     }
@@ -735,6 +803,7 @@ fn enemy_observation(power: StrengthPower, cells: usize, complete: bool) -> Enem
         reserve: None,
         provenance: StrengthProvenance::LocalContact,
         sampled_cells: cells,
+        recon_cells,
         complete,
         attack_observed: false,
     }
