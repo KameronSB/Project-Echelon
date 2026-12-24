@@ -17,6 +17,7 @@ use bevy::{
 
 use crate::{clock::SpeedLevel, simulation::SimulationResource};
 
+mod rail;
 mod scale;
 
 const MAX_FRAMES: usize = 20_000;
@@ -39,7 +40,12 @@ pub(crate) fn scale_roster() -> Option<ech_sim::GameState> {
     if !matches!(count, 1_000 | 5_000 | 10_000 | 20_000) {
         return None;
     }
-    let state = crate::personnel_ui::personnel_fixture::fixture(count).ok()?;
+    let mut state = crate::personnel_ui::personnel_fixture::fixture(count).ok()?;
+    if rail::enabled() {
+        rail::fixture::install(&mut state)
+            .inspect_err(|e| eprintln!("{e}"))
+            .ok()?;
+    }
     eprintln!("Project Echelon native timing roster of {count} physical units");
     Some(state)
 }
@@ -633,6 +639,7 @@ fn metadata(world: &mut World, boundary: &str, fixed_room: bool) -> String {
         "ECH_TIMING_AUTOSTART",
         "ECH_ROOM_FIXED_BENCH",
         "ECH_SCALABILITY",
+        "ECH_RAIL_SCALE",
         "ECH_TIMING_RENDER_DIAGNOSTICS",
         "ECH_FRONTAGE_REVIEW",
         "PROCESSOR_IDENTIFIER",

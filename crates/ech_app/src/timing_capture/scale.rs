@@ -27,6 +27,7 @@ use std::{
 
 #[derive(Resource, Default)]
 pub(super) struct Probe {
+    rail: bool,
     /// Counts creation of retained counter roots, including during warmup.
     /// This deliberately makes no claim about allocator internals.
     counter_roots: u64,
@@ -54,16 +55,19 @@ pub(super) fn install(app: &mut App) {
                 .run_if(crate::session::playing),
         );
     }
-    app.init_resource::<Probe>()
-        .add_observer(|_: On<Add<CounterContent>>, mut probe: ResMut<Probe>| {
-            probe.counter_roots += 1;
-        })
-        .add_systems(
-            Last,
-            observe
-                .before(ProbeFrameComplete)
-                .run_if(crate::session::playing),
-        );
+    app.insert_resource(Probe {
+        rail: super::rail::enabled(),
+        ..default()
+    })
+    .add_observer(|_: On<Add<CounterContent>>, mut probe: ResMut<Probe>| {
+        probe.counter_roots += 1;
+    })
+    .add_systems(
+        Last,
+        observe
+            .before(ProbeFrameComplete)
+            .run_if(crate::session::playing),
+    );
 }
 
 /// Registered only in a separate unscored run. GPU readback, image
@@ -113,7 +117,7 @@ fn observe(
     frame.scale.selected = selection.single_selected_unit().map_or(0, |id| id.value());
 }
 
-fn camera(world: &mut World, scale: f32) {
+pub(super) fn camera(world: &mut World, scale: f32) {
     world.resource_mut::<Overview>().view_override = ViewOverride::Auto;
     if let Ok(mut projection) = world
         .query_filtered::<&mut Projection, With<Camera3d>>()
@@ -124,7 +128,7 @@ fn camera(world: &mut World, scale: f32) {
     }
 }
 
-fn pause(world: &mut World, paused: bool) {
+pub(super) fn pause(world: &mut World, paused: bool) {
     let mut clock = world.resource_mut::<ClockControl>();
     if clock.is_paused() != paused {
         apply_clock_button(&mut clock, ClockButtonAction::PauseToggle);
@@ -198,6 +202,23 @@ fn fight(simulation: &mut SimulationResource) -> Result<usize, String> {
 }
 
 pub(super) fn exercise(world: &mut World, next: usize) {
+    if next >= 720 && world.resource::<Probe>().rail {
+        let start = Instant::now();
+        let result = super::rail::exercise(world, next);
+        match result {
+            Ok(true) => {
+                if let Some(frame) = &mut world.resource_mut::<TimingCapture>().current {
+                    frame.scale.admission_ns = start.elapsed().as_nanos();
+                }
+            }
+            Ok(false) => {}
+            Err(reason) => {
+                eprintln!("Project Echelon rail scale workload failed: {reason}");
+                world.write_message(AppExit::error());
+            }
+        }
+        return;
+    }
     match next {
         600..648 => {
             if next == 600 {
