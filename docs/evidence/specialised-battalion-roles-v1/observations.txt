@@ -1,0 +1,199 @@
+Project Echelon | Native acceptance observations
+Extracts from the Windows renderer and release replay workers.
+
+checked-guide-roles-armour
+Project Echelon guide step 0 Select(UnitId(1004)) tick=80 admitted=[]
+Project Echelon guide step 1 Role(Engage) tick=80 admitted=[]
+Project Echelon guide step 2 Role(Secure) tick=80 admitted=[]
+Project Echelon observed all 3 stages at tick 158 for []
+Project Echelon guided roles-armour smoke PASS
+
+checked-guide-roles-division
+Project Echelon guide step 0 Order(FormationId(110), MicroHexCoord { q: -7, r: 8 }) tick=0 admitted=[]
+Project Echelon guide step 1 Role(Column) tick=0 admitted=[]
+Project Echelon observed all 2 stages at tick 226 for []
+Project Echelon guided roles-division smoke PASS
+
+checked-guide-roles-loan
+Project Echelon guide step 0 Select(UnitId(1020)) tick=0 admitted=[]
+Project Echelon guide step 1 Lend tick=0 admitted=[]
+Project Echelon guide step 2 Return tick=0 admitted=[]
+Project Echelon observed all 3 stages at tick 0 for []
+Project Echelon guided roles-loan smoke PASS
+
+checked-guide-roles-mobility
+Project Echelon guide step 0 Select(UnitId(1002)) tick=80 admitted=[]
+Project Echelon guide step 1 Role(Race(UnitId(1002))) tick=80 admitted=[]
+Project Echelon guide step 2 Role(Lead(UnitId(1002))) tick=80 admitted=[]
+Project Echelon guide step 3 Role(Both(UnitId(1002))) tick=104 admitted=[]
+Project Echelon observed all 4 stages at tick 115 for []
+Project Echelon guided roles-mobility smoke PASS
+
+checked-guide-roles-recon
+Project Echelon guide step 0 Role(Report) tick=52 admitted=[]
+Project Echelon observed all 1 stages at tick 60 for []
+Project Echelon guided roles-recon smoke PASS
+
+checked-guide-roles-terrain
+Project Echelon guide step 0 Select(UnitId(1003)) tick=0 admitted=[]
+Project Echelon guide step 1 Role(Race(UnitId(1003))) tick=0 admitted=[]
+Project Echelon guide step 2 Role(Lead(UnitId(1003))) tick=0 admitted=[]
+Project Echelon guide step 3 Role(Both(UnitId(1003))) tick=32 admitted=[]
+Project Echelon observed all 4 stages at tick 67 for []
+Project Echelon guided roles-terrain smoke PASS
+
+checked-guide-roles-transfer
+Project Echelon guide step 0 Role(Transfer) tick=0 admitted=[]
+Project Echelon observed all 1 stages at tick 0 for []
+Project Echelon guided roles-transfer smoke PASS
+
+checked-guide-roles-transport
+Project Echelon guide step 0 Journey(Mode) tick=0 admitted=[]
+Project Echelon toolbar: Redeploy clicked; selected inspector unit=None; inspector focus=Formation; formation=Some(FormationId(110))
+Project Echelon guide step 1 Journey(Send(MicroHexCoord { q: -7, r: 6 })) tick=0 admitted=[]
+Project Echelon guide step 2 Journey(Moving) tick=0 admitted=[(UnitId(1001), MicroHexCoord { q: -7, r: 3 }), (UnitId(1002), MicroHexCoord { q: -6, r: 5 }), (UnitId(1003), MicroHexCoord { q: -6, r: 4 }), (UnitId(1004), MicroHexCoord { q: -7, r: 8 }), (UnitId(1005), MicroHexCoord { q: -7, r: 7 }), (UnitId(1006), MicroHexCoord { q: -8, r: 8 }), (UnitId(1007), MicroHexCoord { q: -5, r: 4 }), (UnitId(1008), MicroHexCoord { q: -5, r: 6 }), (UnitId(1009), MicroHexCoord { q: -4, r: 5 }), (UnitId(1090), MicroHexCoord { q: -7, r: 6 })]
+Project Echelon guide step 3 Journey(Assembled) tick=8 admitted=[(UnitId(1001), MicroHexCoord { q: -7, r: 3 }), (UnitId(1002), MicroHexCoord { q: -6, r: 5 }), (UnitId(1003), MicroHexCoord { q: -6, r: 4 }), (UnitId(1004), MicroHexCoord { q: -7, r: 8 }), (UnitId(1005), MicroHexCoord { q: -7, r: 7 }), (UnitId(1006), MicroHexCoord { q: -8, r: 8 }), (UnitId(1007), MicroHexCoord { q: -5, r: 4 }), (UnitId(1008), MicroHexCoord { q: -5, r: 6 }), (UnitId(1009), MicroHexCoord { q: -4, r: 5 }), (UnitId(1090), MicroHexCoord { q: -7, r: 6 })]
+Project Echelon observed all 4 stages at tick 73 for [(UnitId(1001), MicroHexCoord { q: -7, r: 3 }), (UnitId(1002), MicroHexCoord { q: -6, r: 5 }), (UnitId(1003), MicroHexCoord { q: -6, r: 4 }), (UnitId(1004), MicroHexCoord { q: -7, r: 8 }), (UnitId(1005), MicroHexCoord { q: -7, r: 7 }), (UnitId(1006), MicroHexCoord { q: -8, r: 8 }), (UnitId(1007), MicroHexCoord { q: -5, r: 4 }), (UnitId(1008), MicroHexCoord { q: -5, r: 6 }), (UnitId(1009), MicroHexCoord { q: -4, r: 5 }), (UnitId(1090), MicroHexCoord { q: -7, r: 6 })]
+Project Echelon guided roles-transport smoke PASS
+
+final-guide-redeploy-army
+Project Echelon guide step 0 Journey(Mode) tick=0 admitted=[]
+Project Echelon toolbar: Redeploy clicked; selected inspector unit=None; inspector focus=Formation; formation=Some(FormationId(20049))
+Project Echelon guide step 1 Journey(Send(MicroHexCoord { q: -7, r: 6 })) tick=0 admitted=[]
+Project Echelon guide step 2 Journey(Moving) tick=0 admitted=[(UnitId(1001), MicroHexCoord { q: -4, r: 1 }), (UnitId(1002), MicroHexCoord { q: -5, r: 2 }), (UnitId(1003), MicroHexCoord { q: -3, r: 1 }), (UnitId(1004), MicroHexCoord { q: -3, r: 5 }), (UnitId(1005), MicroHexCoord { q: -2, r: 4 }), (UnitId(1006), MicroHexCoord { q: -3, r: 4 }), (UnitId(1007), MicroHexCoord { q: -1, r: 3 }), (UnitId(1008), MicroHexCoord { q: -1, r: 2 }), (UnitId(1009), MicroHexCoord { q: -1, r: 1 }), (UnitId(1010), MicroHexCoord { q: -5, r: 8 }), (UnitId(1011), MicroHexCoord { q: -6, r: 8 }), (UnitId(1012), MicroHexCoord { q: -7, r: 10 }), (UnitId(1013), MicroHexCoord { q: -9, r: 6 }), (UnitId(1014), MicroHexCoord { q: -9, r: 7 }), (UnitId(1015), MicroHexCoord { q: -8, r: 8 }), (UnitId(1016), MicroHexCoord { q: -9, r: 9 }), (UnitId(1020), MicroHexCoord { q: -8, r: 1 }), (UnitId(1021), MicroHexCoord { q: -9, r: 2 }), (UnitId(1022), MicroHexCoord { q: -10, r: 3 }), (UnitId(1023), MicroHexCoord { q: -12, r: 6 }), (UnitId(1024), MicroHexCoord { q: -13, r: 7 }), (UnitId(1025), MicroHexCoord { q: -13, r: 8 }), (UnitId(1026), MicroHexCoord { q: -12, r: 7 }), (UnitId(1027), MicroHexCoord { q: -10, r: 7 }), (UnitId(1028), MicroHexCoord { q: -12, r: 8 }), (UnitId(1090), MicroHexCoord { q: -5, r: 3 }), (UnitId(1190), MicroHexCoord { q: -6, r: 9 }), (UnitId(1290), MicroHexCoord { q: -10, r: 9 }), (UnitId(1490), MicroHexCoord { q: -13, r: 6 }), (UnitId(2591), MicroHexCoord { q: -7, r: 6 }), (UnitId(2592), MicroHexCoord { q: -10, r: 5 }), (UnitId(2593), MicroHexCoord { q: -5, r: 6 })]
+Project Echelon guide step 3 Journey(Assembled) tick=10 admitted=[(UnitId(1001), MicroHexCoord { q: -4, r: 1 }), (UnitId(1002), MicroHexCoord { q: -5, r: 2 }), (UnitId(1003), MicroHexCoord { q: -3, r: 1 }), (UnitId(1004), MicroHexCoord { q: -3, r: 5 }), (UnitId(1005), MicroHexCoord { q: -2, r: 4 }), (UnitId(1006), MicroHexCoord { q: -3, r: 4 }), (UnitId(1007), MicroHexCoord { q: -1, r: 3 }), (UnitId(1008), MicroHexCoord { q: -1, r: 2 }), (UnitId(1009), MicroHexCoord { q: -1, r: 1 }), (UnitId(1010), MicroHexCoord { q: -5, r: 8 }), (UnitId(1011), MicroHexCoord { q: -6, r: 8 }), (UnitId(1012), MicroHexCoord { q: -7, r: 10 }), (UnitId(1013), MicroHexCoord { q: -9, r: 6 }), (UnitId(1014), MicroHexCoord { q: -9, r: 7 }), (UnitId(1015), MicroHexCoord { q: -8, r: 8 }), (UnitId(1016), MicroHexCoord { q: -9, r: 9 }), (UnitId(1020), MicroHexCoord { q: -8, r: 1 }), (UnitId(1021), MicroHexCoord { q: -9, r: 2 }), (UnitId(1022), MicroHexCoord { q: -10, r: 3 }), (UnitId(1023), MicroHexCoord { q: -12, r: 6 }), (UnitId(1024), MicroHexCoord { q: -13, r: 7 }), (UnitId(1025), MicroHexCoord { q: -13, r: 8 }), (UnitId(1026), MicroHexCoord { q: -12, r: 7 }), (UnitId(1027), MicroHexCoord { q: -10, r: 7 }), (UnitId(1028), MicroHexCoord { q: -12, r: 8 }), (UnitId(1090), MicroHexCoord { q: -5, r: 3 }), (UnitId(1190), MicroHexCoord { q: -6, r: 9 }), (UnitId(1290), MicroHexCoord { q: -10, r: 9 }), (UnitId(1490), MicroHexCoord { q: -13, r: 6 }), (UnitId(2591), MicroHexCoord { q: -7, r: 6 }), (UnitId(2592), MicroHexCoord { q: -10, r: 5 }), (UnitId(2593), MicroHexCoord { q: -5, r: 6 })]
+Project Echelon observed all 4 stages at tick 63 for [(UnitId(1001), MicroHexCoord { q: -4, r: 1 }), (UnitId(1002), MicroHexCoord { q: -5, r: 2 }), (UnitId(1003), MicroHexCoord { q: -3, r: 1 }), (UnitId(1004), MicroHexCoord { q: -3, r: 5 }), (UnitId(1005), MicroHexCoord { q: -2, r: 4 }), (UnitId(1006), MicroHexCoord { q: -3, r: 4 }), (UnitId(1007), MicroHexCoord { q: -1, r: 3 }), (UnitId(1008), MicroHexCoord { q: -1, r: 2 }), (UnitId(1009), MicroHexCoord { q: -1, r: 1 }), (UnitId(1010), MicroHexCoord { q: -5, r: 8 }), (UnitId(1011), MicroHexCoord { q: -6, r: 8 }), (UnitId(1012), MicroHexCoord { q: -7, r: 10 }), (UnitId(1013), MicroHexCoord { q: -9, r: 6 }), (UnitId(1014), MicroHexCoord { q: -9, r: 7 }), (UnitId(1015), MicroHexCoord { q: -8, r: 8 }), (UnitId(1016), MicroHexCoord { q: -9, r: 9 }), (UnitId(1020), MicroHexCoord { q: -8, r: 1 }), (UnitId(1021), MicroHexCoord { q: -9, r: 2 }), (UnitId(1022), MicroHexCoord { q: -10, r: 3 }), (UnitId(1023), MicroHexCoord { q: -12, r: 6 }), (UnitId(1024), MicroHexCoord { q: -13, r: 7 }), (UnitId(1025), MicroHexCoord { q: -13, r: 8 }), (UnitId(1026), MicroHexCoord { q: -12, r: 7 }), (UnitId(1027), MicroHexCoord { q: -10, r: 7 }), (UnitId(1028), MicroHexCoord { q: -12, r: 8 }), (UnitId(1090), MicroHexCoord { q: -5, r: 3 }), (UnitId(1190), MicroHexCoord { q: -6, r: 9 }), (UnitId(1290), MicroHexCoord { q: -10, r: 9 }), (UnitId(1490), MicroHexCoord { q: -13, r: 6 }), (UnitId(2591), MicroHexCoord { q: -7, r: 6 }), (UnitId(2592), MicroHexCoord { q: -10, r: 5 }), (UnitId(2593), MicroHexCoord { q: -5, r: 6 })]
+Project Echelon guided redeploy-army smoke PASS
+
+final-guide-redeploy-compare
+Project Echelon guide step 0 Select(UnitId(1002)) tick=0 admitted=[]
+Project Echelon guide step 1 Journey(Mode) tick=0 admitted=[]
+Project Echelon toolbar: Redeploy clicked; selected inspector unit=Some(UnitId(1002)); inspector focus=Unit; formation=None
+Project Echelon guide step 2 Journey(Send(MicroHexCoord { q: -7, r: 6 })) tick=0 admitted=[]
+Project Echelon guide step 3 Journey(Moving) tick=0 admitted=[(UnitId(1002), MicroHexCoord { q: -7, r: 6 })]
+Project Echelon guide step 4 Journey(Faster) tick=13 admitted=[(UnitId(1002), MicroHexCoord { q: -7, r: 6 })]
+Project Echelon guide step 5 Journey(Both) tick=48 admitted=[(UnitId(1002), MicroHexCoord { q: -7, r: 6 })]
+Project Echelon observed all 6 stages at tick 112 for [(UnitId(1002), MicroHexCoord { q: -7, r: 6 })]
+Project Echelon guided redeploy-compare smoke PASS
+
+final-guide-redeploy-division
+Project Echelon guide step 0 Journey(Mode) tick=0 admitted=[]
+Project Echelon toolbar: Redeploy clicked; selected inspector unit=None; inspector focus=Formation; formation=Some(FormationId(110))
+Project Echelon guide step 1 Journey(Send(MicroHexCoord { q: -7, r: 6 })) tick=0 admitted=[]
+Project Echelon guide step 2 Journey(Moving) tick=0 admitted=[(UnitId(1001), MicroHexCoord { q: -7, r: 3 }), (UnitId(1002), MicroHexCoord { q: -7, r: 4 }), (UnitId(1003), MicroHexCoord { q: -6, r: 3 }), (UnitId(1004), MicroHexCoord { q: -7, r: 8 }), (UnitId(1005), MicroHexCoord { q: -7, r: 7 }), (UnitId(1006), MicroHexCoord { q: -8, r: 8 }), (UnitId(1007), MicroHexCoord { q: -5, r: 6 }), (UnitId(1008), MicroHexCoord { q: -5, r: 4 }), (UnitId(1009), MicroHexCoord { q: -4, r: 5 }), (UnitId(1090), MicroHexCoord { q: -7, r: 6 })]
+Project Echelon guide step 3 Journey(Assembled) tick=12 admitted=[(UnitId(1001), MicroHexCoord { q: -7, r: 3 }), (UnitId(1002), MicroHexCoord { q: -7, r: 4 }), (UnitId(1003), MicroHexCoord { q: -6, r: 3 }), (UnitId(1004), MicroHexCoord { q: -7, r: 8 }), (UnitId(1005), MicroHexCoord { q: -7, r: 7 }), (UnitId(1006), MicroHexCoord { q: -8, r: 8 }), (UnitId(1007), MicroHexCoord { q: -5, r: 6 }), (UnitId(1008), MicroHexCoord { q: -5, r: 4 }), (UnitId(1009), MicroHexCoord { q: -4, r: 5 }), (UnitId(1090), MicroHexCoord { q: -7, r: 6 })]
+Project Echelon observed all 4 stages at tick 58 for [(UnitId(1001), MicroHexCoord { q: -7, r: 3 }), (UnitId(1002), MicroHexCoord { q: -7, r: 4 }), (UnitId(1003), MicroHexCoord { q: -6, r: 3 }), (UnitId(1004), MicroHexCoord { q: -7, r: 8 }), (UnitId(1005), MicroHexCoord { q: -7, r: 7 }), (UnitId(1006), MicroHexCoord { q: -8, r: 8 }), (UnitId(1007), MicroHexCoord { q: -5, r: 6 }), (UnitId(1008), MicroHexCoord { q: -5, r: 4 }), (UnitId(1009), MicroHexCoord { q: -4, r: 5 }), (UnitId(1090), MicroHexCoord { q: -7, r: 6 })]
+Project Echelon guided redeploy-division smoke PASS
+
+final-guide-redeploy-front
+Project Echelon guide step 0 Journey(Mode) tick=600 admitted=[]
+Project Echelon toolbar: Redeploy clicked; selected inspector unit=None; inspector focus=Formation; formation=Some(FormationId(140))
+Project Echelon guide step 1 Journey(Send(MicroHexCoord { q: -7, r: 6 })) tick=600 admitted=[]
+Project Echelon guide step 2 Journey(Moving) tick=600 admitted=[(UnitId(1040), MicroHexCoord { q: -5, r: 6 }), (UnitId(1041), MicroHexCoord { q: -4, r: 5 }), (UnitId(1042), MicroHexCoord { q: -6, r: 7 }), (UnitId(1043), MicroHexCoord { q: -8, r: 7 }), (UnitId(1044), MicroHexCoord { q: -9, r: 8 }), (UnitId(1045), MicroHexCoord { q: -9, r: 7 }), (UnitId(1046), MicroHexCoord { q: -5, r: 4 }), (UnitId(1047), MicroHexCoord { q: -4, r: 3 }), (UnitId(1048), MicroHexCoord { q: -5, r: 3 }), (UnitId(1590), MicroHexCoord { q: -7, r: 6 })]
+Project Echelon guide step 3 Journey(HeldLine) tick=610 admitted=[(UnitId(1040), MicroHexCoord { q: -5, r: 6 }), (UnitId(1041), MicroHexCoord { q: -4, r: 5 }), (UnitId(1042), MicroHexCoord { q: -6, r: 7 }), (UnitId(1043), MicroHexCoord { q: -8, r: 7 }), (UnitId(1044), MicroHexCoord { q: -9, r: 8 }), (UnitId(1045), MicroHexCoord { q: -9, r: 7 }), (UnitId(1046), MicroHexCoord { q: -5, r: 4 }), (UnitId(1047), MicroHexCoord { q: -4, r: 3 }), (UnitId(1048), MicroHexCoord { q: -5, r: 3 }), (UnitId(1590), MicroHexCoord { q: -7, r: 6 })]
+Project Echelon observed all 4 stages at tick 650 for [(UnitId(1040), MicroHexCoord { q: -5, r: 6 }), (UnitId(1041), MicroHexCoord { q: -4, r: 5 }), (UnitId(1042), MicroHexCoord { q: -6, r: 7 }), (UnitId(1043), MicroHexCoord { q: -8, r: 7 }), (UnitId(1044), MicroHexCoord { q: -9, r: 8 }), (UnitId(1045), MicroHexCoord { q: -9, r: 7 }), (UnitId(1046), MicroHexCoord { q: -5, r: 4 }), (UnitId(1047), MicroHexCoord { q: -4, r: 3 }), (UnitId(1048), MicroHexCoord { q: -5, r: 3 }), (UnitId(1590), MicroHexCoord { q: -7, r: 6 })]
+Project Echelon guided redeploy-front smoke PASS
+
+final-guide-redeploy-group
+Project Echelon guide step 0 Journey(Mode) tick=0 admitted=[]
+Project Echelon toolbar: Redeploy clicked; selected inspector unit=None; inspector focus=Formation; formation=Some(FormationId(110))
+Project Echelon guide step 1 Journey(Send(MicroHexCoord { q: -7, r: 6 })) tick=0 admitted=[]
+Project Echelon guide step 2 Journey(Moving) tick=0 admitted=[(UnitId(1001), MicroHexCoord { q: -7, r: 3 }), (UnitId(1002), MicroHexCoord { q: -7, r: 4 }), (UnitId(1003), MicroHexCoord { q: -6, r: 3 }), (UnitId(1004), MicroHexCoord { q: -7, r: 8 }), (UnitId(1005), MicroHexCoord { q: -7, r: 7 }), (UnitId(1006), MicroHexCoord { q: -8, r: 8 }), (UnitId(1007), MicroHexCoord { q: -5, r: 6 }), (UnitId(1008), MicroHexCoord { q: -5, r: 5 }), (UnitId(1009), MicroHexCoord { q: -4, r: 5 }), (UnitId(1020), MicroHexCoord { q: -7, r: 5 }), (UnitId(1090), MicroHexCoord { q: -7, r: 6 })]
+Project Echelon guide step 3 Journey(LoanArrived) tick=10 admitted=[(UnitId(1001), MicroHexCoord { q: -7, r: 3 }), (UnitId(1002), MicroHexCoord { q: -7, r: 4 }), (UnitId(1003), MicroHexCoord { q: -6, r: 3 }), (UnitId(1004), MicroHexCoord { q: -7, r: 8 }), (UnitId(1005), MicroHexCoord { q: -7, r: 7 }), (UnitId(1006), MicroHexCoord { q: -8, r: 8 }), (UnitId(1007), MicroHexCoord { q: -5, r: 6 }), (UnitId(1008), MicroHexCoord { q: -5, r: 5 }), (UnitId(1009), MicroHexCoord { q: -4, r: 5 }), (UnitId(1020), MicroHexCoord { q: -7, r: 5 }), (UnitId(1090), MicroHexCoord { q: -7, r: 6 })]
+Project Echelon observed all 4 stages at tick 54 for [(UnitId(1001), MicroHexCoord { q: -7, r: 3 }), (UnitId(1002), MicroHexCoord { q: -7, r: 4 }), (UnitId(1003), MicroHexCoord { q: -6, r: 3 }), (UnitId(1004), MicroHexCoord { q: -7, r: 8 }), (UnitId(1005), MicroHexCoord { q: -7, r: 7 }), (UnitId(1006), MicroHexCoord { q: -8, r: 8 }), (UnitId(1007), MicroHexCoord { q: -5, r: 6 }), (UnitId(1008), MicroHexCoord { q: -5, r: 5 }), (UnitId(1009), MicroHexCoord { q: -4, r: 5 }), (UnitId(1020), MicroHexCoord { q: -7, r: 5 }), (UnitId(1090), MicroHexCoord { q: -7, r: 6 })]
+Project Echelon guided redeploy-group smoke PASS
+
+final-guide-redeploy-interrupt
+Project Echelon guide step 0 Select(UnitId(1002)) tick=0 admitted=[]
+Project Echelon guide step 1 Journey(Mode) tick=0 admitted=[]
+Project Echelon toolbar: Redeploy clicked; selected inspector unit=Some(UnitId(1002)); inspector focus=Unit; formation=None
+Project Echelon guide step 2 Journey(Send(MicroHexCoord { q: 0, r: 2 })) tick=0 admitted=[]
+Project Echelon guide step 3 Journey(Moving) tick=0 admitted=[(UnitId(1002), MicroHexCoord { q: 0, r: 2 })]
+Project Echelon guide step 4 Journey(Stopped) tick=10 admitted=[(UnitId(1002), MicroHexCoord { q: 0, r: 2 })]
+Project Echelon observed all 5 stages at tick 38 for [(UnitId(1002), MicroHexCoord { q: 0, r: 2 })]
+Project Echelon guided redeploy-interrupt smoke PASS
+
+final-guide-redeploy-recover
+Project Echelon guide step 0 Select(UnitId(1002)) tick=0 admitted=[]
+Project Echelon guide step 1 Journey(Mode) tick=0 admitted=[]
+Project Echelon toolbar: Redeploy clicked; selected inspector unit=Some(UnitId(1002)); inspector focus=Unit; formation=None
+Project Echelon guide step 2 Journey(Send(MicroHexCoord { q: -7, r: 6 })) tick=0 admitted=[]
+Project Echelon guide step 3 Journey(Moving) tick=0 admitted=[(UnitId(1002), MicroHexCoord { q: -7, r: 6 })]
+Project Echelon guide step 4 Journey(Assembled) tick=12 admitted=[(UnitId(1002), MicroHexCoord { q: -7, r: 6 })]
+Project Echelon guide step 5 Journey(Recovered) tick=47 admitted=[(UnitId(1002), MicroHexCoord { q: -7, r: 6 })]
+Project Echelon observed all 6 stages at tick 53 for [(UnitId(1002), MicroHexCoord { q: -7, r: 6 })]
+Project Echelon guided redeploy-recover smoke PASS
+
+final-guide-redeploy-redirect
+Project Echelon guide step 0 Journey(Mode) tick=0 admitted=[]
+Project Echelon toolbar: Redeploy clicked; selected inspector unit=None; inspector focus=Formation; formation=Some(FormationId(110))
+Project Echelon guide step 1 Journey(Send(MicroHexCoord { q: -7, r: 6 })) tick=0 admitted=[]
+Project Echelon guide step 2 Journey(Moving) tick=0 admitted=[(UnitId(1001), MicroHexCoord { q: -7, r: 3 }), (UnitId(1002), MicroHexCoord { q: -7, r: 4 }), (UnitId(1003), MicroHexCoord { q: -6, r: 3 }), (UnitId(1004), MicroHexCoord { q: -7, r: 8 }), (UnitId(1005), MicroHexCoord { q: -7, r: 7 }), (UnitId(1006), MicroHexCoord { q: -8, r: 8 }), (UnitId(1007), MicroHexCoord { q: -5, r: 6 }), (UnitId(1008), MicroHexCoord { q: -5, r: 4 }), (UnitId(1009), MicroHexCoord { q: -4, r: 5 }), (UnitId(1090), MicroHexCoord { q: -7, r: 6 })]
+Project Echelon guide step 3 Journey(Redirect) tick=18 admitted=[(UnitId(1001), MicroHexCoord { q: -7, r: 3 }), (UnitId(1002), MicroHexCoord { q: -7, r: 4 }), (UnitId(1003), MicroHexCoord { q: -6, r: 3 }), (UnitId(1004), MicroHexCoord { q: -7, r: 8 }), (UnitId(1005), MicroHexCoord { q: -7, r: 7 }), (UnitId(1006), MicroHexCoord { q: -8, r: 8 }), (UnitId(1007), MicroHexCoord { q: -5, r: 6 }), (UnitId(1008), MicroHexCoord { q: -5, r: 4 }), (UnitId(1009), MicroHexCoord { q: -4, r: 5 }), (UnitId(1090), MicroHexCoord { q: -7, r: 6 })]
+Project Echelon guide step 4 Journey(Assembled) tick=22 admitted=[(UnitId(1001), MicroHexCoord { q: -5, r: -9 }), (UnitId(1002), MicroHexCoord { q: -4, r: -9 }), (UnitId(1003), MicroHexCoord { q: -4, r: -10 }), (UnitId(1004), MicroHexCoord { q: -5, r: -6 }), (UnitId(1005), MicroHexCoord { q: -5, r: -5 }), (UnitId(1006), MicroHexCoord { q: -7, r: -5 }), (UnitId(1007), MicroHexCoord { q: -3, r: -7 }), (UnitId(1008), MicroHexCoord { q: -2, r: -7 }), (UnitId(1009), MicroHexCoord { q: -2, r: -8 }), (UnitId(1090), MicroHexCoord { q: -5, r: -7 })]
+Project Echelon observed all 5 stages at tick 91 for [(UnitId(1001), MicroHexCoord { q: -5, r: -9 }), (UnitId(1002), MicroHexCoord { q: -4, r: -9 }), (UnitId(1003), MicroHexCoord { q: -4, r: -10 }), (UnitId(1004), MicroHexCoord { q: -5, r: -6 }), (UnitId(1005), MicroHexCoord { q: -5, r: -5 }), (UnitId(1006), MicroHexCoord { q: -7, r: -5 }), (UnitId(1007), MicroHexCoord { q: -3, r: -7 }), (UnitId(1008), MicroHexCoord { q: -2, r: -7 }), (UnitId(1009), MicroHexCoord { q: -2, r: -8 }), (UnitId(1090), MicroHexCoord { q: -5, r: -7 })]
+Project Echelon guided redeploy-redirect smoke PASS
+
+final-A-redeploy
+Project Echelon gate assigned=false passive=false side=SideA owner=110 hq=1090 target=MicroHexCoord { q: -13, r: 7 }
+Project Echelon toolbar: Redeploy clicked; selected inspector unit=None; inspector focus=Formation; formation=Some(FormationId(110))
+Project Echelon Target physical client pixels=Some(Vec2(960.00024, 467.00015))
+Project Echelon transport admission [UnitId(1001), UnitId(1002), UnitId(1003), UnitId(1004), UnitId(1005), UnitId(1006), UnitId(1007), UnitId(1008), UnitId(1009), UnitId(1090)] target=MicroHexCoord { q: -13, r: 7 }
+Project Echelon reassembled tick=75 members=10
+Project Echelon manual hold tick=123 HQ=1090 side=SideA
+Project Echelon HandBack phase=8 pointer=Vec2(588.0, 877.0) press=true release=false
+Project Echelon toolbar: Resume plan clicked; selected inspector unit=None; inspector focus=Formation; formation=Some(FormationId(110))
+Project Echelon HandBack phase=9 pointer=Vec2(588.0, 877.0) press=false release=true
+Project Echelon gate PASS
+
+final-B-redeploy
+Project Echelon gate assigned=false passive=false side=SideB owner=210 hq=2090 target=MicroHexCoord { q: 13, r: -7 }
+Project Echelon toolbar: Redeploy clicked; selected inspector unit=None; inspector focus=Formation; formation=Some(FormationId(210))
+Project Echelon Target physical client pixels=Some(Vec2(960.00024, 467.00015))
+Project Echelon transport admission [UnitId(2001), UnitId(2002), UnitId(2003), UnitId(2004), UnitId(2005), UnitId(2006), UnitId(2007), UnitId(2008), UnitId(2009), UnitId(2090)] target=MicroHexCoord { q: 13, r: -7 }
+Project Echelon reassembled tick=48 members=10
+Project Echelon manual hold tick=96 HQ=2090 side=SideB
+Project Echelon HandBack phase=8 pointer=Vec2(588.0, 877.0) press=true release=false
+Project Echelon toolbar: Resume plan clicked; selected inspector unit=None; inspector focus=Formation; formation=Some(FormationId(210))
+Project Echelon HandBack phase=9 pointer=Vec2(588.0, 877.0) press=false release=true
+Project Echelon gate PASS
+
+final-wheelA
+Project Echelon wheel levels=["Auto - Tactical", "Auto - Regiment", "Auto - Division", "Auto - Corps", "Auto - Regional", "Auto - Corps", "Auto - Division", "Auto - Regiment", "Auto - Tactical"] authority and selection preserved
+
+final-wheelB
+Project Echelon wheel levels=["Auto - Tactical", "Auto - Regiment", "Auto - Division", "Auto - Corps", "Auto - Regional", "Auto - Corps", "Auto - Division", "Auto - Regiment", "Auto - Tactical"] authority and selection preserved
+
+final-italy
+Project Echelon overview capture: 01-close-auto
+Project Echelon overview capture: 02-dense-overview-auto
+Project Echelon overview capture: 03-local-breakdown
+Project Echelon overview capture: 04-terrain-only
+Project Echelon overview capture: 05-close-restored
+Project Echelon overview capture: PASS automatic close/overview/close, idle cache, terrain-only, unchanged authoritative state and empty command queue
+
+desktop
+Project Echelon gate assigned=false passive=true side=SideA owner=110 hq=1090 target=MicroHexCoord { q: -13, r: 7 }
+gate timed out: Hq
+
+desktop2
+Project Echelon gate assigned=false passive=true side=SideA owner=110 hq=1090 target=MicroHexCoord { q: -13, r: 7 }
+gate timed out: Hq
+
+SHA-256 of the complete per-tick authority digest files, identical in the two builds
+uncommanded e8bb9202e8d1ebacc73ed397489bfc090980cacb3206bc821a7cb5dfb3973e42
+hold c2b10dd6c879474bf4f6539ecf293e98ff6ddf2e0478c135e6ee6e029a26d708
+capture-and-hold 345806415df6e56434a4e51eadba8991dceec1b6c7346996db8e642302fcdf42
+
+Legacy checkpoint
+{
+  "authority_trace": [],
+  "checkpoint_authority_bytes": 1665391,
+  "checkpoint_read_from_existing_file": true,
+  "checkpoint_save_bytes": 1665665,
+  "exact_continuation_ticks": 256,
+  "final_authority_digest": "de5e470fb15af00b1ef6bd2d332c21909a817f7e4946b56deffba9df96e6496d",
+  "friendly_adjacent_movement_and_capacity_checked": true,
+  "tick": 24
+}
+Arrivals f03eb487539f3d26eb86848b6562e6ca0388e3cba5de9a2fba64cd2fcfd0c387
