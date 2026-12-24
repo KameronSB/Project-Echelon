@@ -42,6 +42,7 @@ mod presentation_probe;
 #[cfg(test)]
 mod presentation_regression;
 mod product;
+mod rail_ui;
 mod reachability;
 mod readiness;
 mod relocation;
@@ -121,6 +122,7 @@ fn main() {
         .add_plugins(command_cards::CorpsCommandCardsPlugin)
         .add_plugins(command_tray::CommandTrayPlugin)
         .add_plugins(relocation::RelocationPlugin)
+        .add_plugins(rail_ui::RailUiPlugin)
         .add_plugins(battle_groups::BattleGroupsPlugin)
         .add_plugins(counter_style::CounterStylePlugin)
         .add_plugins(counter_ui_probe::CounterUiProbePlugin)

@@ -1038,6 +1038,13 @@ fn selected_unit_readout(
     let Some(unit) = unit else {
         return "Selected unit: none\nFaction: --\nMicro hex: --".to_owned();
     };
+    if unit.is_in_rail_transit() {
+        return format!(
+            "Selected unit: {}\nSelected count: {count}\nFaction: {}\nAboard rail transport",
+            unit.technical_label(),
+            selection_faction.unwrap_or(unit.faction())
+        );
+    }
     let position = unit.position();
     format!(
         "Selected unit: {}\nSelected count: {count}\nFaction: {}\nMicro hex: q={}, r={}",
@@ -1061,6 +1068,18 @@ pub(crate) fn bounded_unit_label(label: &str, limit: usize) -> String {
 }
 
 pub(crate) fn unit_activity(unit: &Unit, state: &GameState) -> &'static str {
+    if let Some(ticket) = state.rail_transport(unit.id()) {
+        use ech_sim::RailPhase::*;
+        return match ticket.phase {
+            _ if ticket.waiting.is_some() => "Rail wait",
+            Assembly => "To station",
+            Queued => "Queued",
+            Loading => "Loading",
+            Transit => "In transit",
+            Unloading => "Unloading",
+            Reassembly => "Reassembling",
+        };
+    }
     if unit.disposition() == ech_sim::UnitDisposition::Defeated {
         "Defeated"
     } else {

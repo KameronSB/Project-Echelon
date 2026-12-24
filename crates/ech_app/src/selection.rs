@@ -383,6 +383,15 @@ impl MapSelection {
         self.selected = coordinate;
     }
 
+    pub(crate) fn passengers_only(&self, simulation: &SimulationResource) -> bool {
+        !self.units.is_empty()
+            && simulation.state().rail_transport_stats().transit > 0
+            && self
+                .units
+                .iter()
+                .all(|id| simulation.unit(id).is_some_and(Unit::is_in_rail_transit))
+    }
+
     #[cfg(test)]
     pub(crate) fn set_hovered(&mut self, coordinate: Option<MicroHexCoord>) {
         self.hovered = coordinate;
@@ -2545,6 +2554,17 @@ fn resolve_pointer_selection(
     mut clicks: Local<CounterClickTracker>,
     mut captured: Local<CapturedSelection>,
 ) {
+    // Keep the stable recipient and inspector through embarkation. Its last
+    // physical location no longer owns a selected tile or a stack tray.
+    if selection.selected.is_some()
+        && simulation.is_changed()
+        && selection
+            .single_selected_unit()
+            .and_then(|id| simulation.unit(id))
+            .is_some_and(Unit::is_in_rail_transit)
+    {
+        selection.selected = None;
+    }
     if ui_scale.captured()
         || ui_scale.rapid.as_deref().is_some_and(|frame| {
             frame.cancel_drag || (frame.drag_origin.is_some() && drag.start.is_none())
@@ -2830,8 +2850,28 @@ struct FormationMoveRouting<'w> {
 #[derive(Clone)]
 struct PendingFormationMove {
     click: FormationMoveClick,
+    rail_units: Option<Vec<UnitId>>,
     revision: u64,
     cursor: Vec2,
+}
+
+impl PendingFormationMove {
+    fn submit(
+        self,
+        routing: &mut FormationMoveRouting,
+        queue: &mut CommandQueue,
+        feedback: &mut ContextualOrderFeedback,
+    ) {
+        if let Some(unit_ids) = self.rail_units {
+            feedback.set(format!("Rail request queued for {} units.", unit_ids.len()));
+            queue.push(GameCommand::RailRedeploy {
+                unit_ids,
+                target: self.click.destination,
+            });
+        } else if let Some(request) = routing.direct.as_deref_mut() {
+            request.0 = Some(self.click);
+        }
+    }
 }
 
 /// Let a right-button map order pass through a decorative counter face.
@@ -2899,7 +2939,32 @@ fn queue_movement_commands(
         && formations.inspector.as_deref().is_some_and(|inspector| {
             inspector.focus() == crate::operational_ui::InspectorFocus::Formation
         });
-    if pending.is_some() || (formation_context && mouse.just_pressed(MouseButton::Right)) {
+    let rail = mode == crate::toolbar::ActiveMapTool::Rail;
+    if !rail
+        && !blocked
+        && !hierarchy_gesture
+        && (mouse.just_pressed(MouseButton::Right) || keyboard.just_pressed(KeyCode::KeyH))
+        && matches!(
+            mode,
+            crate::toolbar::ActiveMapTool::None
+                | crate::toolbar::ActiveMapTool::Attack
+                | crate::toolbar::ActiveMapTool::Move
+        )
+        && !formations
+            .selection
+            .as_deref()
+            .is_some_and(|ids| selection.explicit_mixed(ids))
+        && simulation
+            .as_deref()
+            .is_some_and(|sim| selection.passengers_only(sim))
+    {
+        *pending = None;
+        feedback
+            .set("Travellers are aboard. Choose Rail to redirect or Stop rail to unload safely.");
+        return;
+    }
+    if pending.is_some() || ((rail || formation_context) && mouse.just_pressed(MouseButton::Right))
+    {
         let candidate = (|| {
             if blocked
                 || modifiers.control
@@ -2922,14 +2987,29 @@ fn queue_movement_commands(
             {
                 return None;
             }
-            let selected = formations.selection.as_deref()?;
-            let formations = direct_march_sources(
-                &selection,
-                selected,
-                formations.inspector.as_deref()?,
-                order_mode.as_deref(),
-                simulation.as_deref()?,
-            )?;
+            let selected = formations.selection.as_deref();
+            let simulation = simulation.as_deref()?;
+            let (formations, rail_units) = if rail {
+                if modifiers.shift || (selection.units.is_empty() && !formation_context) {
+                    return None;
+                }
+                let ids = crate::rail_ui::recipients(simulation.state(), &selection, selected);
+                if ids.is_empty() {
+                    return None;
+                }
+                (Vec::new(), Some(ids))
+            } else {
+                (
+                    direct_march_sources(
+                        &selection,
+                        selected?,
+                        formations.inspector.as_deref()?,
+                        order_mode.as_deref(),
+                        simulation,
+                    )?,
+                    None,
+                )
+            };
             let cursor = windows.single().ok()?.cursor_position()?;
             Some(PendingFormationMove {
                 click: FormationMoveClick {
@@ -2937,7 +3017,8 @@ fn queue_movement_commands(
                     destination: selection.hovered?,
                     append: modifiers.shift,
                 },
-                revision: selected.revision(),
+                rail_units,
+                revision: selected.map_or(0, crate::operational_ui::FormationSelection::revision),
                 cursor,
             })
         })();
@@ -2948,14 +3029,15 @@ fn queue_movement_commands(
                 && let Some(end) = candidate
             {
                 *pending = None;
-                if let Some(request) = formations.direct.as_deref_mut() {
-                    request.0 = Some(end.click);
-                }
+                end.submit(&mut formations, &mut queue, &mut feedback);
                 return;
             }
             *pending = candidate;
             if pending.is_none() && !blocked && !hierarchy_gesture {
                 match mode {
+                    crate::toolbar::ActiveMapTool::Rail => {
+                        feedback.set("Select a unit or command, then right-click friendly ground without modifiers.");
+                    }
                     crate::toolbar::ActiveMapTool::None => {
                         feedback.set(
                             "Select eligible whole formations and right-click a loaded map cell.",
@@ -2974,13 +3056,12 @@ fn queue_movement_commands(
         };
         if let Some(end) = candidate
             && end.click == press.click
+            && end.rail_units == press.rail_units
             && end.revision == press.revision
             && end.cursor.distance(press.cursor) <= DRAG_THRESHOLD * ui_scale.scale()
         {
             if mouse.just_released(MouseButton::Right) {
-                if let Some(request) = formations.direct.as_deref_mut() {
-                    request.0 = Some(press.click);
-                }
+                press.submit(&mut formations, &mut queue, &mut feedback);
             } else if mouse.pressed(MouseButton::Right) {
                 *pending = Some(press);
             }
@@ -3015,7 +3096,8 @@ fn queue_movement_commands(
             }
             let append = modifiers.shift;
             match mode {
-                crate::toolbar::ActiveMapTool::ObjectivePick
+                crate::toolbar::ActiveMapTool::Rail
+                | crate::toolbar::ActiveMapTool::ObjectivePick
                 | crate::toolbar::ActiveMapTool::OffensiveDraw
                 | crate::toolbar::ActiveMapTool::OffensiveEdit
                 | crate::toolbar::ActiveMapTool::FallbackDraw
@@ -3658,6 +3740,11 @@ mod tests {
         app.world_mut()
             .resource_mut::<ButtonInput<MouseButton>>()
             .press(MouseButton::Right);
+        if tool == crate::toolbar::ActiveMapTool::Rail {
+            app.world_mut()
+                .resource_mut::<ButtonInput<MouseButton>>()
+                .release(MouseButton::Right);
+        }
         app.update();
         app.world_mut().resource_mut::<CommandQueue>().drain()
     }
@@ -4221,6 +4308,7 @@ mod tests {
             Counter,
             ChangedSelection,
             Tool(ActiveMapTool::Attack),
+            Tool(ActiveMapTool::Rail),
             Tool(ActiveMapTool::FrontLineDraw),
         ] {
             let tool = match gesture {
@@ -4353,6 +4441,17 @@ mod tests {
                     append: gesture == Append,
                 });
             assert_eq!(app.world().resource::<DirectFormationMove>().0, expected);
+            let queued = app.world_mut().resource_mut::<CommandQueue>().drain();
+            if tool == ActiveMapTool::Rail {
+                let ids = before.player_order_units(formation);
+                assert!(!ids.is_empty());
+                assert!(
+                    matches!(queued.as_slice(), [GameCommand::RailRedeploy { unit_ids, target: cell }]
+                    if unit_ids == &ids && *cell == target)
+                );
+            } else {
+                assert!(queued.is_empty());
+            }
             if expected.is_some() {
                 assert_eq!(
                     app.world().resource::<FormationSelection>().selected(),
@@ -5398,6 +5497,7 @@ mod tests {
     fn none_is_contextual_while_explicit_tools_keep_their_command_kind() {
         for tool in [
             crate::toolbar::ActiveMapTool::None,
+            crate::toolbar::ActiveMapTool::Rail,
             crate::toolbar::ActiveMapTool::Move,
             crate::toolbar::ActiveMapTool::Attack,
             crate::toolbar::ActiveMapTool::FrontLineDraw,
@@ -5413,6 +5513,11 @@ mod tests {
             );
             let commands = right_click_commands_for_tool(tool);
             match tool {
+                crate::toolbar::ActiveMapTool::Rail => assert!(matches!(
+                    commands.as_slice(),
+                    [GameCommand::RailRedeploy { unit_ids, target }]
+                        if unit_ids == &[UnitId::new(1)] && *target == MicroHexCoord::new(2, 0)
+                )),
                 crate::toolbar::ActiveMapTool::ObjectivePick
                 | crate::toolbar::ActiveMapTool::OffensiveDraw
                 | crate::toolbar::ActiveMapTool::OffensiveEdit
@@ -5443,6 +5548,32 @@ mod tests {
                             && *target == MicroHexCoord::new(2, 0)
                 )),
             }
+        }
+    }
+
+    #[test]
+    fn rail_gesture_never_replaces_assignments_or_leaks_into_normal_orders() {
+        for (modifier, blocked) in [
+            (Some(KeyCode::ControlLeft), false),
+            (Some(KeyCode::ShiftRight), false),
+            (Some(KeyCode::AltLeft), false),
+            (None, true),
+        ] {
+            let mut selection = MapSelection {
+                hovered: Some(MicroHexCoord::new(2, 0)),
+                ..default()
+            };
+            selection.select_unit(UnitId::new(1), FactionId::SideA, false);
+            assert!(
+                queued_right_click_commands(
+                    selection,
+                    simulation(),
+                    crate::toolbar::ActiveMapTool::Rail,
+                    modifier,
+                    blocked
+                )
+                .is_empty()
+            );
         }
     }
 

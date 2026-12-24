@@ -153,6 +153,20 @@ enum Partition {
 }
 
 impl Occupant {
+    fn note_denominator_change(self, state: &GameState, owners: &mut BTreeSet<FormationId>) {
+        if let Some(bn) = self.battalion {
+            let command = bn
+                .division
+                .and_then(|id| strategic_command(state, id, self.region.faction))
+                .map(|f| f.id());
+            owners.extend(
+                [command, bn.corps, bn.division, bn.regiment]
+                    .into_iter()
+                    .flatten(),
+            );
+        }
+    }
+
     fn partitions(self) -> impl Iterator<Item = Partition> {
         std::iter::once(Partition::Region(self.region)).chain(
             self.battalion
@@ -286,7 +300,6 @@ impl MacroUnitCache {
         self.summaries.clear();
         self.local_formations.clear();
         self.anchors.clear();
-        let oob = state.oob();
         for unit in state.units() {
             self.source_visits += 1;
             if !visibility.permits(unit.faction())
@@ -298,36 +311,7 @@ impl MacroUnitCache {
             let Some(&macro_id) = self.membership.get(&unit.position()) else {
                 continue;
             };
-            let faction = unit.faction();
-            let battalion = (unit.role() == UnitRole::Battalion).then(|| {
-                let mut cursor = oob.battalion_formation_for_unit(unit.id());
-                let mut corps = None;
-                for _ in 0..oob.formations().len() {
-                    let Some(record) = cursor else {
-                        break;
-                    };
-                    if !record.is_active() || record.faction() != faction {
-                        break;
-                    }
-                    if record.kind() == FormationKind::ArmyCorps {
-                        corps = Some(record.id());
-                    }
-                    *self.index.totals.entry((faction, record.id())).or_default() += 1;
-                    cursor = oob.effective_parent(record.id(), state.clock().elapsed());
-                }
-                let division = formation_group(state, unit.id());
-                Battalion {
-                    profile: unit.combat_profile_id(),
-                    regiment: local_formation_group(state, unit.id()),
-                    division,
-                    corps: corps.or(division),
-                }
-            });
-            let occupant = Occupant {
-                coordinate: unit.position(),
-                region: MacroKey { macro_id, faction },
-                battalion,
-            };
+            let occupant = self.index_occupant(state, unit, macro_id, true);
             self.index.occupants.insert(unit.id(), occupant);
             for key in occupant.partitions() {
                 self.index
@@ -344,8 +328,57 @@ impl MacroUnitCache {
         }
     }
 
+    /// Update totals along exactly the same effective chain for full builds,
+    /// physical departures and returns. Membership changes require a full build.
+    fn index_occupant(
+        &mut self,
+        state: &GameState,
+        unit: &ech_sim::Unit,
+        macro_id: MacroId,
+        adding: bool,
+    ) -> Occupant {
+        let oob = state.oob();
+        let faction = unit.faction();
+        let battalion = (unit.role() == UnitRole::Battalion).then(|| {
+            let mut cursor = oob.battalion_formation_for_unit(unit.id());
+            let mut corps = None;
+            for _ in 0..oob.formations().len() {
+                let Some(record) = cursor else {
+                    break;
+                };
+                if !record.is_active() || record.faction() != faction {
+                    break;
+                }
+                if record.kind() == FormationKind::ArmyCorps {
+                    corps = Some(record.id());
+                }
+                let key = (faction, record.id());
+                if adding {
+                    *self.index.totals.entry(key).or_default() += 1;
+                } else if let Some(total) = self.index.totals.get_mut(&key) {
+                    *total -= 1;
+                    if *total == 0 {
+                        self.index.totals.remove(&key);
+                    }
+                }
+                cursor = oob.effective_parent(record.id(), state.clock().elapsed());
+            }
+            let division = formation_group(state, unit.id());
+            Battalion {
+                profile: unit.combat_profile_id(),
+                regiment: local_formation_group(state, unit.id()),
+                division,
+                corps: corps.or(division),
+            }
+        });
+        Occupant {
+            coordinate: unit.position(),
+            region: MacroKey { macro_id, faction },
+            battalion,
+        }
+    }
+
     /// Only an occupancy change with a focused change set can use this path.
-    /// Insertion, removal or an unknown source requires a full denominator pass.
     fn refresh_moves(
         &mut self,
         state: &GameState,
@@ -353,6 +386,7 @@ impl MacroUnitCache {
         changed: &BTreeSet<UnitId>,
     ) -> bool {
         let mut dirty = BTreeSet::new();
+        let mut denominators = BTreeSet::new();
         for &id in changed {
             self.source_visits += 1;
             let current = state.unit(id).filter(|u| {
@@ -363,6 +397,41 @@ impl MacroUnitCache {
             let cached = self.index.occupants.get_mut(&id);
             let (unit, old) = match (current, cached) {
                 (None, None) => continue,
+                (None, Some(old)) => {
+                    let Some(unit) = state.unit(id).filter(|u| u.is_in_rail_transit()) else {
+                        return false;
+                    };
+                    let prior = *old;
+                    self.index_occupant(state, unit, prior.region.macro_id, false);
+                    self.index.occupants.remove(&id);
+                    for key in prior.partitions() {
+                        let Some(rows) = self.index.partitions.get_mut(&key) else {
+                            return false;
+                        };
+                        rows.members.remove(&id);
+                        dirty.insert(key);
+                    }
+                    prior.note_denominator_change(state, &mut denominators);
+                    continue;
+                }
+                (Some(unit), None) if !state.railway().is_empty() => {
+                    let Some(&macro_id) = self.membership.get(&unit.position()) else {
+                        return false;
+                    };
+                    let occupant = self.index_occupant(state, unit, macro_id, true);
+                    self.index.occupants.insert(id, occupant);
+                    for key in occupant.partitions() {
+                        self.index
+                            .partitions
+                            .entry(key)
+                            .or_default()
+                            .members
+                            .insert(id);
+                        dirty.insert(key);
+                    }
+                    occupant.note_denominator_change(state, &mut denominators);
+                    continue;
+                }
                 (Some(unit), Some(old)) if old.region.faction == unit.faction() => (unit, old),
                 _ => return false,
             };
@@ -396,6 +465,15 @@ impl MacroUnitCache {
                 dirty.insert(to);
             }
             *old = next;
+        }
+        // A split formation can also publish fractions away from the station.
+        // Visit each affected command once, independent of camera or batch size.
+        for formation in denominators {
+            for id in state.player_order_units(formation) {
+                if let Some(member) = self.index.occupants.get(&id) {
+                    dirty.extend(member.partitions());
+                }
+            }
         }
         // The first stable member of a presence may move into a partition
         // that sorts before its old one. Retract all old rows before publishing.
@@ -1496,6 +1574,58 @@ mod tests {
                 .sum::<usize>(),
             state.map().len()
         );
+    }
+
+    #[test]
+    fn macro_rail_boarding_and_return_reconcile_with_all_zoom_tiers() {
+        let (mut state, imported) = fixture();
+        state.install_free_play_railway().unwrap();
+        let id = UnitId::new(1001);
+        let mut cache = MacroUnitCache::default();
+        let visibility = CombatVisibilityPolicy::default();
+        cache.refresh(&state, Some(&imported), visibility);
+        let command = GameCommand::RailRedeploy {
+            unit_ids: vec![id],
+            target: MicroHexCoord::new(-4, 8),
+        };
+        let result = state.apply_command(&command);
+        assert!(state.rail_transport(id).is_some(), "{result:?}");
+        let mut previous = true;
+        let mut transitions = 0;
+        for _ in 0..160 {
+            let tick = state.advance_one_tick_detailed();
+            let ids = tick
+                .changed_units()
+                .iter()
+                .copied()
+                .collect::<BTreeSet<_>>();
+            let visits = cache.source_visits;
+            cache.refresh_changed(&state, Some(&imported), visibility, Some(&ids));
+            let present = state.unit(id).unwrap().is_on_map();
+            if previous == present {
+                continue;
+            }
+            transitions += 1;
+            previous = present;
+            assert!(ids.contains(&id));
+            eprintln!(
+                "Rail presence={present} source visits={} touched={}",
+                cache.source_visits - visits,
+                ids.len()
+            );
+            assert_eq!(cache.source_visits - visits, ids.len() as u64);
+            let mut fresh = MacroUnitCache::default();
+            fresh.refresh(&state, Some(&imported), visibility);
+            assert_eq!(cache.index.totals, fresh.index.totals);
+            assert_eq!(cache.index.higher, fresh.index.higher);
+            assert_eq!(cache.anchors, fresh.anchors);
+            assert_eq!(cache.summaries, fresh.summaries);
+            assert_eq!(cache.local_formations, fresh.local_formations);
+            if transitions == 2 {
+                break;
+            }
+        }
+        assert_eq!(transitions, 2);
     }
 
     #[test]

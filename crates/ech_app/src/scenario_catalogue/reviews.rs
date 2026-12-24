@@ -192,6 +192,16 @@ pub(crate) const REVIEWS: &[Review] = &[
         MarchReview::DirectDivision,
     ),
     Review::march(
+        "rail-division",
+        "Send the 1st Division by rail",
+        MarchReview::DirectDivision,
+    ),
+    Review::march(
+        "rail-stop",
+        "Cancel a railway departure",
+        MarchReview::DirectDivision,
+    ),
+    Review::march(
         "march-brigade",
         "Move a Brigade",
         MarchReview::DirectBrigade,
@@ -577,6 +587,22 @@ impl Review {
                 "Physical HQ alone selected.",
                 "Right-click nearby friendly ground. Then double-click HQ.",
                 "First move is for the HQ alone. Double-click selects its command.",
+                2,
+            ),
+            "rail-division" => (
+                Essential,
+                "Strategic Transportation V1",
+                "Country A's 1st Division is ready. Gold squares mark stations on an authored training network.",
+                "Select Rail. Right-click South Fields (-4, 8), then resume. Watch the units board in groups.",
+                "The passengers leave the map and reassemble near South Fields. Resume plan releases the hold.",
+                3,
+            ),
+            "rail-stop" => (
+                Essential,
+                "Strategic Transportation V1",
+                "1st Division is selected in the paused sandbox.",
+                "Select Rail and right-click South Fields (-4, 8). Choose Stop rail before unpausing.",
+                "The order ends without boarding. Travellers already in transit would need to unload safely.",
                 2,
             ),
             "march-direct" => (
@@ -1227,6 +1253,7 @@ mod tests {
                     !review.key.starts_with("ux-")
                         && !review.key.starts_with("tactical-")
                         && !review.key.starts_with("v12-")
+                        && !review.key.starts_with("rail-")
                 })
                 .copied()
                 .map(|review| {

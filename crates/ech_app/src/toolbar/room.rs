@@ -36,7 +36,12 @@ pub(crate) fn room_size(world: &World) -> (f32, f32, f32) {
         ToolbarContext::OffensivePlan => 797.,
         _ => 640.,
     };
-    (minimum, 75., 118.)
+    let measured = world
+        .get_resource::<ToolbarUiCache>()
+        .and_then(|cache| cache.rail_strip_width)
+        .filter(|(subject, _)| *subject == context)
+        .map_or(0., |(_, width)| width);
+    (f32::max(minimum, measured), 75., 118.)
 }
 
 #[derive(Default, Resource)]
@@ -160,6 +165,8 @@ impl A {
             Self::FrontLine => 76.,
             Self::SelectParent => 58.,
             Self::ResumePlan => 92.,
+            Self::Rail => 34.,
+            Self::CancelRail => 55.,
             Self::OffensiveLine => 70.,
             Self::Defence => 65.,
             Self::AddObjective => 59.,
@@ -185,6 +192,8 @@ impl A {
 }
 
 const STRIP: &[A] = &[
+    A::Rail,
+    A::CancelRail,
     A::Move,
     A::Attack,
     A::Halt,

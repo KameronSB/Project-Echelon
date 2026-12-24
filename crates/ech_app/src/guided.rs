@@ -24,6 +24,7 @@ const FIRST: FormationId = FormationId::new(110);
 const SECOND: FormationId = FormationId::new(130);
 const THIRD: FormationId = FormationId::new(140);
 const MARCH: Cell = Cell::new(-7, 6);
+const SOUTH_FIELDS: Cell = Cell::new(-4, 8);
 const DEFENDED: Cell = Cell::new(1, 2);
 const ASSIGNED: Cell = Cell::new(1, 1);
 const BROAD: Cell = Cell::new(2, 5);
@@ -39,6 +40,10 @@ enum Goal {
     Select(UnitId),
     Box,
     Command(FormationId),
+    ArmRail,
+    Dispatch,
+    Disembark,
+    CancelRail,
     Order(FormationId, Cell),
     Occupy(FormationId, Cell),
     Draw,
@@ -62,6 +67,50 @@ struct Step(Goal, &'static str, &'static str);
 fn lesson(key: &str) -> &'static [Step] {
     use Goal::*;
     match key {
+        "rail-division" => &[
+            Step(
+                Select(HQ),
+                "Pick the HQ",
+                "Click the 1st Division HQ once. The HQ alone would travel if you gave an order now.",
+            ),
+            Step(
+                Parent,
+                "Select the whole Division",
+                "Choose Parent to include the current command roster. Check the number of Battalions.",
+            ),
+            Step(
+                ArmRail,
+                "Switch to rail",
+                "Choose Rail. The gold squares mark stations on this training network. Hover one to see how much space remains.",
+            ),
+            Step(
+                Dispatch,
+                "Send the Division",
+                "Choose Find, then right-click South Fields (-4, 8). Check the chosen stations and journey estimate while paused.",
+            ),
+            Step(
+                Disembark,
+                "Follow the passengers",
+                "Press Space to run. Travellers march to the station and board in groups. Watch for arrival and the manual hold. Resume plan releases it.",
+            ),
+        ],
+        "rail-stop" => &[
+            Step(
+                ArmRail,
+                "Stay paused",
+                "With 1st Division selected, choose Rail. Ordinary right-click movement returns when you switch Rail off.",
+            ),
+            Step(
+                Dispatch,
+                "Book a departure",
+                "Choose Find, then right-click South Fields (-4, 8). Leave the clock paused.",
+            ),
+            Step(
+                CancelRail,
+                "Stop before boarding",
+                "Choose Stop rail. A later cancellation must wait for a safe place to unload passengers already aboard.",
+            ),
+        ],
         "march-direct" => &[
             Step(
                 Select(HQ),
@@ -239,6 +288,7 @@ pub(super) struct Guide {
     shown: Option<(usize, bool)>,
     box_revision: u64,
     order_revision: u64,
+    rail_revision: u64,
     admitted: Vec<UnitId>,
     owner: Option<FormationId>,
     transfer: Option<(FormationId, ech_sim::RelocationPlanId)>,
@@ -304,6 +354,11 @@ impl Guide {
             };
         let outcome = world.resource::<CommandOutcome>();
         if reached {
+            if goal == Goal::Dispatch
+                && let Some(receipt) = &outcome.rail_receipt
+            {
+                self.admitted.clone_from(&receipt.accepted);
+            }
             if let Goal::Order(..) = goal
                 && let Some(group) = &outcome.player_order
             {
@@ -314,6 +369,7 @@ impl Guide {
             self.box_revision = world.resource::<MapSelection>().box_revision();
         }
         self.order_revision = outcome.player_order_revision;
+        self.rail_revision = outcome.rail_revision;
     }
 
     fn reached(&self, world: &World, goal: Goal) -> bool {
@@ -349,6 +405,63 @@ impl Guide {
             Select(id) => map.single_selected_unit() == Some(id) && formations.is_empty(),
             Box => map.box_revision() != self.box_revision && map.units().len() >= 2,
             Command(id) => formations.iter().eq([id]) && map.units().is_empty(),
+            ArmRail => {
+                formations.iter().eq([FIRST])
+                    && map.units().is_empty()
+                    && world
+                        .get_resource::<crate::toolbar::ActiveMapTool>()
+                        .is_some_and(|mode| *mode == crate::toolbar::ActiveMapTool::Rail)
+            }
+            Dispatch => {
+                let outcome = world.resource::<CommandOutcome>();
+                if outcome.rail_revision <= self.rail_revision
+                    || outcome.rail_target != Some(SOUTH_FIELDS)
+                    || !formations.iter().eq([FIRST])
+                    || !map.units().is_empty()
+                {
+                    return false;
+                }
+                let Some(receipt) = &outcome.rail_receipt else {
+                    return false;
+                };
+                let roster = state.rail_order_units(FIRST);
+                !receipt.accepted.is_empty()
+                    && receipt.accepted.len() + receipt.excluded.len() == roster.len()
+                    && receipt.excluded.iter().all(|(id, _)| roster.contains(id))
+                    && receipt.accepted.iter().all(|&id| {
+                        roster.contains(&id)
+                            && state
+                                .rail_transport(id)
+                                .is_some_and(|o| !o.cancelling && o.target == SOUTH_FIELDS)
+                    })
+            }
+            Disembark => {
+                !self.admitted.is_empty()
+                    && self.admitted.iter().all(|&id| {
+                        state.rail_transport(id).is_none()
+                            && state.has_player_order(id)
+                            && state.unit(id).is_some_and(|u| {
+                                u.is_on_map()
+                                    && u.position().distance_to(SOUTH_FIELDS) <= 3
+                                    && state.occupants_at(u.position()).contains(&id)
+                            })
+                    })
+            }
+            CancelRail => {
+                let outcome = world.resource::<CommandOutcome>();
+                outcome.rail_revision > self.rail_revision
+                    && outcome.rail_target.is_none()
+                    && !self.admitted.is_empty()
+                    && outcome.rail_receipt.as_ref().is_some_and(|receipt| {
+                        self.admitted.iter().all(|&id| {
+                            receipt.accepted.contains(&id)
+                                && state.rail_transport(id).is_none()
+                                && state.unit(id).is_some_and(|u| {
+                                    u.is_on_map() && u.position().distance_to(SOUTH_FIELDS) > 3
+                                })
+                        })
+                    })
+            }
             Order(id, cell) => {
                 // A previous manual receipt cannot complete a restarted lesson
                 // or a step reached later by selecting a different formation.
@@ -573,6 +686,7 @@ pub(super) fn start(world: &mut World, review: Review) {
         transfer,
         box_revision: world.resource::<MapSelection>().box_revision(),
         order_revision: world.resource::<CommandOutcome>().player_order_revision,
+        rail_revision: world.resource::<CommandOutcome>().rail_revision,
         admitted: vec![],
         root,
         heading,
@@ -654,6 +768,8 @@ fn refresh(world: &mut World, guide: &mut Guide, action: Option<Control>) {
                 Goal::Box => state.unit(UnitId::new(1002)).map(|u| u.position()),
                 Goal::Command(id) => hq(id).and_then(|id| state.unit(id)).map(|u| u.position()),
                 Goal::Order(_, cell) | Goal::Occupy(_, cell) => Some(cell),
+                Goal::Dispatch | Goal::Disembark | Goal::CancelRail => Some(SOUTH_FIELDS),
+                Goal::ArmRail => state.unit(HQ).map(|u| u.position()),
                 Goal::Draw | Goal::Stroke | Goal::Commit => Some(Cell::new(0, -1)),
                 Goal::Transfer => guide
                     .transfer
@@ -676,6 +792,7 @@ fn refresh(world: &mut World, guide: &mut Guide, action: Option<Control>) {
     } else if let Some(action) = action {
         guide.navigate(action, world.resource::<MapSelection>().box_revision());
         guide.order_revision = world.resource::<CommandOutcome>().player_order_revision;
+        guide.rail_revision = world.resource::<CommandOutcome>().rail_revision;
     } else {
         guide.advance(world);
     }
@@ -814,6 +931,13 @@ fn highlight(world: &mut World, goal: Goal, transfer_parent: Option<FormationId>
         Stack => unit_rect(world, HQ),
         NamedHq => button_rect(world, AccessAction::Unit(HQ)).or_else(|| unit_rect(world, HQ)),
         Parent => button_rect(world, ToolbarAction::SelectParent),
+        ArmRail => button_rect(world, ToolbarAction::Rail),
+        CancelRail => button_rect(world, ToolbarAction::CancelRail),
+        Dispatch => cell_rect(world, SOUTH_FIELDS),
+        Disembark if world.resource::<ClockControl>().is_paused() => {
+            button_rect(world, ClockButtonAction::PauseToggle)
+        }
+        Disembark => cell_rect(world, SOUTH_FIELDS),
         Select(id) => unit_rect(world, id),
         Box => {
             Some(unit_rect(world, UnitId::new(1002))?.union(unit_rect(world, UnitId::new(1003))?))
@@ -1104,6 +1228,189 @@ fn stack_input(world: &mut World, step: u8, directory: &std::path::Path) -> bool
     true
 }
 
+/// Drive actual retained controls and map pointer events. No command or
+/// selection is injected directly into the simulation or guide.
+fn rail_input(world: &mut World, step: u8, directory: &std::path::Path, stop: bool) -> bool {
+    use crate::{clock::SpeedLevel, hud_probe::save_screenshot};
+    // The cancellation lesson starts on the selected Division and finishes
+    // while paused. Share the dispatch gesture and teardown with the longer run.
+    let step = match (stop, step) {
+        (true, 10..=17) => step + 3,
+        (true, 18..) => step + 5,
+        _ => step,
+    };
+    if step == 24 {
+        assert!(!world.contains_resource::<Guide>());
+        eprintln!("Project Echelon guided rail smoke PASS");
+        world.write_message(bevy::app::AppExit::Success);
+        return true;
+    }
+    let guide = world.resource::<Guide>();
+    let state = world.resource::<SimulationResource>().state();
+    assert!(state.front_line_orders().next().is_none());
+    if step < 22 {
+        assert!(world.resource::<ClockControl>().is_paused());
+    }
+    let click = |world: &mut World, target: Option<Rect>| {
+        let Some(rect) = target else { return false };
+        probe_point(world, rect.center(), None);
+        true
+    };
+    match step {
+        9 => {
+            assert_eq!(
+                guide.current(),
+                Some(if stop {
+                    Goal::ArmRail
+                } else {
+                    Goal::Select(HQ)
+                })
+            );
+            world.insert_resource(LessonEvidence(state.clone(), 0));
+            save_screenshot(world, directory.join("02-rail-hq.ppm"));
+        }
+        10 | 11 => {
+            let point = unit_rect(world, HQ).expect("physical HQ").center();
+            let edge = if step == 10 { Edge::Down } else { Edge::Up };
+            probe_point(world, point, Some((MouseButton::Left, edge)));
+        }
+        12 | 13 => {
+            let (goal, action) = if step == 12 {
+                (Goal::Parent, ToolbarAction::SelectParent)
+            } else {
+                (Goal::ArmRail, ToolbarAction::Rail)
+            };
+            assert_eq!(guide.current(), Some(goal));
+            let rect = button_rect(world, action);
+            return click(world, rect);
+        }
+        14 => {
+            assert_eq!(guide.current(), Some(Goal::Dispatch));
+            assert_eq!(state, &world.resource::<LessonEvidence>().0);
+            let rect = button_rect(world, Control::Locate);
+            return click(world, rect);
+        }
+        15..=17 => {
+            let point = cell_rect(world, SOUTH_FIELDS)
+                .expect("station on screen")
+                .center();
+            if step == 15 {
+                probe_point(world, point, None);
+                let mut input = world.resource_mut::<super::ReviewBrowserProbe>();
+                input.click = false;
+                if input.attempts < 5 {
+                    return false;
+                }
+                assert_eq!(
+                    world.resource::<MapSelection>().hovered(),
+                    Some(SOUTH_FIELDS)
+                );
+                save_screenshot(world, directory.join("02-rail-station.ppm"));
+            } else {
+                let edge = if step == 16 { Edge::Down } else { Edge::Up };
+                probe_point(world, point, Some((MouseButton::Right, edge)));
+            }
+        }
+        18 => {
+            assert_eq!(
+                guide.current(),
+                Some(if stop {
+                    Goal::CancelRail
+                } else {
+                    Goal::Disembark
+                })
+            );
+            assert!(!guide.admitted.is_empty());
+            for &id in &guide.admitted {
+                assert_eq!(
+                    state.unit(id).unwrap().position(),
+                    world
+                        .resource::<LessonEvidence>()
+                        .0
+                        .unit(id)
+                        .unwrap()
+                        .position()
+                );
+                assert!(state.rail_transport_route(id).is_some());
+            }
+            eprintln!("Project Echelon guided rail accepted {:?}", guide.admitted);
+            save_screenshot(world, directory.join("03-rail-admission.ppm"));
+        }
+        19 if stop => {
+            let rect = button_rect(world, ToolbarAction::CancelRail);
+            return click(world, rect);
+        }
+        20 if stop => {
+            assert!(guide.observed.iter().all(|&met| met));
+            assert!(state.rail_transports().next().is_none());
+            for &id in &guide.admitted {
+                assert!(state.has_player_order(id));
+                assert_eq!(
+                    state.unit(id).unwrap().position(),
+                    world
+                        .resource::<LessonEvidence>()
+                        .0
+                        .unit(id)
+                        .unwrap()
+                        .position()
+                );
+            }
+            save_screenshot(world, directory.join("04-rail-stopped.ppm"));
+        }
+        19 => {
+            let rect = button_rect(world, ClockButtonAction::SelectSpeed(SpeedLevel::Three));
+            return click(world, rect);
+        }
+        20 => {
+            assert_eq!(world.resource::<ClockControl>().speed(), SpeedLevel::Three);
+            save_screenshot(world, directory.join("04-rail-route.ppm"));
+        }
+        21 => {
+            let rect = button_rect(world, ClockButtonAction::PauseToggle);
+            return click(world, rect);
+        }
+        22 => {
+            assert!(
+                state.clock().elapsed().value() < 1000,
+                "rail lesson stalled"
+            );
+            if guide.current().is_some() {
+                if world.resource::<LessonEvidence>().1 == 0
+                    && let Some(id) = guide.admitted.iter().copied().find(|&id| {
+                        state
+                            .rail_transport(id)
+                            .is_some_and(|o| o.phase == ech_sim::RailPhase::Transit)
+                    })
+                {
+                    let unit = state.unit(id).unwrap();
+                    assert!(!unit.is_on_map());
+                    assert!(!state.occupants_at(unit.position()).contains(&id));
+                    eprintln!(
+                        "Project Echelon guided passenger {id} off map at tick {}",
+                        state.clock().elapsed().value()
+                    );
+                    world.resource_mut::<LessonEvidence>().1 = 1;
+                    save_screenshot(world, directory.join("05-rail-transit.ppm"));
+                }
+                return false;
+            }
+            assert_eq!(world.resource::<LessonEvidence>().1, 1);
+            assert!(guide.observed.iter().all(|&met| met));
+            eprintln!(
+                "Project Echelon guided rail arrival at tick {}",
+                state.clock().elapsed().value()
+            );
+            save_screenshot(world, directory.join("06-rail-arrival.ppm"));
+        }
+        23 => {
+            let rect = button_rect(world, Control::Exit);
+            return click(world, rect);
+        }
+        _ => unreachable!(),
+    }
+    true
+}
+
 /// This smoke path drives the rendered browser and map. It never advances
 /// the guide, applies commands or sets the simulation clock.
 pub(super) fn smoke(world: &mut World, step: u8, directory: &std::path::Path) -> bool {
@@ -1112,6 +1419,7 @@ pub(super) fn smoke(world: &mut World, step: u8, directory: &std::path::Path) ->
     let key = std::env::var("ECH_GUIDED_LESSON").unwrap_or_else(|_| "v12-defended".into());
     let (owner, target) = match key.as_str() {
         "march-direct" => (FIRST, MARCH),
+        "rail-division" | "rail-stop" => (FIRST, SOUTH_FIELDS),
         "v12-loan" => (SECOND, Cell::new(-5, -1)),
         "v12-defended" => (FIRST, DEFENDED),
         "v12-piacenza" => (THIRD, ASSIGNED),
@@ -1124,6 +1432,9 @@ pub(super) fn smoke(world: &mut World, step: u8, directory: &std::path::Path) ->
     };
     if key == "v12-loan" && step >= 10 {
         return stack_input(world, step, directory);
+    }
+    if key.starts_with("rail-") && step >= 10 {
+        return rail_input(world, step, directory, key == "rail-stop");
     }
     if march && (10..=24).contains(&step) {
         march_input(world, step, directory);
@@ -1151,6 +1462,9 @@ pub(super) fn smoke(world: &mut World, step: u8, directory: &std::path::Path) ->
             }
             if key == "v12-loan" {
                 return stack_input(world, step, directory);
+            }
+            if key.starts_with("rail-") {
+                return rail_input(world, step, directory, key == "rail-stop");
             }
             let guide = world.resource::<Guide>();
             assert_eq!(
@@ -1472,6 +1786,24 @@ mod tests {
             Some(Goal::Select(LOAN))
         );
         assert!(world.resource::<CommandQueue>().is_empty());
+    }
+
+    #[test]
+    fn guided_rail_needs_current_recipients_and_never_simulates_a_skipped_order() {
+        let mut world = open("rail-stop");
+        let before = world.resource::<SimulationResource>().state().clone();
+        world.insert_resource(crate::toolbar::ActiveMapTool::Rail);
+        world.resource_mut::<FormationSelection>().select(SECOND);
+        observe(&mut world);
+        assert_eq!(world.resource::<Guide>().current(), Some(Goal::ArmRail));
+        world.resource_mut::<FormationSelection>().select(FIRST);
+        observe(&mut world);
+        assert_eq!(world.resource::<Guide>().current(), Some(Goal::Dispatch));
+        world.resource_mut::<Guide>().navigate(Control::Skip, 0);
+        observe(&mut world);
+        assert_eq!(world.resource::<Guide>().current(), Some(Goal::CancelRail));
+        assert!(world.resource::<CommandQueue>().is_empty());
+        assert_eq!(world.resource::<SimulationResource>().state(), &before);
     }
 
     #[test]

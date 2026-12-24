@@ -119,6 +119,7 @@ pub(crate) enum ActiveMapTool {
     None,
     Move,
     Attack,
+    Rail,
     FrontLineDraw,
     FrontLineEdit,
     ObjectivePick,
@@ -172,6 +173,8 @@ struct ToolbarUiStamp {
     offensive_plan_revision: Option<u64>,
     oob_revisions: (u64, u64, u64),
     hierarchy_source_revisions: (u64, u64),
+    rail_revision: u64,
+    mixed: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -185,6 +188,8 @@ struct UnitCommandUiState {
 #[derive(Default, Resource)]
 struct ToolbarUiCache {
     stamp: Option<ToolbarUiStamp>,
+    active_rail: bool,
+    rail_strip_width: Option<(ToolbarContext, f32)>,
     roster: Option<([u64; 4], usize)>,
     selected_front_line_deployment: Option<(ech_sim::FrontLineOrderId, u64)>,
     selected_front_line_unit_ids: Vec<ech_sim::UnitId>,
@@ -321,6 +326,8 @@ const fn selection_context(context: ToolbarContext) -> bool {
 pub(crate) enum ToolbarAction {
     Move,
     Attack,
+    Rail,
+    CancelRail,
     Halt,
     SelectParent,
     ResumePlan,
@@ -549,6 +556,8 @@ impl ToolbarAction {
         match self {
             Self::Move => "Move only",
             Self::Attack => "Attack only",
+            Self::Rail => "Rail",
+            Self::CancelRail => "Stop rail",
             Self::Halt => "Halt",
             Self::SelectParent => "Parent",
             Self::ResumePlan => "Resume plan",
@@ -647,6 +656,8 @@ impl ToolbarAction {
             Self::AssignToFront => Icon::Corps,
             Self::RemoveFromFront => Icon::SelectWaiting,
             Self::Attack => Icon::Aggressive,
+            Self::Rail => Icon::Rail,
+            Self::CancelRail => Icon::Stop,
             Self::Halt => Icon::Stop,
             Self::SelectParent => Icon::Hierarchy,
             Self::ResumePlan => Icon::Resume,
@@ -759,6 +770,12 @@ impl ToolbarAction {
             }
             Self::Move => {
                 "Right-click for movement only. Shift queues a waypoint. The selected units hold on arrival until Resume plan. Click again to return to contextual orders."
+            }
+            Self::Rail => {
+                "Strategic redeployment. Right-click friendly ground to send or redirect this selection. Stations are chosen automatically. Hover a station for capacity. Click Rail again to restore march and attack."
+            }
+            Self::CancelRail => {
+                "Cancel rail orders for selected travellers. Units already aboard need a safe place to unload. Use Resume plan after they return to the map."
             }
             Self::Attack => {
                 "Right-click an adjacent enemy to attack with eligible selected units. They stay under manual control until Resume plan. Click again for contextual orders."
@@ -1414,6 +1431,10 @@ fn action_state_for_button(
         return (false, false, None);
     }
     let disabled = match action {
+        ToolbarAction::Move | ToolbarAction::Attack | ToolbarAction::Halt
+            if units.passengers_only(simulation) => Some(
+                "Travellers are aboard. Choose Rail to redirect or Stop rail to unload safely.".to_owned(),
+            ),
         ToolbarAction::AddObjective => crate::frontline_objective::player_source_for_context(simulation, formations, front_line).err(),
         ToolbarAction::Halt => (!units
             .units()
@@ -1792,6 +1813,8 @@ fn update_toolbar_nodes(
             simulation.state().occupancy_revision(),
             simulation.state().unit_state_revision(),
         ),
+        rail_revision: simulation.state().rail_transport_revision(),
+        mixed: units.explicit_mixed(&formations),
     };
     // Removing an operation or reserve can change grouping eligibility without
     // changing unit or OOB revisions. Camera-only frames leave this resource
@@ -1812,6 +1835,21 @@ fn update_toolbar_nodes(
             || previous.formation_group != stamp.formation_group
             || previous.player != stamp.player
     });
+    if subject_changed
+        || cache.stamp.as_ref().is_none_or(|old| {
+            old.oob_revisions != stamp.oob_revisions
+                || old.rail_revision != stamp.rail_revision
+                || old.mixed != stamp.mixed
+        })
+    {
+        cache.active_rail = matches!(
+            toolbar.context,
+            ToolbarContext::UnitSelection | ToolbarContext::FormationSelection
+        ) && simulation.state().rail_transport_stats().active > 0
+            && crate::rail_ui::recipients(simulation.state(), &units, Some(&formations))
+                .iter()
+                .any(|&id| simulation.state().rail_transport(id).is_some());
+    }
     cache.stamp = Some(stamp);
     #[cfg(test)]
     {
@@ -1860,6 +1898,15 @@ fn update_toolbar_nodes(
     } else {
         Vec::new()
     };
+    let rail_available = simulation.state().railway().stations().next().is_some()
+        && matches!(
+            toolbar.context,
+            ToolbarContext::UnitSelection | ToolbarContext::FormationSelection
+        );
+    let rail_active = rail_available && cache.active_rail;
+    // Include only rendered slots in the HUD's wrap threshold. Parent,
+    // Stop rail and Resume plan appear for different recipient snapshots.
+    cache.rail_strip_width = rail_available.then_some((toolbar.context, 16.));
     for (action, mut state, ui_enabled, mut visibility, mut colour, mut node) in &mut buttons {
         if hud.is_some() && action.in_roster() {
             continue;
@@ -1929,8 +1976,30 @@ fn update_toolbar_nodes(
                 }
                 if *action == ToolbarAction::ResumePlan && !manual_ids.is_empty() {
                     shown = true;
-                    enabled = true;
+                    enabled = !rail_active;
+                    if rail_active {
+                        reason = Some(
+                            "Wait for arrival or use Stop rail before returning to the plan."
+                                .into(),
+                        );
+                    }
                     subject = Some(format!("{} units under manual control.", manual_ids.len()));
+                }
+                if rail_available
+                    && (*action == ToolbarAction::Rail
+                        || (*action == ToolbarAction::CancelRail && rail_active))
+                {
+                    shown = true;
+                    enabled = !foreign_units
+                        && formations.iter().all(|id| {
+                            simulation
+                                .state()
+                                .oob()
+                                .formation(id)
+                                .is_some_and(|f| simulation.can_command_faction(f.faction()))
+                        });
+                    reason =
+                        (!enabled).then(|| "Select units under your country's control.".to_owned());
                 }
             }
             if shown && enabled && *action == ToolbarAction::SelectParticipants {
@@ -1965,9 +2034,15 @@ fn update_toolbar_nodes(
                     Some("No combat battalions are currently assigned to this formation.".into());
             }
         }
-        // A tool must remain dismissible if its last eligible attacker
-        // entered combat after the tool was selected.
-        if shown && *action == ToolbarAction::Attack && map_tool == ActiveMapTool::Attack {
+        // A tool remains dismissible when the last eligible unit starts
+        // fighting or leaves the ground during a rail departure.
+        if shown
+            && matches!(
+                (*action, map_tool),
+                (ToolbarAction::Attack, ActiveMapTool::Attack)
+                    | (ToolbarAction::Move, ActiveMapTool::Move)
+            )
+        {
             enabled = true;
             reason = None;
         }
@@ -1977,6 +2052,15 @@ fn update_toolbar_nodes(
             Visibility::Hidden
         };
         node.display = if shown { Display::Flex } else { Display::None };
+        if shown
+            && let Some((_, width)) = &mut cache.rail_strip_width
+            && let Val::Px(slot) = node.flex_basis
+        {
+            *width += slot + 3.;
+            if let Val::Px(gap) = node.margin.left {
+                *width += gap;
+            }
+        }
         state.enabled = enabled;
         if let Some(mut ui_enabled) = ui_enabled {
             ui_enabled.0 = enabled;
@@ -1985,6 +2069,7 @@ fn update_toolbar_nodes(
             && match action {
                 ToolbarAction::Move => map_tool == ActiveMapTool::Move,
                 ToolbarAction::Attack => map_tool == ActiveMapTool::Attack,
+                ToolbarAction::Rail => map_tool == ActiveMapTool::Rail,
                 ToolbarAction::Draft(DraftAction::Mode(mode)) => {
                     front_line.authoring_mode() == *mode
                 }
@@ -2085,6 +2170,12 @@ fn update_toolbar_nodes(
                 )
             };
             let scoped = match toolbar.context {
+                ToolbarContext::UnitSelection | ToolbarContext::FormationSelection
+                    if map_tool == ActiveMapTool::Rail =>
+                    "Rail   |   Right-click friendly ground to send or redirect   ·   Click Rail again to march or attack".into(),
+                ToolbarContext::UnitSelection | ToolbarContext::FormationSelection
+                    if rail_active && map_tool == ActiveMapTool::None =>
+                    "Strategic redeployment   |   Rail to redirect   ·   Stop rail to cancel   ·   Resume plan after arrival".into(),
                 ToolbarContext::UnitSelection | ToolbarContext::FormationSelection
                     if !manual_ids.is_empty() && map_tool == ActiveMapTool::None => {
                         manual::status(simulation.state(), &manual_ids)
@@ -2644,11 +2735,20 @@ fn handle_toolbar_buttons(
                 *input_mode = ActiveMapTool::None;
             }
 
-            ToolbarAction::Move | ToolbarAction::Attack => {
-                let requested = if *action == ToolbarAction::Move {
-                    ActiveMapTool::Move
-                } else {
-                    ActiveMapTool::Attack
+            ToolbarAction::CancelRail => {
+                let mut unit_ids =
+                    crate::rail_ui::recipients(simulation.state(), &units, Some(&formations));
+                unit_ids.retain(|&id| simulation.state().rail_transport(id).is_some());
+                if !unit_ids.is_empty() {
+                    queue.push(GameCommand::CancelRailRedeployment { unit_ids });
+                    feedback.set("Rail cancellation requested. Aboard units must unload safely.");
+                }
+            }
+            ToolbarAction::Move | ToolbarAction::Attack | ToolbarAction::Rail => {
+                let requested = match action {
+                    ToolbarAction::Rail => ActiveMapTool::Rail,
+                    ToolbarAction::Move => ActiveMapTool::Move,
+                    _ => ActiveMapTool::Attack,
                 };
                 *input_mode = if *input_mode == requested {
                     ActiveMapTool::None

@@ -374,7 +374,7 @@ fn review_browser_uses_cli_starts_and_checks_free_play_before_replacement() {
     click(&mut app, Action::Group(ScenarioGroup::DeveloperLegacy));
     click(&mut app, Action::Group(ScenarioGroup::Review));
     let opening = Review::from_launch("milan", FactionId::SideA, false).unwrap();
-    assert_eq!(REVIEWS.len(), 75);
+    assert_eq!(REVIEWS.len(), 77);
     assert!(actions(&mut app).contains(&Action::ReviewCategory(Category::Tactical12)));
     assert_eq!(
         REVIEWS
@@ -1483,6 +1483,8 @@ fn guided_review_coverage_and_explicit_plan_instructions() {
     let get = |key| Review::from_launch(key, FactionId::SideA, false).unwrap();
     for key in [
         "march-direct",
+        "rail-division",
+        "rail-stop",
         "v12-defended",
         "v12-piacenza",
         "v12-broad",

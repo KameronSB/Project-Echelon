@@ -33,6 +33,7 @@ pub(super) enum CommandIcon {
     Hold,
     Capture,
     Relocate,
+    Rail,
     Hierarchy,
     Confirm,
 }
@@ -83,6 +84,12 @@ impl CommandIcon {
                 (16., 15., 16., 9.),
                 (16., 9., 25., 9.),
             ]),
+            Self::Rail => {
+                lines.extend([(10., 3., 6., 25.), (18., 3., 22., 25.)]);
+                for (y, width) in [(5., 7.), (10., 8.), (16., 9.), (23., 11.)] {
+                    lines.push((14. - width, y, 14. + width, y));
+                }
+            }
             Self::Relocate => {
                 rectangle(2., 15., 9., 9.);
                 rectangle(17., 3., 9., 9.);
