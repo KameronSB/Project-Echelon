@@ -13,6 +13,12 @@ country. Choose **Human vs human** for the default manual sandbox. Press
 require the validated Northern Italy V3 runtime files. A fresh clone needs a
 local installation. [V3 package setup](docs/northern-italy-v3-package.md)
 
+**[Presentation Scalability V2](docs/presentation-scalability-v2.md)** follows
+the mouse wheel from individual Battalions and HQs through Regiment, Division,
+Corps and Regional views. Click a counted stack to choose the exact units.
+Try the [five-minute guided check](docs/presentation-scalability-v2.md#five-minute-guided-check)
+to practise selecting a shared HQ, promoting it and lending a Battalion.
+
 **[Player Command Authority V1](docs/player-command-authority-v1.md)** lets you
 take direct control of a Division on a front. Double-click its HQ and
 right-click a hostile hex. Resume the clock to march and fight. Accepted
@@ -501,18 +507,17 @@ startup and `Home` reset use the configured maximum.
 Macro overview controls:
 
 - The top-strip view button cycles `Auto -> Macro totals -> Formations -> Tactical -> Auto`.
-  Auto uses the actual projected microhex diameter: it enters Formations at
-  72 UI pixels and returns to Tactical at 88, enters Macro at 36 and returns to
-  Formations at 44. These are the existing force-view thresholds; this HUD
-  milestone does not change them. Changing the mode itself does not move the camera.
+  Auto follows the projected size and local density of the map. Scroll over
+  terrain or a counter. Panels keep the wheel for their own scrolling.
+  The [zoom guide](docs/presentation-scalability-v2.md) explains all five
+  levels, the threshold bands and how to read a local fraction.
 - Overview suppresses ordinary counters/labels while retaining selected units,
   selected formation HQs and clickable active-battle markers. It softens the
   inset territorial-tint seams and preserves stored macro boundaries.
-- Up to 24 non-overlapping faction badges show total combat Battalions,
-  separate physical HQ counts and up to two formation fractions. `Browse` and
-  `Visible macros` expose summaries displaced by overlap or the badge limit;
-  local breakdowns have six rows per page.
-- Hover or click a badge to open its breakdown. Formation and individual-unit
+- Regional badges separate factions. They show local Battalion and HQ counts,
+  with the leading Army or Corps where applicable. Click for the local list.
+  Overlapping faces offer a choice of groups. Use the arrows to page.
+- Hover for a summary or click to open the breakdown. Formation and individual-unit
   rows reuse OOB/inspector selection. A formation retains its full current
   command membership; opening a summary never issues orders or selects a local
   command subset. `Center` and `Zoom in` are explicit camera actions.
@@ -532,7 +537,7 @@ Selection controls:
 
 - Move the pointer over the map: highlight the nearest in-bounds micro hex in gold.
 - Left click an occupied hex: a normal Battalion or HQ click selects its physical stable UnitId. Ctrl-click toggles physical unit selection; an unmodified HQ double-click explicitly selects its represented formation without bulk-selecting descendants. OOB formation rows retain their separate Ctrl multi-selection, and **Battalions** selects effective combat descendants. Double-click tracking is client-local and follows stable identity through stacks and view changes.
-- Friendly stacks hold four provisional stack points in stable `UnitId` order; both Battalions and HQs currently cost one point. Enemy co-occupancy is prohibited. One representative counter is rendered, prioritising the selected formation's HQ, selected units, the primary selection, combat units, HQs, and stable `UnitId`; stacks show a pale high-contrast black `load/capacity` badge. The stack tray retains every occupant for explicit selection.
+- Friendly stacks hold four provisional stack points in stable `UnitId` order. Battalions and HQs each cost one point. A tactical face shows how many units share that hex. Click to browse a shared face, Ctrl-click rows to toggle units, or use **Select all** across pages. Double-click an HQ row to select its command.
 - Left click an empty valid hex: select the hex and clear unit selection.
 - Shift-left-click a same-faction unit: add or remove it without disturbing the rest of the selection. Opposing factions never coexist in one selection.
 - Drag with the left button and release: select projected on-map counters inside the box. Shift-drag adds matching same-faction units. Small pointer motion remains a click.

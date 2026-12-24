@@ -1,0 +1,140 @@
+[old-wheel]
+Project Echelon wheel frame=70 scale=0.3395956 label=Auto - Tactical selected=None pointer_blocked=true
+Project Echelon wheel frame=89 scale=0.3395956 label=Auto - Tactical selected=Some(UnitId(1090)) pointer_blocked=true
+Project Echelon wheel frame=91 scale=0.3395956 label=Auto - Tactical selected=Some(UnitId(1090)) pointer_blocked=true
+Project Echelon wheel over HQ changed=false
+Project Echelon wheel frame=103 scale=0.3395956 label=Auto - Tactical selected=Some(UnitId(1090)) pointer_blocked=true
+Project Echelon wheel frame=105 scale=0.3395956 label=Auto - Tactical selected=Some(UnitId(1090)) pointer_blocked=true
+Project Echelon wheel frame=192 scale=0.43171057 label=Auto - Tactical selected=Some(UnitId(1090)) pointer_blocked=true
+Project Echelon wheel frame=255 scale=0.43171057 label=Auto - Tactical selected=Some(UnitId(1090)) pointer_blocked=true
+Project Echelon wheel levels=["Auto - Tactical"] authority and selection preserved
+
+[t4-wheelA]
+Project Echelon wheel frame=70 scale=0.3395956 label=Auto - Tactical selected=None pointer_blocked=true
+Project Echelon wheel frame=89 scale=0.3395956 label=Auto - Tactical selected=Some(UnitId(1090)) pointer_blocked=true
+Project Echelon wheel frame=91 scale=0.38289294 label=Auto - Tactical selected=Some(UnitId(1090)) pointer_blocked=true
+Project Echelon wheel over HQ changed=true
+Project Echelon wheel frame=103 scale=0.38289294 label=Auto - Tactical selected=Some(UnitId(1090)) pointer_blocked=true
+Project Echelon wheel frame=105 scale=0.38289294 label=Auto - Tactical selected=Some(UnitId(1090)) pointer_blocked=true
+Project Echelon wheel frame=136 scale=0.69767636 label=Auto - Regiment selected=Some(UnitId(1090)) pointer_blocked=false
+Project Echelon wheel frame=148 scale=1 label=Auto - Division selected=Some(UnitId(1090)) pointer_blocked=false
+Project Echelon wheel frame=160 scale=1.4333295 label=Auto - Corps selected=Some(UnitId(1090)) pointer_blocked=false
+Project Echelon wheel frame=176 scale=2.3163671 label=Auto - Regional selected=Some(UnitId(1090)) pointer_blocked=false
+Project Echelon wheel frame=192 scale=3.7434213 label=Auto - Regional selected=Some(UnitId(1090)) pointer_blocked=false
+Project Echelon wheel frame=212 scale=1.6160746 label=Auto - Corps selected=Some(UnitId(1090)) pointer_blocked=true
+Project Echelon wheel frame=218 scale=1.127497 label=Auto - Division selected=Some(UnitId(1090)) pointer_blocked=false
+Project Echelon wheel frame=224 scale=0.786628 label=Auto - Regiment selected=Some(UnitId(1090)) pointer_blocked=false
+Project Echelon wheel frame=230 scale=0.5488118 label=Auto - Tactical selected=Some(UnitId(1090)) pointer_blocked=false
+Project Echelon wheel frame=255 scale=0.16 label=Auto - Tactical selected=Some(UnitId(1090)) pointer_blocked=false
+Project Echelon wheel levels=["Auto - Tactical", "Auto - Regiment", "Auto - Division", "Auto - Corps", "Auto - Regional", "Auto - Corps", "Auto - Division", "Auto - Regiment", "Auto - Tactical"] authority and selection preserved
+
+[t4-wheelB]
+Project Echelon wheel frame=70 scale=0.3395956 label=Auto - Tactical selected=None pointer_blocked=true
+Project Echelon wheel frame=89 scale=0.3395956 label=Auto - Tactical selected=Some(UnitId(2090)) pointer_blocked=true
+Project Echelon wheel frame=91 scale=0.38289294 label=Auto - Tactical selected=Some(UnitId(2090)) pointer_blocked=true
+Project Echelon wheel over HQ changed=true
+Project Echelon wheel frame=103 scale=0.38289294 label=Auto - Tactical selected=Some(UnitId(2090)) pointer_blocked=true
+Project Echelon wheel frame=105 scale=0.38289294 label=Auto - Tactical selected=Some(UnitId(2090)) pointer_blocked=true
+Project Echelon wheel frame=136 scale=0.69767636 label=Auto - Regiment selected=Some(UnitId(2090)) pointer_blocked=false
+Project Echelon wheel frame=148 scale=1 label=Auto - Division selected=Some(UnitId(2090)) pointer_blocked=false
+Project Echelon wheel frame=160 scale=1.4333295 label=Auto - Corps selected=Some(UnitId(2090)) pointer_blocked=false
+Project Echelon wheel frame=176 scale=2.3163671 label=Auto - Regional selected=Some(UnitId(2090)) pointer_blocked=false
+Project Echelon wheel frame=192 scale=3.7434213 label=Auto - Regional selected=Some(UnitId(2090)) pointer_blocked=false
+Project Echelon wheel frame=212 scale=1.6160746 label=Auto - Corps selected=Some(UnitId(2090)) pointer_blocked=false
+Project Echelon wheel frame=218 scale=1.127497 label=Auto - Division selected=Some(UnitId(2090)) pointer_blocked=false
+Project Echelon wheel frame=224 scale=0.786628 label=Auto - Regiment selected=Some(UnitId(2090)) pointer_blocked=false
+Project Echelon wheel frame=230 scale=0.5488118 label=Auto - Tactical selected=Some(UnitId(2090)) pointer_blocked=false
+Project Echelon wheel frame=255 scale=0.16 label=Auto - Tactical selected=Some(UnitId(2090)) pointer_blocked=false
+Project Echelon wheel levels=["Auto - Tactical", "Auto - Regiment", "Auto - Division", "Auto - Corps", "Auto - Regional", "Auto - Corps", "Auto - Division", "Auto - Regiment", "Auto - Tactical"] authority and selection preserved
+
+[t4-italy]
+Project Echelon overview close capture: projected hex pixels Some(54.545532)
+Project Echelon overview capture: 01-close-auto
+Project Echelon overview macro capture: projected hex pixels Some(12.272766)
+Project Echelon overview capture: 02-dense-overview-auto
+Project Echelon overview capture: 03-local-breakdown
+Project Echelon overview capture: 04-terrain-only
+Project Echelon overview capture: 05-close-restored
+Project Echelon overview capture: PASS automatic close/overview/close, idle cache, terrain-only, unchanged authoritative state and empty command queue
+
+[t4-guide-v12-loan]
+Project Echelon help audit covered 128 button entities
+Project Echelon guided 10 Regiment recipients=[UnitId(1020), UnitId(1021), UnitId(1022), UnitId(1023), UnitId(1024), UnitId(1025), UnitId(1026), UnitId(1027), UnitId(1028), UnitId(1490)]
+Project Echelon guided 11 Division recipients=[UnitId(1020), UnitId(1021), UnitId(1022), UnitId(1023), UnitId(1024), UnitId(1025), UnitId(1026), UnitId(1027), UnitId(1028), UnitId(1490)]
+Project Echelon guided 12 Corps recipients=[UnitId(1020), UnitId(1021), UnitId(1022), UnitId(1023), UnitId(1024), UnitId(1025), UnitId(1026), UnitId(1027), UnitId(1028), UnitId(1490)]
+Project Echelon guided 13 Regional recipients=[UnitId(1020), UnitId(1021), UnitId(1022), UnitId(1023), UnitId(1024), UnitId(1025), UnitId(1026), UnitId(1027), UnitId(1028), UnitId(1490)]
+Project Echelon guided 14 Corps recipients=[UnitId(1020), UnitId(1021), UnitId(1022), UnitId(1023), UnitId(1024), UnitId(1025), UnitId(1026), UnitId(1027), UnitId(1028), UnitId(1490)]
+Project Echelon guided 15 Division recipients=[UnitId(1020), UnitId(1021), UnitId(1022), UnitId(1023), UnitId(1024), UnitId(1025), UnitId(1026), UnitId(1027), UnitId(1028), UnitId(1490)]
+Project Echelon guided 16 Regiment recipients=[UnitId(1020), UnitId(1021), UnitId(1022), UnitId(1023), UnitId(1024), UnitId(1025), UnitId(1026), UnitId(1027), UnitId(1028), UnitId(1490)]
+Project Echelon guided 17 Tactical recipients=[UnitId(1020), UnitId(1021), UnitId(1022), UnitId(1023), UnitId(1024), UnitId(1025), UnitId(1026), UnitId(1027), UnitId(1028), UnitId(1490)]
+Project Echelon toolbar: Parent clicked; selected inspector unit=Some(UnitId(1090)); inspector focus=Unit; formation=None
+Project Echelon guided Auto, stack and Parent smoke PASS
+
+[t4-guide-march-direct]
+Project Echelon help audit covered 128 button entities
+Project Echelon guided march-direct initial fronts=[]
+Project Echelon guided box selection UnitSelection { selected: [UnitId(1002), UnitId(1003), UnitId(1008)], primary: Some(UnitId(1008)), faction: Some(SideA) }
+Project Echelon guided march-direct tick=77 occupants=[UnitId(1006)]
+Project Echelon guided smoke PASS
+
+[t2-guide-v12-defended]
+Project Echelon help audit covered 128 button entities
+Project Echelon guided v12-defended initial fronts=[]
+Project Echelon guided v12-defended tick=86 occupants=[UnitId(1004), UnitId(1006), UnitId(1008)]
+Project Echelon guided smoke PASS
+
+[t4-A-selection]
+Project Echelon gate assigned=false passive=false side=SideA owner=110 hq=1090 defended=MicroHexCoord { q: 1, r: 2 }
+Project Echelon released target hover=None message=Accepted 10/10 | Manual advance (1, 2) front count=0
+Project Echelon contact at MicroHexCoord { q: 1, r: 2 } tick=46
+Project Echelon capture tick=86 holder=1004 control=SideA
+Project Echelon hold tick=134 holder=Some(UnitId(1004)) control=SideA
+Project Echelon toolbar: Resume plan clicked; selected inspector unit=None; inspector focus=Formation; formation=Some(FormationId(110))
+Project Echelon gate PASS
+
+[t4-B-stacked]
+Project Echelon toolbar: Front Line clicked; selected inspector unit=None; inspector focus=Formation; formation=Some(FormationId(20049))
+Project Echelon toolbar: + Confirm clicked; selected inspector unit=None; inspector focus=Formation; formation=Some(FormationId(20049))
+Project Echelon gate assigned=true passive=false side=SideB owner=210 hq=2090 defended=MicroHexCoord { q: -1, r: -2 }
+Project Echelon help audit covered 128 button entities
+Project Echelon released target hover=None message=Accepted 10/10 | Manual advance (-1, -2) | Front may have gaps front count=1
+Project Echelon contact at MicroHexCoord { q: -1, r: -2 } tick=44
+Project Echelon capture tick=84 holder=2001 control=SideB
+Project Echelon hold tick=132 holder=Some(UnitId(2001)) control=SideB
+Project Echelon gate PASS
+
+[t2-A-assigned]
+Project Echelon toolbar: Front Line clicked; selected inspector unit=None; inspector focus=Formation; formation=Some(FormationId(20049))
+Project Echelon toolbar: + Confirm clicked; selected inspector unit=None; inspector focus=Formation; formation=Some(FormationId(20049))
+Project Echelon gate assigned=true passive=false side=SideA owner=110 hq=1090 defended=MicroHexCoord { q: 1, r: 2 }
+Project Echelon help audit covered 128 button entities
+Project Echelon released target hover=None message=Accepted 10/10 | Manual advance (1, 2) | Front may have gaps front count=1
+Project Echelon contact at MicroHexCoord { q: 1, r: 2 } tick=46
+Project Echelon capture tick=86 holder=1004 control=SideA
+Project Echelon hold tick=134 holder=Some(UnitId(1004)) control=SideA
+Project Echelon gate PASS
+
+[t2-B-assigned]
+Project Echelon toolbar: Front Line clicked; selected inspector unit=None; inspector focus=Formation; formation=Some(FormationId(20049))
+Project Echelon toolbar: + Confirm clicked; selected inspector unit=None; inspector focus=Formation; formation=Some(FormationId(20049))
+Project Echelon gate assigned=true passive=false side=SideB owner=210 hq=2090 defended=MicroHexCoord { q: -1, r: -2 }
+Project Echelon help audit covered 128 button entities
+Project Echelon released target hover=None message=Accepted 10/10 | Manual advance (-1, -2) | Front may have gaps front count=1
+Project Echelon contact at MicroHexCoord { q: -1, r: -2 } tick=44
+Project Echelon capture tick=88 holder=2005 control=SideB
+Project Echelon hold tick=136 holder=Some(UnitId(2001)) control=SideB
+Project Echelon gate PASS
+
+[t2-B-unassigned]
+Project Echelon gate assigned=false passive=false side=SideB owner=210 hq=2090 defended=MicroHexCoord { q: -1, r: -2 }
+Project Echelon released target hover=None message=Accepted 10/10 | Manual advance (-1, -2) front count=0
+Project Echelon contact at MicroHexCoord { q: -1, r: -2 } tick=44
+Project Echelon capture tick=84 holder=2001 control=SideB
+Project Echelon hold tick=132 holder=Some(UnitId(2001)) control=SideB
+Project Echelon gate PASS
+
+[Windows exploratory input before fast-drag correction]
+Project Echelon Windows wheel=0 cursor=None level=Auto - Corps selection=UnitSelection { selected: [], primary: None,  faction: None }
+Project Echelon Windows wheel=10 cursor=Some(Vec2(711.3333, 388.0)) level=Auto - Tactical selection=UnitSelection {  selected: [], primary: None, faction: None }
+Project Echelon Windows release from=Some(Vec2(872.0, 446.66666)) to=Some(Vec2(872.0, 446.66666)) boxes=0  selection=UnitSelection { selected: [UnitId(1004)], primary: Some(UnitId(1004)), faction: Some(SideA) }
+Project Echelon Windows release from=Some(Vec2(1033.3334, 479.33334)) to=Some(Vec2(1033.3334, 479.33334)) boxes=0  selection=UnitSelection { selected: [], primary: None, faction: None }
