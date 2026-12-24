@@ -4,8 +4,8 @@
 
 mod battle_group_supply_demo;
 pub use battle_group_supply_demo::*;
-mod battle_groups;
 mod battalion;
+mod battle_groups;
 pub use battalion::{BattalionDefinition, BattalionType};
 mod breakthrough;
 pub use battle_groups::*;

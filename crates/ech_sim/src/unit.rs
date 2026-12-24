@@ -317,7 +317,10 @@ impl Unit {
     }
     #[must_use]
     pub const fn is_on_map(&self) -> bool {
-        !matches!(self.disposition, UnitDisposition::Defeated)
+        !matches!(
+            self.disposition,
+            UnitDisposition::Defeated | UnitDisposition::Disbanded
+        )
     }
     /// Whether this unit may receive an ordinary manoeuvre order.
     ///
@@ -428,6 +431,10 @@ impl Unit {
             self.disposition = UnitDisposition::Active;
         }
         before != (self.organisation, self.disposition)
+    }
+
+    pub(crate) fn mark_disbanded(&mut self) {
+        self.disposition = UnitDisposition::Disbanded;
     }
 
     pub(crate) fn mark_defeated(&mut self) {

@@ -382,7 +382,7 @@ impl GameState {
         self.personnel.deficits.insert(unit.id());
         self.personnel.revision = self.personnel.revision.saturating_add(1);
     }
-    fn sync_personnel_unit(&mut self, id: UnitId) {
+    pub(super) fn sync_personnel_unit(&mut self, id: UnitId) {
         let before = self.units.get(&id).map(|u| {
             (
                 u.is_organised_combat_unit(),

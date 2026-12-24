@@ -501,11 +501,7 @@ impl GameState {
         self.rebuild_battalion_composition();
         self.occupancy.clear();
         self.contact = ContactIndex::new();
-        for unit in self
-            .units
-            .values()
-            .filter(|u| u.disposition() != UnitDisposition::Defeated)
-        {
+        for unit in self.units.values().filter(|u| u.is_on_map()) {
             self.occupancy
                 .entry(unit.position())
                 .or_default()
@@ -635,7 +631,7 @@ impl GameState {
                     "invalid unit identity/readiness/map position {id}"
                 )));
             }
-            if unit.disposition() != UnitDisposition::Defeated {
+            if unit.is_on_map() {
                 occupancy.entry(unit.position()).or_default().push(id);
                 contact.add_influence(unit.position(), unit.faction());
             }
@@ -762,9 +758,7 @@ impl GameState {
                     let Some(unit) = self.units.get(&participant.unit_id()) else {
                         return Err(invalid("active combat participant is absent"));
                     };
-                    if unit.position() != participant.origin()
-                        || unit.disposition() == UnitDisposition::Defeated
-                    {
+                    if unit.position() != participant.origin() || !unit.is_on_map() {
                         return Err(invalid(
                             "active combat participant position/disposition mismatch",
                         ));
@@ -1620,6 +1614,7 @@ impl GameState {
             player_orders: self.player_orders.clone(),
             transport: self.transport.clone(),
             composition: Default::default(),
+            lifecycle: self.lifecycle.clone(),
             tactical_advance_scopes: self.tactical_advance_scopes.clone(),
             strength: Default::default(),
             frontage_missions: self.frontage_missions.clone(),

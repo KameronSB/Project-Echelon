@@ -36,6 +36,8 @@ impl GameCommand {
                     | Self::FormArmyGroup { .. }
                     | Self::AssignFormation { .. }
                     | Self::TransferFormations { .. }
+                    | Self::SetCommandRetention { .. }
+                    | Self::DisbandEmptyCommand { .. }
                     | Self::Reorganise { .. }
                     | Self::CancelHandoff { .. }
                     | Self::SetForcePosture { .. }
@@ -260,6 +262,10 @@ impl GameState {
                         .get(id)
                         .is_some_and(|r| r.preview.country == actor);
             }
+            GameCommand::SetCommandRetention { formation, .. }
+            | GameCommand::DisbandEmptyCommand { formation } => {
+                return self.command_formation_country(*formation) == Some(actor);
+            }
             GameCommand::TransferFormations {
                 issuing_faction,
                 formations,
@@ -408,6 +414,11 @@ impl GameState {
             | GameCommand::SetUnitReplacementsEnabled {
                 issuing_faction, ..
             } => !self.countries.explicit && *issuing_faction == faction,
+            GameCommand::SetCommandRetention { formation, .. }
+            | GameCommand::DisbandEmptyCommand { formation } => self
+                .oob()
+                .formation(*formation)
+                .is_some_and(|f| f.faction() == faction),
             GameCommand::Reorganise { .. } | GameCommand::CancelHandoff { .. } => false,
             SetForcePosture {
                 issuing_faction,

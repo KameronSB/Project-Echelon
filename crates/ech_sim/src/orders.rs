@@ -336,6 +336,15 @@ pub enum GameCommand {
         target: MicroHexCoord,
         append: bool,
     },
+    /// Keep the higher command after its last permanent transfer.
+    SetCommandRetention {
+        formation: FormationId,
+        retain: bool,
+    },
+    /// Explicitly release an idle, unretained and empty higher command.
+    DisbandEmptyCommand {
+        formation: FormationId,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -484,6 +493,14 @@ pub enum CommandResult {
     PlanResumed {
         unit_ids: Vec<UnitId>,
     },
+    CommandRetentionSet {
+        formation: FormationId,
+        retain: bool,
+    },
+    EmptyCommandDisbanded {
+        formation: FormationId,
+    },
+    CommandLifecycleRejected(String),
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]

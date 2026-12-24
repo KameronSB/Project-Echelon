@@ -154,6 +154,8 @@ pub enum UnitDisposition {
     Active,
     Routed,
     Defeated,
+    /// Retired command HQ. Kept only for history, never a combat loss.
+    Disbanded,
 }
 
 /// One of the six target-relative origin directions, in stable neighbour order.

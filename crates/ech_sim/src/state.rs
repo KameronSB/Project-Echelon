@@ -2,6 +2,8 @@ mod army_operations;
 mod battle_groups;
 mod cohesion;
 mod command_hierarchy;
+mod command_lifecycle;
+pub(crate) use command_lifecycle::CommandLifecycle;
 mod command_summaries;
 mod containment;
 mod continuity;
@@ -609,6 +611,8 @@ pub struct GameState {
     #[serde(skip)]
     pub(crate) transport: redeployment::Transport,
     #[serde(skip)]
+    pub(crate) lifecycle: CommandLifecycle,
+    #[serde(skip)]
     pub(crate) tactical_advance_scopes: BTreeMap<FrontLineOrderId, TacticalAdvanceScope>,
     #[serde(skip)]
     composition: NonAuthoritative<BTreeMap<FormationId, [u32; 6]>>,
@@ -837,6 +841,7 @@ impl GameState {
             player_orders: Default::default(),
             transport: Default::default(),
             composition: Default::default(),
+            lifecycle: Default::default(),
             tactical_advance_scopes: Default::default(),
             strength: Default::default(),
             frontage_missions: Default::default(),
@@ -1746,7 +1751,9 @@ impl GameState {
             return Err(AttackUnitFailureReason::NonCombatUnit);
         }
         match unit.disposition() {
-            UnitDisposition::Defeated => return Err(AttackUnitFailureReason::Defeated),
+            UnitDisposition::Defeated | UnitDisposition::Disbanded => {
+                return Err(AttackUnitFailureReason::Defeated);
+            }
             UnitDisposition::Routed => {
                 return Err(AttackUnitFailureReason::Routed {
                     disposition: UnitDisposition::Routed,
@@ -2190,6 +2197,12 @@ impl GameState {
                 *decision,
                 *approve,
             )),
+            GameCommand::SetCommandRetention { formation, retain } => {
+                self.command_lifecycle_action(actor, *formation, Some(*retain))
+            }
+            GameCommand::DisbandEmptyCommand { formation } => {
+                self.command_lifecycle_action(actor, *formation, None)
+            }
             GameCommand::Reorganise { preview, .. } => {
                 CommandResult::Handoff(self.admit_handoff(actor, preview))
             }
@@ -6362,6 +6375,12 @@ impl GameState {
             return CommandResult::UnknownUnit(unit_id);
         };
 
+        if matches!(
+            disposition,
+            UnitDisposition::Defeated | UnitDisposition::Disbanded
+        ) {
+            return CommandResult::UnitDefeated(unit_id);
+        }
         // Physical HQs deliberately remain on the existing friendly-only,
         // move-only command path. They never acquire contact state.
         if role == UnitRole::Headquarters {
@@ -6389,9 +6408,6 @@ impl GameState {
                 self.note_manual_headquarters_destination(unit_id, destination);
             }
             return result;
-        }
-        if disposition == UnitDisposition::Defeated {
-            return CommandResult::UnitDefeated(unit_id);
         }
         if !organised {
             return CommandResult::UnitCannotAdvance(unit_id);
@@ -7633,7 +7649,9 @@ impl GameState {
             return vec![unit_id];
         };
         let terminal_reason = match disposition {
-            UnitDisposition::Defeated => Some(DestinationIntentFailureReason::UnitDefeated),
+            UnitDisposition::Defeated | UnitDisposition::Disbanded => {
+                Some(DestinationIntentFailureReason::UnitDefeated)
+            }
             UnitDisposition::Routed => Some(DestinationIntentFailureReason::UnitRouted),
             UnitDisposition::Active if !organised => {
                 Some(DestinationIntentFailureReason::UnitCannotManoeuvre)
@@ -8072,9 +8090,7 @@ impl GameState {
             }
             let state = match self.units.get(&participant.unit_id()) {
                 None => ParticipantState::Invalid,
-                Some(unit) if unit.disposition() == UnitDisposition::Defeated => {
-                    ParticipantState::Defeated
-                }
+                Some(unit) if !unit.is_on_map() => ParticipantState::Defeated,
                 Some(unit)
                     if unit.disposition() == UnitDisposition::Routed
                         || unit.organisation().value() == 0
@@ -8108,9 +8124,7 @@ impl GameState {
             }
             let state = match self.units.get(&participant.unit_id()) {
                 None => ParticipantState::Invalid,
-                Some(unit) if unit.disposition() == UnitDisposition::Defeated => {
-                    ParticipantState::Defeated
-                }
+                Some(unit) if !unit.is_on_map() => ParticipantState::Defeated,
                 Some(unit)
                     if unit.disposition() == UnitDisposition::Routed
                         || unit.organisation().value() == 0
@@ -8464,13 +8478,17 @@ impl GameState {
     }
 
     fn defeat_unit(&mut self, unit_id: UnitId) {
+        self.remove_unit_from_map(unit_id, false);
+    }
+
+    fn remove_unit_from_map(&mut self, unit_id: UnitId, disband: bool) {
         let Some((coordinate, faction, represented_before, already_defeated)) =
             self.units.get(&unit_id).map(|unit| {
                 (
                     unit.position(),
                     unit.faction(),
                     unit_represents_manoeuvre_strength(unit),
-                    unit.disposition() == UnitDisposition::Defeated,
+                    !unit.is_on_map(),
                 )
             })
         else {
@@ -8494,10 +8512,18 @@ impl GameState {
         self.player_orders.remove(&unit_id);
         self.fail_destination_intent(unit_id, DestinationIntentFailureReason::UnitDefeated);
         if let Some(unit) = self.units.get_mut(&unit_id) {
-            unit.mark_defeated();
+            if disband {
+                unit.mark_disbanded();
+            } else {
+                unit.mark_defeated();
+            }
         }
         self.remove_from_composition(unit_id);
-        self.remove_defeated_personnel(unit_id);
+        if disband {
+            self.return_hq_resources(unit_id);
+        } else {
+            self.remove_defeated_personnel(unit_id);
+        }
         if let Some(order_id) = self.front_line_assignment_by_unit.get(&unit_id).copied() {
             self.remove_unit_from_front_line(order_id, unit_id);
         }
@@ -8631,7 +8657,7 @@ impl GameState {
         let Some(unit) = self.units.get(&unit_id) else {
             return false;
         };
-        !matches!(unit.disposition(), UnitDisposition::Defeated)
+        unit.is_on_map()
             && self.map.get(unit.position()).is_some()
             && unit.maximum_organisation().value() > 0
             && unit.organisation() < unit.maximum_organisation()
@@ -8678,7 +8704,7 @@ impl GameState {
             let base = match unit.disposition() {
                 UnitDisposition::Active => self.recovery_rules.active_stationary_per_pulse,
                 UnitDisposition::Routed => self.recovery_rules.routed_stationary_per_pulse,
-                UnitDisposition::Defeated => 0,
+                UnitDisposition::Defeated | UnitDisposition::Disbanded => 0,
             };
             let amount = crate::recovery::apply_recovery_modifier(
                 base,
@@ -9286,7 +9312,7 @@ fn destination_contact_changed_units(unit_id: UnitId, result: &AttackOrderResult
 fn unit_represents_manoeuvre_strength(unit: &Unit) -> bool {
     unit.role() == crate::UnitRole::Battalion
         && unit.may_initiate_combat()
-        && unit.disposition() != UnitDisposition::Defeated
+        && unit.is_on_map()
         && unit.strength().value() > 0
         && unit.has_fighting_personnel()
 }

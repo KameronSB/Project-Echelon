@@ -43,7 +43,11 @@ impl GameState {
             return Err(R::InvalidTransferSelection);
         }
         for &id in selected.iter().chain(parent.iter()) {
-            let record = self.oob.formation(id).ok_or(R::UnknownFormation(id))?;
+            let record = self
+                .oob
+                .formation(id)
+                .filter(|f| f.is_active())
+                .ok_or(R::UnknownFormation(id))?;
             if record.faction() != faction {
                 return Err(R::WrongFaction);
             }
@@ -324,8 +328,21 @@ impl GameState {
         parent: Option<FormationId>,
     ) -> CommandAssignmentResult {
         let edges: Vec<_> = formations.iter().map(|&id| (id, parent)).collect();
+        let sources = formations
+            .iter()
+            .filter_map(|&id| {
+                self.oob
+                    .effective_parent(id, self.clock.elapsed())
+                    .map(FormationRecord::id)
+            })
+            .collect::<BTreeSet<_>>();
         match self.publish_transfer_edges(&edges) {
-            Ok(()) => CommandAssignmentResult::Transferred { formations, parent },
+            Ok(()) => {
+                if parent.is_some() {
+                    self.retire_empty_sources(sources);
+                }
+                CommandAssignmentResult::Transferred { formations, parent }
+            }
             Err(reason) => CommandAssignmentResult::Rejected(reason),
         }
     }

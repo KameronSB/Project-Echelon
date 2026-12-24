@@ -83,6 +83,8 @@ impl OfficerBillet {
 pub enum OfficerStatus {
     Active,
     Lost,
+    /// Released to the owning country's existing personnel pool.
+    Reserve,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
