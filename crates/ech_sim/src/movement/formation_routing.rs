@@ -105,16 +105,30 @@ impl SharedFormationApproach {
                 if remaining.is_empty() {
                     break;
                 }
-            }
-            // A unit may leave its origin even when other units cannot enter it.
-            if !may_transit(cell) {
-                continue;
+                // Every other cell already passed this immutable query on
+                // insertion. Only a full origin may leave but not be entered.
+                if !may_transit(cell) {
+                    continue;
+                }
             }
             let Some(predecessors) = cell.checked_neighbours() else {
                 continue;
             };
+            let cheapest = duration.value().saturating_add(min_step);
             for previous in predecessors {
-                if (!remaining.contains(&previous) && !may_transit(previous))
+                let current = field.durations.get(&previous).copied();
+                // Existing arrivals have already passed terrain and capacity
+                // checks. Only price a directed edge that could improve the
+                // duration or win the stable immediate-successor tie.
+                if let Some(known) = current {
+                    if known.value() < cheapest
+                        || (known.value() == cheapest
+                            && field.next.get(&previous).is_none_or(|&next| next <= cell))
+                        || (field.settled_origins.contains(&previous) && !may_transit(previous))
+                    {
+                        continue;
+                    }
+                } else if (!remaining.contains(&previous) && !may_transit(previous))
                     || !state
                         .map()
                         .get(previous)
@@ -128,7 +142,6 @@ impl SharedFormationApproach {
                 else {
                     continue;
                 };
-                let current = field.durations.get(&previous).copied();
                 if current.is_none_or(|current| cost < current) {
                     field.durations.insert(previous, cost);
                     field.next.insert(previous, cell);
