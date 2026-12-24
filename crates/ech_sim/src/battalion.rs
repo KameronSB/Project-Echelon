@@ -38,7 +38,6 @@ pub struct BattalionDefinition {
     pub supply_percent: u16,
     /// Zero means no additional screening ability.
     pub observation_radius: u8,
-    pub observation_bonus: u8,
 }
 
 impl BattalionDefinition {
@@ -103,7 +102,6 @@ const INFANTRY: BattalionDefinition = BattalionDefinition {
     attack_percent: [100, 100, 100],
     supply_percent: 100,
     observation_radius: 0,
-    observation_bonus: 0,
 };
 
 const MOTORISED_INFANTRY: BattalionDefinition = BattalionDefinition {
@@ -119,7 +117,6 @@ const MOTORISED_INFANTRY: BattalionDefinition = BattalionDefinition {
     attack_percent: [100, 90, 75],
     supply_percent: 150,
     observation_radius: 0,
-    observation_bonus: 0,
 };
 
 const CAVALRY_RECON: BattalionDefinition = BattalionDefinition {
@@ -135,7 +132,6 @@ const CAVALRY_RECON: BattalionDefinition = BattalionDefinition {
     attack_percent: [100, 100, 100],
     supply_percent: 50,
     observation_radius: 3,
-    observation_bonus: 1,
 };
 
 const MOTORISED_RECON: BattalionDefinition = BattalionDefinition {
@@ -151,7 +147,6 @@ const MOTORISED_RECON: BattalionDefinition = BattalionDefinition {
     attack_percent: [100, 85, 65],
     supply_percent: 100,
     observation_radius: 4,
-    observation_bonus: 2,
 };
 
 const ARMOURED_CAR_RECON: BattalionDefinition = BattalionDefinition {
@@ -167,7 +162,6 @@ const ARMOURED_CAR_RECON: BattalionDefinition = BattalionDefinition {
     attack_percent: [100, 75, 50],
     supply_percent: 150,
     observation_radius: 4,
-    observation_bonus: 2,
 };
 
 const LIGHT_ARMOUR: BattalionDefinition = BattalionDefinition {
@@ -183,5 +177,4 @@ const LIGHT_ARMOUR: BattalionDefinition = BattalionDefinition {
     attack_percent: [100, 65, 35],
     supply_percent: 200,
     observation_radius: 0,
-    observation_bonus: 0,
 };

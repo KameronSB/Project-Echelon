@@ -180,6 +180,15 @@ fn command_transfer_free_play_batch_preserves_manual_orders_identity_and_save_co
     };
     let army_one = form_army(&mut game, first);
     let army_two = form_army(&mut game, selected[0]);
+    // Exercise returning the last organic Corps to an explicitly retained HQ.
+    game.apply_country_command(
+        owner,
+        &GameCommand::SetCommandRetention {
+            formation: army_two,
+            retain: true,
+        },
+    )
+    .unwrap();
     let organic_corps = game.oob.effective_children(army_two, game.clock.elapsed())[0].id();
     assert_eq!(
         game.preview_command_transfer(owner, &[organic_corps], None),

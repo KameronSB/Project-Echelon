@@ -403,6 +403,7 @@ impl CommandPersonnelState {
 pub(crate) struct CommandPersonnelIndexes {
     pub by_formation: BTreeMap<FormationId, Vec<OfficerId>>,
     pub by_container: BTreeMap<UnitId, Vec<OfficerId>>,
+    pub reserve: BTreeMap<(CountryId, FormationKind, OfficerBillet), BTreeSet<OfficerId>>,
     pub containers: BTreeMap<FormationId, UnitId>,
     pub container_formations: BTreeMap<UnitId, Vec<FormationId>>,
     pub parent_candidates: BTreeMap<CountryId, BTreeMap<FormationKind, Vec<FormationId>>>,
