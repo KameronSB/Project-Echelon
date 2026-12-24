@@ -121,6 +121,11 @@ fn direct_last_division_transfer_releases_all_three_empty_echelons() {
     for id in [corps, home, army_group] {
         let f = s.oob.formation(id).unwrap();
         assert!(!f.is_active(), "still active {id:?}");
+        assert!(
+            s.oob
+                .active_operational_assignment(id, s.clock.elapsed())
+                .is_none()
+        );
         assert_eq!(
             s.unit(f.hq_unit().unwrap()).unwrap().disposition(),
             UnitDisposition::Disbanded

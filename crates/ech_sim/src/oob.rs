@@ -889,6 +889,9 @@ impl OrderOfBattle {
         tick: SimTick,
     ) -> Option<&OperationalAssignment> {
         let index = *self.id_to_index.get(&id)?;
+        if !self.definition.formations.get(index)?.is_active() {
+            return None;
+        }
         let range = self.assignment_offsets[index]..self.assignment_offsets[index + 1];
         self.assignment_indices[range]
             .iter()
@@ -910,13 +913,10 @@ impl OrderOfBattle {
     /// Returns the effective parent without replacing administrative parentage.
     #[must_use]
     pub fn effective_parent(&self, id: FormationId, tick: SimTick) -> Option<&FormationRecord> {
-        if !self.formation(id)?.is_active() {
-            return None;
-        }
         if let Some(assignment) = self.active_operational_assignment(id, tick) {
             return self.formation(assignment.operational_parent);
         }
-        if self.independence.at(id, tick) {
+        if self.independence.at(id, tick) || !self.formation(id)?.is_active() {
             return None;
         }
         self.administrative_parent(id)

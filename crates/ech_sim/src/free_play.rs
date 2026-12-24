@@ -2,12 +2,14 @@
 mod frontage_demo;
 mod intelligence_demo;
 mod march_review;
+mod role_review;
 mod strength_review;
 use crate::{GameState, RiverCrossingRules, RiverCrossings, SupplyConfig};
 use ech_core::MicroHexMap;
 pub use frontage_demo::*;
 pub use intelligence_demo::*;
 pub use march_review::MarchReview;
+pub use role_review::RoleReview;
 pub use strength_review::StrengthReview;
 
 pub const FREE_PLAY_SCENARIO_ID: &str = "italy-free-play-v1";

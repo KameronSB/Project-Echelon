@@ -20,7 +20,13 @@ impl GameState {
                 )
                 && f.hq_unit().is_some()
         };
-        if self.lifecycle.retained.iter().any(|&id| {
+        if oob.formations().any(|f| {
+            !f.is_active()
+                && runtime(f)
+                && f.hq_unit()
+                    .and_then(|id| self.unit(id))
+                    .is_none_or(|u| u.disposition() != UnitDisposition::Disbanded)
+        }) || self.lifecycle.retained.iter().any(|&id| {
             oob.formation(id)
                 .is_none_or(|f| !f.is_active() || !runtime(f))
         }) || self

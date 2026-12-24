@@ -702,7 +702,7 @@ impl GameState {
         }
         for (&id, order) in &self.orders {
             if id != order.unit_id()
-                || (order.status().is_active() && !self.units.contains_key(&id))
+                || (order.status().is_active() && !self.units.get(&id).is_some_and(Unit::is_on_map))
             {
                 return Err(invalid("movement order identity/reference mismatch"));
             }
@@ -728,7 +728,8 @@ impl GameState {
         }
         for (&id, intent) in &self.destination_intents {
             if id != intent.unit_id()
-                || (intent.status().is_active() && !self.units.contains_key(&id))
+                || (intent.status().is_active()
+                    && !self.units.get(&id).is_some_and(Unit::is_on_map))
             {
                 return Err(invalid("destination intent identity/reference mismatch"));
             }
@@ -1244,9 +1245,10 @@ impl GameState {
             MovementPlanSource::FrontLine { order_id, .. } => {
                 self.front_line_orders.contains_key(&order_id)
             }
-            MovementPlanSource::HeadquartersPositioning { formation_id, .. } => {
-                self.oob.formation(formation_id).is_some()
-            }
+            MovementPlanSource::HeadquartersPositioning { formation_id, .. } => self
+                .oob
+                .formation(formation_id)
+                .is_some_and(FormationRecord::is_active),
         };
         if !valid {
             return Err(invalid("active movement has no matching command owner"));
