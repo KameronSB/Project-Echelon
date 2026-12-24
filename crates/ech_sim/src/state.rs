@@ -35,6 +35,7 @@ mod personnel_command;
 mod physical_frontage;
 mod player_order;
 pub(crate) mod progress;
+pub(crate) mod redeployment;
 mod relocation;
 pub use relocation::PlayerMarchBatch;
 mod reserve_formations;
@@ -606,6 +607,8 @@ pub struct GameState {
     #[serde(skip)]
     pub(crate) player_orders: BTreeSet<UnitId>,
     #[serde(skip)]
+    pub(crate) transport: redeployment::Transport,
+    #[serde(skip)]
     pub(crate) tactical_advance_scopes: BTreeMap<FrontLineOrderId, TacticalAdvanceScope>,
     #[serde(skip)]
     strength: NonAuthoritative<strength::StrengthCache>,
@@ -830,6 +833,7 @@ impl GameState {
             opponent: None,
             force_policy: Default::default(),
             player_orders: Default::default(),
+            transport: Default::default(),
             tactical_advance_scopes: Default::default(),
             strength: Default::default(),
             frontage_missions: Default::default(),
@@ -1590,6 +1594,7 @@ impl GameState {
             .orders
             .get(&unit_id)
             .filter(|order| order.status().is_active());
+        self.transport.synchronize(unit_id, active);
         self.movement_reservations
             .synchronize(unit_id, active.and_then(MovementOrder::destination));
         if active.is_some() {
@@ -1997,7 +2002,8 @@ impl GameState {
                         crate::CommandHierarchyRejection::CountryAuthorityRequired,
                     ));
                 }
-                GameCommand::PlayerOrder { .. }
+                GameCommand::Redeploy { .. }
+                | GameCommand::PlayerOrder { .. }
                 | GameCommand::PlayerMove { .. }
                 | GameCommand::PlayerAttack { .. }
                 | GameCommand::ResumePlan { .. } => {
@@ -2076,7 +2082,8 @@ impl GameState {
         self.relocation_manual_result(command, &result);
         let direct = matches!(
             command,
-            GameCommand::PlayerOrder { .. }
+            GameCommand::Redeploy { .. }
+                | GameCommand::PlayerOrder { .. }
                 | GameCommand::PlayerMove { .. }
                 | GameCommand::PlayerAttack { .. }
         );
@@ -2478,6 +2485,11 @@ impl GameState {
                 target,
                 append,
             } => self.player_order(unit_ids, *target, *append),
+            GameCommand::Redeploy {
+                unit_ids,
+                target,
+                append,
+            } => self.redeploy(unit_ids, *target, *append),
             GameCommand::ResumePlan { unit_ids } => self.resume_plan(unit_ids),
             GameCommand::PlayerMove {
                 unit_ids,
@@ -8617,6 +8629,7 @@ impl GameState {
                 || unit.role() != crate::UnitRole::Headquarters)
             && (self.recovery_rules.engaged_units_recover
                 || !self.engagements.contains_key(&unit_id))
+            && !self.transport.active(unit_id)
             && (self.recovery_rules.moving_units_recover
                 || !self
                     .orders
@@ -8748,10 +8761,15 @@ impl GameState {
     }
 
     fn step_order(&mut self, unit_id: UnitId) -> bool {
-        let status = self.orders.get(&unit_id).map(|o| o.status());
-        let Some(status) = status else {
+        let Some(order) = self.orders.get(&unit_id) else {
             return false;
         };
+        let status = order.status();
+        if order.front_entry_cause() == Some(UnitEntryCause::Redeployment)
+            && self.step_redeployment(unit_id)
+        {
+            return true;
+        }
 
         match status {
             OrderStatus::Waiting => {
@@ -8897,11 +8915,11 @@ impl GameState {
         };
 
         if at_waypoint {
-            if let Some(order) = self.orders.get_mut(&unit_id) {
-                order.pop_front_waypoint();
+            if entry_cause == UnitEntryCause::Redeployment {
+                self.start_reassembly(unit_id);
+            } else {
+                self.finish_waypoint(unit_id, next);
             }
-            self.complete_matching_destination_intent_waypoint(unit_id, next);
-            self.activate_next_waypoint(unit_id);
         } else {
             let duration = self.compute_edge_duration_for_order(unit_id);
             if let Some(order) = self.orders.get_mut(&unit_id) {
@@ -8913,6 +8931,14 @@ impl GameState {
             }
         }
         true
+    }
+
+    fn finish_waypoint(&mut self, unit_id: UnitId, destination: MicroHexCoord) {
+        if let Some(order) = self.orders.get_mut(&unit_id) {
+            order.pop_front_waypoint();
+        }
+        self.complete_matching_destination_intent_waypoint(unit_id, destination);
+        self.activate_next_waypoint(unit_id);
     }
 
     /// Keeps a durable destination queue aligned when it temporarily adopts an
@@ -8965,6 +8991,15 @@ impl GameState {
             .units
             .get(&unit_id)
             .is_some_and(|unit| unit.role() == UnitRole::Headquarters);
+        if self
+            .orders
+            .get(&unit_id)
+            .and_then(MovementOrder::front_entry_cause)
+            == Some(UnitEntryCause::Redeployment)
+        {
+            self.activate_queued_redeployment(unit_id);
+            return;
+        }
         let plan = if is_headquarters {
             crate::movement::plan_front_line_deployment_route(self, unit_id, destination)
         } else {
@@ -9038,6 +9073,9 @@ impl GameState {
         let Some(destination) = leg.next_coordinate() else {
             return TravelTicks::ZERO;
         };
+        if order.front_entry_cause() == Some(UnitEntryCause::Redeployment) {
+            return self.transport_edge_duration(unit_id, leg.current_coordinate(), destination);
+        }
         crate::movement::edge_duration(self, unit, leg.current_coordinate(), destination)
     }
 
@@ -9105,8 +9143,10 @@ impl GameState {
                 control: control_before,
             });
         }
-        if cause == UnitEntryCause::FrontlineDeployment
-            && control_before != TerritorialControl::Controlled(faction)
+        if matches!(
+            cause,
+            UnitEntryCause::FrontlineDeployment | UnitEntryCause::Redeployment
+        ) && control_before != TerritorialControl::Controlled(faction)
         {
             return Err(
                 UnitEntryRejection::FrontLineDeploymentDestinationNotFriendly {

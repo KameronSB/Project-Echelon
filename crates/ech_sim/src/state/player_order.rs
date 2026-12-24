@@ -181,6 +181,7 @@ impl GameState {
                 continue;
             }
             self.player_orders.remove(&id);
+            self.transport.clear(id);
             // Release future waypoints, never withdraw participants from a live battle.
             if self.has_active_destination_intent(id)
                 || self.active_movement_order_ids.contains(&id)
