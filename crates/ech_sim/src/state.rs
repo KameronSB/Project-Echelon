@@ -7733,6 +7733,12 @@ impl GameState {
                 }),
                 source,
             )) => {
+                // A Shift-queued attack is subordinate to the strategic prefix.
+                // A later mover may have entered this full cell in the same tick.
+                // Let the transport safety check halt the queue before contact.
+                if self.transport.active(unit_id) {
+                    return Vec::new();
+                }
                 if self.coordinate_has_hostile_occupant_for(unit_id, coordinate)
                     && matches!(
                         source,

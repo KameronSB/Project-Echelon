@@ -28,6 +28,12 @@ impl Default for RedeploymentRules {
 }
 
 impl RedeploymentRules {
+    fn cap(self, unit: &Unit) -> u16 {
+        (u32::from(unit.maximum_organisation().value()) * u32::from(self.organisation_cap_percent)
+            / 100)
+            .max(1) as u16
+    }
+
     fn valid(self) -> bool {
         self.speed_multiplier > 0
             && self.preparation_ticks > 0
@@ -196,12 +202,12 @@ impl GameState {
         };
         let mut origins = BTreeMap::new();
         for id in ids {
-            let failed = match self.unit(id) {
-                None => Failure::UnknownUnit,
-                Some(_) if reject.is_some() => reject.unwrap_or(Failure::InvalidTarget),
-                Some(_) if self.engagement_for_unit(id).is_some() => Failure::AlreadyEngaged,
-                Some(unit) if !unit.may_manoeuvre() => Failure::CannotMove,
-                Some(unit) => {
+            let failed = match (self.unit(id), reject) {
+                (None, _) => Failure::UnknownUnit,
+                (_, Some(reason)) => reason,
+                (Some(_), _) if self.engagement_for_unit(id).is_some() => Failure::AlreadyEngaged,
+                (Some(unit), _) if !unit.may_manoeuvre() => Failure::CannotMove,
+                (Some(unit), _) => {
                     if append
                         && self.destination_intent(id).is_some_and(|i| {
                             i.status().is_active()
@@ -402,7 +408,13 @@ impl GameState {
         let Some(cost) = self.adjacent_travel_cost(id, from, to) else {
             return TravelTicks::new(1);
         };
-        if cost.contact_friction != TravelTicks::ZERO {
+        if cost.contact_friction != TravelTicks::ZERO
+            || (self.contact_friction().delay() == TravelTicks::ZERO
+                && self.unit(id).is_some_and(|unit| {
+                    self.has_hostile_adjacent(unit.faction(), from)
+                        || self.has_hostile_adjacent(unit.faction(), to)
+                }))
+        {
             return cost.total;
         }
         let speed = u64::from(self.transport.rules.speed_multiplier);
@@ -503,10 +515,7 @@ impl GameState {
             return;
         }
         let position = unit.position();
-        let cap = (u32::from(unit.maximum_organisation().value())
-            * u32::from(self.transport.rules.organisation_cap_percent)
-            / 100)
-            .max(1) as u16;
+        let cap = self.transport.rules.cap(unit);
         let loss = unit.organisation().value().saturating_sub(cap);
         if loss > 0 {
             unit.apply_combat_losses(loss, 0);
@@ -548,7 +557,26 @@ impl GameState {
                             && leg.progress_ticks() == TravelTicks::ZERO
                             && leg.edge_index() == 0
                     }
-                    RedeploymentPhase::Travelling => order.status().is_active() && stage.delay == 0,
+                    RedeploymentPhase::Travelling => {
+                        stage.delay == 0
+                            && match order.status() {
+                                OrderStatus::Waiting => {
+                                    leg.progress_ticks() == TravelTicks::ZERO
+                                        && leg.ticks_remaining_on_edge() == TravelTicks::ZERO
+                                        && leg.edge_index() == 0
+                                }
+                                OrderStatus::Moving => {
+                                    leg.progress_ticks() != TravelTicks::ZERO
+                                        && leg.ticks_remaining_on_edge() != TravelTicks::ZERO
+                                }
+                                OrderStatus::Blocked => {
+                                    leg.ticks_remaining_on_edge() == TravelTicks::ZERO
+                                        && matches!(order.block_reason(), Some(MovementBlockReason::OccupiedEdge { coordinate, .. })
+                                    if Some(coordinate) == leg.next_coordinate())
+                                }
+                                _ => false,
+                            }
+                    }
                     RedeploymentPhase::Reassembling => {
                         order.status() == OrderStatus::Moving
                             && (1..=rules.reassembly_ticks).contains(&stage.delay)
@@ -556,7 +584,15 @@ impl GameState {
                     }
                     _ => false,
                 };
+                let loaded = stage.phase != RedeploymentPhase::Preparing
+                    || stage.delay < rules.preparation_ticks;
+                let above_cap = loaded
+                    && self.unit(id).is_some_and(|unit| {
+                        unit.role() == UnitRole::Battalion
+                            && unit.organisation().value() > rules.cap(unit)
+                    });
                 if !valid_phase
+                    || above_cap
                     || stage.travel == TravelTicks::ZERO
                     || leg.route().path().len() < 2
                     || leg.route().path().last().copied() != order.front_waypoint()
@@ -815,6 +851,109 @@ mod tests {
         assert!(state.has_player_order(ID));
     }
 
+    fn queue_attack(state: &mut GameState) {
+        state
+            .set_control(cell(1), TerritorialControl::Controlled(FactionId::SideB))
+            .unwrap();
+        state
+            .insert_unit(Unit::new(
+                UnitId::new(2),
+                FactionId::SideB,
+                "defender",
+                cell(1),
+                MovementProfile::ProvisionalGround,
+            ))
+            .unwrap();
+        assert!(send(state, 0, false));
+        assert!(matches!(state.apply_command(&GameCommand::PlayerOrder {
+            unit_ids: vec![ID],
+            target: cell(1),
+            append: true,
+        }), CommandResult::GroupAreaAdvance(result) if result.assigned.len() == 1));
+    }
+
+    #[test]
+    fn redeployment_contact_and_queued_attack_wait_for_reassembly() {
+        let mut state = fixture();
+        let rules = RedeploymentRules {
+            preparation_ticks: 2,
+            reassembly_ticks: 5,
+            speed_multiplier: 6,
+            organisation_cap_percent: 20,
+        };
+        assert!(state.set_redeployment_rules(rules));
+        assert!(!state.set_redeployment_rules(RedeploymentRules {
+            speed_multiplier: 0,
+            ..rules
+        }));
+        queue_attack(&mut state);
+        // Three clear one-tick edges, then a full six plus eight in contact.
+        assert_eq!(state.redeployment(ID).unwrap().eta.value(), 24);
+        state.advance_ticks(23);
+        assert_eq!(
+            state.redeployment(ID).unwrap().phase,
+            RedeploymentPhase::Reassembling
+        );
+        assert_eq!(state.engagement_for_unit(ID), None);
+        let mut state = restart(&state);
+        assert_eq!(state.redeployment_rules(), rules);
+        assert_eq!(
+            state.unit(ID).unwrap().organisation().value(),
+            rules.cap(state.unit(ID).unwrap())
+        );
+        state.advance_one_tick();
+        assert_eq!(state.redeployment(ID), None);
+        assert!(state.engagement_for_unit(ID).is_some());
+        let prior = state.clone();
+        assert!(!send(&mut state, -1, false));
+        assert_eq!(state, prior);
+        assert!(state.validate_combat_indexes().is_ok());
+    }
+
+    #[test]
+    fn redeployment_queue_cannot_turn_a_congested_transport_edge_into_an_attack() {
+        let mut state = fixture();
+        queue_attack(&mut state);
+        for id in 3..=6 {
+            state
+                .insert_unit(Unit::new(
+                    UnitId::new(id),
+                    FactionId::SideA,
+                    "blocking",
+                    cell(-3),
+                    MovementProfile::ProvisionalGround,
+                ))
+                .unwrap();
+        }
+        state.advance_ticks(5);
+        assert_eq!(state.redeployment(ID).unwrap().blocked_at, Some(cell(-3)));
+        let mut state = restart(&state);
+        for id in 3..=6 {
+            state.defeat_unit(UnitId::new(id));
+        }
+        state
+            .set_control(cell(-3), TerritorialControl::Controlled(FactionId::SideB))
+            .unwrap();
+        state
+            .insert_unit(Unit::new(
+                UnitId::new(7),
+                FactionId::SideB,
+                "intercept",
+                cell(-3),
+                MovementProfile::ProvisionalGround,
+            ))
+            .unwrap();
+        // Reproduce a change after movement, before the same tick's intent pass.
+        assert!(state.process_destination_intent(ID).is_empty());
+        state.advance_one_tick();
+        assert_eq!(
+            state.redeployment(ID).unwrap().phase,
+            RedeploymentPhase::Interrupted
+        );
+        assert_eq!(state.engagement_for_unit(ID), None);
+        assert!(!state.has_active_destination_intent(ID));
+    }
+
     #[test]
     fn redeployment_rejects_forged_timing_and_orphaned_queued_routes() {
         let mut state = fixture();
@@ -822,6 +961,8 @@ mod tests {
         assert!(send(&mut state, 4, true));
         let mut forged = state.clone();
         forged.transport.active.get_mut(&ID).unwrap().delay = u16::MAX;
+        assert!(FrozenSimulation::capture(&forged).is_err());
+        forged.transport.active.get_mut(&ID).unwrap().delay = 1;
         assert!(FrozenSimulation::capture(&forged).is_err());
         state.transport.queued.clear();
         assert!(FrozenSimulation::capture(&state).is_err());
