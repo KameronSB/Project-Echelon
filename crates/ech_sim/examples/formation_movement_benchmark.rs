@@ -12,6 +12,8 @@ use ech_sim::{
 };
 use serde_json::{Value, json};
 
+#[path = "support/battalion_roles.rs"]
+mod roles;
 #[path = "support/formation_movement_routing.rs"]
 mod routing;
 #[path = "support/strategic_redeployment.rs"]
@@ -37,6 +39,7 @@ struct Options {
     active_transfers: bool,
     trace: bool,
     strategic: Option<strategic::Case>,
+    roles: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -63,6 +66,7 @@ impl Options {
             active_transfers: false,
             trace: false,
             strategic: None,
+            roles: false,
         };
         for argument in std::env::args().skip(1) {
             if let Some(value) = argument.strip_prefix("--divisions=") {
@@ -73,6 +77,8 @@ impl Options {
                 options.divisions = vec![count];
             } else if let Some(value) = argument.strip_prefix("--strategic=") {
                 options.strategic = Some(strategic::Case::parse(value)?);
+            } else if argument == "--roles" {
+                options.roles = true;
             } else if let Some(value) = argument.strip_prefix("--total-divisions=") {
                 let count = value.parse().map_err(|_| "invalid --total-divisions")?;
                 if !(1..=2000).contains(&count) {
@@ -126,9 +132,11 @@ impl Options {
                 || options.read_checkpoint.is_some()
             {
                 return Err(
-                    "use --strategic with --divisions, --repeats, --ticks and --output only".into(),
+                    "use --strategic with --divisions, --repeats, --ticks, --roles and --output only".into(),
                 );
             }
+        } else if options.roles {
+            return Err("--roles requires --strategic".into());
         } else if options.divisions.iter().any(|&count| count > 400) {
             return Err("legacy workloads support up to 400 active Divisions".into());
         }
@@ -182,8 +190,7 @@ fn run() -> Result<(), String> {
     let mut cases = Vec::new();
     for &count in &options.divisions {
         let total = options.total_divisions.unwrap_or(count);
-        let (initial, requests) =
-            fixture(count, total, options.shared_choke, options.mass_transfers)?;
+        let (initial, requests) = fixture(count, total, &options)?;
         let signature = map_fingerprint(initial.map());
         if options.mass_transfers {
             cases.push(measure_transfers(initial, &requests, &options)?);
@@ -473,9 +480,13 @@ fn transfer_trial(
 fn fixture(
     divisions: u32,
     total_divisions: u32,
-    shared_choke: bool,
-    mass_transfers: bool,
+    options: &Options,
 ) -> Result<(GameState, Vec<RelocationRequest>), String> {
+    use strategic::Case;
+    let shared_choke =
+        options.shared_choke || matches!(options.strategic, Some(Case::Choke | Case::Interrupted));
+    let contact = matches!(options.strategic, Some(Case::Combat | Case::Loans));
+    let mass_transfers = options.mass_transfers;
     let mut map = MicroHexMap::new();
     let mut cells = Vec::new();
     let mut formations = Vec::new();
@@ -489,7 +500,11 @@ fn fixture(
         };
         let slot = (group / 2) as i32;
         let sign = if faction == FactionId::SideA { -1 } else { 1 };
-        let (lane_q, lane_r, span, q) = if shared_choke {
+        let (lane_q, lane_r, span, q) = if contact {
+            // Two three-wide formations meet between q=0 and q=1.
+            let q = if faction == FactionId::SideA { -1 } else { 2 };
+            (q, slot * 12, 1, q)
+        } else if shared_choke {
             let lane = slot / 2;
             let lane_q = (12 + (lane % 10) * 22) * sign;
             let lane_r = (lane / 10) * 40;
@@ -507,7 +522,7 @@ fn fixture(
         let r = lane_r;
         let background = group >= divisions;
         let span = if background { 2 } else { span };
-        let last_row = if background { 4 } else { 34 };
+        let last_row = if background || contact { 4 } else { 34 };
         if !shared_choke || slot % 2 == 0 {
             for dq in -span..=span {
                 for dr in -4..=last_row {
@@ -614,13 +629,27 @@ fn fixture(
                     None,
                     true,
                 ));
-                units.push(Unit::new(
-                    id,
-                    faction,
-                    "Battalion",
-                    MicroHexCoord::new(q + cohort as i32 - 1, r + member as i32 - 2),
-                    MovementProfile::ProvisionalGround,
-                ));
+                let position = MicroHexCoord::new(q + cohort as i32 - 1, r + member as i32 - 2);
+                units.push(if options.roles {
+                    let kinds = ech_sim::BattalionType::ALL;
+                    // Rotate the six types between Divisions. Offset one
+                    // side so adjacent battles exercise different matchups.
+                    let index = (slot as usize / 2
+                        + (group % 2) as usize
+                        + cohort as usize * 3
+                        + member as usize)
+                        % kinds.len();
+                    let kind = kinds.get(index).ok_or("invalid role index")?;
+                    Unit::new_battalion(id, faction, "Battalion", position, *kind)
+                } else {
+                    Unit::new(
+                        id,
+                        faction,
+                        "Battalion",
+                        position,
+                        MovementProfile::ProvisionalGround,
+                    )
+                });
             }
         }
         if !background {
