@@ -12,6 +12,7 @@ pub(crate) enum Opening {
     Adaptive(FactionId),
     Strength(StrengthReview),
     March(MarchReview),
+    Roles(ech_sim::RoleReview),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -70,6 +71,54 @@ use FrontageDemo::{
 use Opening::{Adaptive, Counterattack, Manual, Observe};
 
 pub(crate) const REVIEWS: &[Review] = &[
+    Review::new(
+        "roles-mobility",
+        "Infantry versus motorised mobility",
+        80,
+        Opening::Roles(ech_sim::RoleReview::Mobility),
+    ),
+    Review::new(
+        "roles-terrain",
+        "Difficult terrain",
+        0,
+        Opening::Roles(ech_sim::RoleReview::Terrain),
+    ),
+    Review::new(
+        "roles-recon",
+        "Recon force assessment",
+        52,
+        Opening::Roles(ech_sim::RoleReview::Recon),
+    ),
+    Review::new(
+        "roles-armour",
+        "Light armour combat",
+        80,
+        Opening::Roles(ech_sim::RoleReview::Armour),
+    ),
+    Review::new(
+        "roles-division",
+        "Mixed Division movement",
+        0,
+        Opening::Roles(ech_sim::RoleReview::Division),
+    ),
+    Review::new(
+        "roles-loan",
+        "Attach and return reconnaissance",
+        0,
+        Opening::Roles(ech_sim::RoleReview::Loan),
+    ),
+    Review::new(
+        "roles-transport",
+        "Mixed strategic redeployment",
+        0,
+        Opening::Roles(ech_sim::RoleReview::Transport),
+    ),
+    Review::new(
+        "roles-transfer",
+        "Transfer last Corps and disband empty Army",
+        0,
+        Opening::Roles(ech_sim::RoleReview::Transfer),
+    ),
     Review::march(
         "redeploy-compare",
         "March versus redeploy",
@@ -368,6 +417,7 @@ pub(crate) const REVIEWS: &[Review] = &[
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Category {
     Essential,
+    Roles,
     Redeployment,
     Tactical12,
     Tactical11,
@@ -381,8 +431,9 @@ pub(crate) enum Category {
 }
 
 impl Category {
-    pub(crate) const ALL: [Self; 11] = [
+    pub(crate) const ALL: [Self; 12] = [
         Self::Essential,
+        Self::Roles,
         Self::Redeployment,
         Self::Tactical12,
         Self::Tactical11,
@@ -398,6 +449,7 @@ impl Category {
     pub(crate) const fn label(self) -> &'static str {
         match self {
             Self::Essential => "Essential tests",
+            Self::Roles => "Specialised Battalion Roles V1",
             Self::Redeployment => "Strategic Redeployment V1",
             Self::Tactical12 => "Tactical Formation AI V1.2",
             Self::Tactical11 => "Tactical Formation AI V1.1",
@@ -426,6 +478,70 @@ impl Review {
     pub(crate) fn guide(self) -> Guide {
         use Category::*;
         let (category, milestone, start, controls, expected, minutes) = match self.key {
+            "roles-mobility" => (
+                Roles,
+                Roles.label(),
+                "Two Battalions face five plains edges. Infantry U1008 already has its order.",
+                "While paused, click U1002 at (-2, -4), right-click (-1, -9) and press Space.",
+                "Motorised infantry arrives after 20 ticks. Infantry takes 30.",
+                3,
+            ),
+            "roles-terrain" => (
+                Roles,
+                Roles.label(),
+                "Armoured cars U1005 are ordered across rough ground.",
+                "Select cavalry U1003 at (-2, -3). Right-click (-2, 0) before pressing Space.",
+                "Cavalry covers three edges in 29 ticks. Armoured cars take 64.",
+                3,
+            ),
+            "roles-recon" => (
+                Roles,
+                Roles.label(),
+                "The Army strength report has a local reconnaissance screen.",
+                "Read the extra observed cells and confidence. Run until the observation updates.",
+                "A fresh Army observation still includes screened ground. The estimate is local.",
+                3,
+            ),
+            "roles-armour" => (
+                Roles,
+                Roles.label(),
+                "Light armour U1004 faces infantry U2004 on the plain.",
+                "Select U1004 at (0, 2), right-click the enemy at (1, 2) and press Space.",
+                "Light armour fights and advances onto the objective.",
+                3,
+            ),
+            "roles-division" => (
+                Roles,
+                Roles.label(),
+                "1st Division has all six roles, nine Battalions and an HQ.",
+                "Right-click (-7, 6) with 1st Division selected. Press Space to march.",
+                "All ten counters reach their assigned positions at the mixed column pace.",
+                3,
+            ),
+            "roles-loan" => (
+                Roles,
+                Roles.label(),
+                "Motorised reconnaissance U1020 belongs to 2nd Division.",
+                "Select U1020, Ctrl-right-click the HQ at (-5, -1) and confirm the loan to F110. Preview and confirm dissolution.",
+                "The scout returns to 2nd Division. Each command counts it only while it reports there.",
+                3,
+            ),
+            "roles-transport" => (
+                Roles,
+                Roles.label(),
+                "1st Division has a common friendly destination.",
+                "Choose Redeploy or press B. Right-click (-7, 6) and press Space.",
+                "All nine Battalions and the HQ finish unloading at their assigned positions.",
+                3,
+            ),
+            "roles-transfer" => (
+                Roles,
+                Roles.label(),
+                "Army 1 has one Corps, F20050. That Corps is selected.",
+                "Use Organise to transfer the Corps to Army 2 (F20051). Leave retention off.",
+                "The Corps joins Army 2 intact. Army 1 and its empty HQ leave the active roster.",
+                3,
+            ),
             "redeploy-compare" => (
                 Redeployment,
                 Redeployment.label(),
@@ -1331,6 +1447,7 @@ mod tests {
                         && !review.key.starts_with("tactical-")
                         && !review.key.starts_with("v12-")
                         && !review.key.starts_with("redeploy-")
+                        && !review.key.starts_with("roles-")
                 })
                 .copied()
                 .map(|review| {

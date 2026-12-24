@@ -22,6 +22,8 @@ use ech_sim::{FactionId, FormationId, GameState, TacticalAdvanceMode, Territoria
 
 #[path = "guided/redeployment.rs"]
 mod redeployment;
+#[path = "guided/roles.rs"]
+mod roles;
 
 const FIRST: FormationId = FormationId::new(110);
 const SECOND: FormationId = FormationId::new(130);
@@ -36,6 +38,7 @@ const LOAN: UnitId = UnitId::new(1020);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Goal {
     Journey(redeployment::Stage),
+    Role(roles::Stage),
     Zoom(ZoomTier),
     Stack,
     NamedHq,
@@ -213,6 +216,7 @@ fn lesson(key: &str) -> &'static [Step] {
                 "Choose Preview dissolve, then Confirm dissolve. Verify that Battalion 1020 returns to 2nd Division.",
             ),
         ],
+        _ if key.starts_with("roles-") => roles::lesson(key),
         _ => redeployment::lesson(key),
     }
 }
@@ -337,6 +341,7 @@ impl Guide {
         let tool = || world.resource::<FrontLineToolState>();
         match goal {
             Journey(stage) => self.journey.reached(world, self, stage),
+            Role(stage) => stage.reached(world, self),
             Zoom(tier) => {
                 let overview = world.resource::<Overview>();
                 overview.view_override == ViewOverride::Auto
@@ -666,6 +671,7 @@ fn refresh(world: &mut World, guide: &mut Guide, action: Option<Control>) {
             let hq = |id| state.oob().formation(id)?.hq_unit();
             let cell = match goal {
                 Goal::Journey(stage) => stage.anchor(guide, state),
+                Goal::Role(stage) => Some(stage.anchor()),
                 Goal::Select(id) => state.unit(id).map(|u| u.position()),
                 Goal::Box => state.unit(UnitId::new(1002)).map(|u| u.position()),
                 Goal::Command(id) => hq(id).and_then(|id| state.unit(id)).map(|u| u.position()),
@@ -827,6 +833,7 @@ fn highlight(world: &mut World, goal: Goal, guide: &Guide) -> Option<Rect> {
     use Goal::*;
     match goal {
         Journey(stage) => redeployment::highlight(world, guide, stage),
+        Role(stage) => stage.marker(world),
         Zoom(_) => button_rect(world, super::Action::Overview),
         Stack => unit_rect(world, HQ),
         NamedHq => button_rect(world, AccessAction::Unit(HQ)).or_else(|| unit_rect(world, HQ)),
@@ -1129,7 +1136,7 @@ pub(super) fn smoke(world: &mut World, step: u8, directory: &std::path::Path) ->
     use super::{Action, ReviewBrowserProbe, review_probe_click};
     use crate::clock::SpeedLevel;
     let key = std::env::var("ECH_GUIDED_LESSON").unwrap_or_else(|_| "v12-defended".into());
-    if key.starts_with("redeploy-") && step >= 10 {
+    if (key.starts_with("redeploy-") || key.starts_with("roles-")) && step >= 10 {
         return redeployment::smoke(world, step, directory);
     }
     let (owner, target) = match key.as_str() {
@@ -1137,7 +1144,7 @@ pub(super) fn smoke(world: &mut World, step: u8, directory: &std::path::Path) ->
         "v12-loan" => (SECOND, Cell::new(-5, -1)),
         "v12-defended" => (FIRST, DEFENDED),
         "v12-piacenza" => (THIRD, ASSIGNED),
-        key if key.starts_with("redeploy-") => (FIRST, MARCH),
+        key if key.starts_with("redeploy-") || key.starts_with("roles-") => (FIRST, MARCH),
         _ => panic!("Unsupported guided smoke lesson {key}"),
     };
     let march = key == "march-direct";
@@ -1176,13 +1183,16 @@ pub(super) fn smoke(world: &mut World, step: u8, directory: &std::path::Path) ->
                 return stack_input(world, step, directory);
             }
             let guide = world.resource::<Guide>();
-            if key.starts_with("redeploy-") {
+            if key.starts_with("redeploy-") || key.starts_with("roles-") {
                 let state = world.resource::<SimulationResource>().state();
                 let fronts = state
                     .front_line_orders()
                     .map(|o| o.id())
                     .collect::<Vec<_>>();
-                assert_eq!(fronts.is_empty(), key != "redeploy-front");
+                assert_eq!(
+                    fronts.is_empty(),
+                    !matches!(key.as_str(), "redeploy-front" | "roles-recon")
+                );
                 assert_eq!(guide.index, 0);
                 world.resource_mut::<ReviewBrowserProbe>().opening_fronts = fronts;
                 shot(world, "02-target");
