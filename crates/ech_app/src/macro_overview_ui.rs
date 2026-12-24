@@ -222,7 +222,13 @@ pub(crate) fn total_content(key: MacroKey, summary: &MacroSummary) -> CounterCon
                 format!("{grade}{}{mixed}", id.value())
             }
         } else {
-            let mut composition = profile_composition(&summary.profile_counts);
+            // A fixed-size badge must also fit six-role stacks. Detailed
+            // counts stay on the local inspection and breakdown surfaces.
+            let mut composition = if summary.profile_counts.len() > 1 {
+                "MIX".to_owned()
+            } else {
+                profile_composition(&summary.profile_counts)
+            };
             if summary.headquarters > 0 {
                 if !composition.is_empty() {
                     composition.push(' ');

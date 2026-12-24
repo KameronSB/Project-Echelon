@@ -463,6 +463,40 @@ fn id_for(ui: &PersonnelUi, source: Source) -> Option<FormationId> {
     }
 }
 
+/// Locate the next visible transfer control without scrolling or changing the
+/// selection. With no destination, only resolve the existing review button.
+pub(crate) fn assignment_picker(
+    world: &mut World,
+    target: impl Into<Option<FormationId>>,
+) -> Option<Entity> {
+    let wanted = if let Some(target) = target.into() {
+        if !world
+            .get_resource::<HudLayout>()?
+            .visible(HudPanel::Assignment)
+        {
+            return crate::command_cards::organise_entity(world);
+        }
+        let ui = world.get_resource::<PersonnelUi>()?;
+        if ui.manager.review.is_some() {
+            Control::Confirm
+        } else if ui.manager.assigning {
+            let slot =
+                (0..TREE_PAGE).find(|&slot| id_for(ui, Source::Tree(slot)) == Some(target))?;
+            Control::Pick(Source::Tree(slot))
+        } else {
+            Control::Assign
+        }
+    } else {
+        Control::Confirm
+    };
+    world
+        .query::<(Entity, &Action, &InheritedVisibility)>()
+        .iter(world)
+        .find_map(|(entity, action, visible)| {
+            (*action == Action::Manage(wanted) && visible.get()).then_some(entity)
+        })
+}
+
 pub(super) fn refresh(world: &mut World, owner: CountryId) {
     let sim = world.resource::<SimulationResource>();
     let state = sim.state();
@@ -872,6 +906,11 @@ pub(super) fn describe(key: Caption, ui: &PersonnelUi, state: &GameState) -> Str
                 let organic = state.oob().administrative_parent(id);
                 match (op, organic) {
                     (None, None) => "Independent command".into(),
+                    (_, Some(home)) if !home.is_active() => format!(
+                        "{}  ·  Former command {} disbanded",
+                        op.map_or("Independent", |parent| parent.technical_label()),
+                        home.technical_label()
+                    ),
                     (None, Some(parent)) => {
                         format!("Independent  ·  Organic to {}", parent.technical_label())
                     }
@@ -889,7 +928,9 @@ pub(super) fn describe(key: Caption, ui: &PersonnelUi, state: &GameState) -> Str
                     ),
                 }
             });
-            let retained = if state.reinforcement_front(id).is_some() {
+            let retained = if state.command_retained(id) {
+                "  ·  Retain when empty"
+            } else if state.reinforcement_front(id).is_some() {
                 "  ·  Outside current orders"
             } else if state.formation_kept_independent(id) {
                 "  ·  Kept independent"

@@ -99,10 +99,11 @@ fn brief_lines(text: &str) -> String {
 }
 
 fn stack_hint(
-    state: &ech_sim::GameState,
+    sim: &SimulationResource,
     ids: &[UnitId],
     policy: crate::combat::CombatVisibilityPolicy,
 ) -> String {
+    let state = sim.state();
     let mut labels = ids
         .iter()
         .filter_map(|&id| state.unit(id))
@@ -110,6 +111,12 @@ fn stack_hint(
         .take(HINT_MEMBERS)
         .map(|unit| member_label(state, unit))
         .collect::<Vec<_>>();
+    if let [id] = ids
+        && !labels.is_empty()
+        && let Some(hint) = crate::military::BattalionHint::read(sim, *id)
+    {
+        labels.push(hint.compact());
+    }
     match ids.len() {
         0 => {}
         1 => labels.push("Click to select   Ctrl toggles   2x HQ for command".to_owned()),
@@ -227,7 +234,7 @@ pub(super) fn update(
                     .as_deref()
                     .map_or_else(String::new, |hover| brief_lines(&hover.summary)),
                 Target::Micro(filter) => micro_cache.as_deref().map_or_else(String::new, |cache| {
-                    stack_hint(state, &cache.members(filter), policy)
+                    stack_hint(&simulation, &cache.members(filter), policy)
                 }),
                 Target::Unit(id) => state
                     .unit(id)
@@ -277,16 +284,12 @@ mod tests {
     fn stack_hint_is_bounded_and_excludes_hidden_units() {
         let sim = SimulationResource::provisional();
         let ids = [1090, 1001, 1002, 1003, 1004].map(UnitId::new);
-        let hint = stack_hint(
-            sim.state(),
-            &ids,
-            crate::combat::CombatVisibilityPolicy::default(),
-        );
+        let hint = stack_hint(&sim, &ids, crate::combat::CombatVisibilityPolicy::default());
         assert!(hint.contains("HQ") && hint.contains("#U1090 ") && hint.contains("Parent"));
         assert!(hint.contains("STR") && hint.contains("ORG") && hint.contains("1 more"));
         assert!(!hint.contains("#U1004 "));
         let hidden = crate::combat::CombatVisibilityPolicy::for_factions(false, true);
-        let hint = stack_hint(sim.state(), &[ids[0], UnitId::new(2090)], hidden);
+        let hint = stack_hint(&sim, &[ids[0], UnitId::new(2090)], hidden);
         assert!(!hint.contains("#U1090 ") && hint.contains("#U2090 "));
     }
 

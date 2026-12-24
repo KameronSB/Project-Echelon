@@ -6,7 +6,9 @@ use std::{
 };
 
 use bevy::{ecs::system::SystemParam, prelude::*, window::PrimaryWindow};
-use ech_sim::{CombatProfileId, UnitId};
+#[cfg(test)]
+use ech_sim::CombatProfileId;
+use ech_sim::UnitId;
 
 use crate::{
     combat::CombatVisibilityPolicy,
@@ -94,12 +96,13 @@ impl Caption {
             local: presence.units.len(),
             transporting,
             total: presence.total_battalions,
-            symbol: if presence.profile_counts.len() == 1
-                && presence
+            symbol: if presence.profile_counts.len() == 1 {
+                presence
                     .profile_counts
-                    .contains_key(&CombatProfileId::InfantryBattalion)
-            {
-                CounterSymbol::Infantry
+                    .keys()
+                    .next()
+                    .and_then(|id| id.battalion_type())
+                    .map_or(CounterSymbol::Mixed, CounterSymbol::from)
             } else {
                 CounterSymbol::Mixed
             },

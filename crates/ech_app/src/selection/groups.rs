@@ -70,7 +70,10 @@ impl Group {
         self.owner == sim.controlled_country()
             && self.units.iter().all(|id| {
                 state.unit_country(id) == Some(self.owner)
-                    && state.unit(id).is_some_and(|u| policy.permits(u.faction()))
+                    && state.unit(id).is_some_and(|u| {
+                        policy.permits(u.faction())
+                            && u.disposition() != ech_sim::UnitDisposition::Disbanded
+                    })
             })
             && self.commands.iter().copied().all(|id| {
                 state.command_formation_country(id) == Some(self.owner)

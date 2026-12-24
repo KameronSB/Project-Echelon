@@ -104,6 +104,10 @@ const GROUPS: &[(&str, &[(&str, &str)])] = &[
         "Change duties",
         &[
             (
+                "Empty commands",
+                "Before transferring the last subordinate, use Organise → Retain command to keep an eligible HQ. Otherwise an empty command may disband after transfer. Review Disband empty command in Organise.",
+            ),
+            (
                 "Ctrl + right",
                 "On a friendly HQ or portrait, reassign selected commands or propose a temporary Battalion loan. On a friendly line, review joining that sector.",
             ),
@@ -122,6 +126,14 @@ const GROUPS: &[(&str, &[(&str, &str)])] = &[
     (
         "Read the reports",
         &[
+            (
+                "Battalion types",
+                "An X marks infantry, a diagonal marks reconnaissance and a track outline marks armour. Two wheel marks mean motorised. A diamond marks mixed stacks or a regional total. Inspect a Battalion for terrain costs, attack and supply.",
+            ),
+            (
+                "Mixed commands",
+                "Overview counts current Battalions, including borrowed units, once under their effective command. HQs are separate. The slowest member limits a mixed column. Check Operations for the admitted pace.",
+            ),
             (
                 "Force ratio",
                 "Available local attack divided by the upper estimate of deployed enemy defence. 1.00× means parity. 2.00× means double. Unknown or stale estimates need more observation.",

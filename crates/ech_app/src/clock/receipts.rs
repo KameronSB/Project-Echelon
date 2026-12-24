@@ -423,6 +423,15 @@ fn subject(command: &C, state: &ech_sim::GameState) -> String {
             }
         }
         C::CancelHandoff { .. } => "Cancel pending handoff".into(),
+        C::SetCommandRetention { formation, retain } => {
+            let action = if *retain {
+                "Retain"
+            } else {
+                "Allow automatic disband"
+            };
+            format!("{action} · {}", name(*formation))
+        }
+        C::DisbandEmptyCommand { formation } => format!("Disband · {}", name(*formation)),
         C::TransferFormations {
             formations, parent, ..
         } => match parent {
@@ -562,6 +571,8 @@ pub(super) fn rejection_reason(result: &R, state: &ech_sim::GameState) -> Option
         R::BattleGroup(BattleGroupCommandResult::Rejected(reason)) => reason.to_string(),
         R::Personnel(PersonnelCommandResult::Rejected(reason)) => reason.to_string(),
         R::Handoff(ech_sim::HandoffResult::Rejected(reason)) => reason.to_string(),
+        R::CommandLifecycleRejected(reason) => reason.clone(),
+        R::CommandRetentionSet { .. } | R::EmptyCommandDisbanded { .. } => return None,
         R::FrontageMission(FrontageMissionResult::Rejected(reason)) => reason.to_string(),
         R::OffensiveRecovery(OffensiveRecoveryResult::Rejected(reason)) => reason.to_string(),
         R::CommandAssignment(CommandAssignmentResult::Rejected(reason)) => {

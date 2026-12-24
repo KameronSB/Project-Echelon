@@ -224,6 +224,46 @@ fn propose(sim: &SimulationResource, command: GameCommand) -> Result<Review, Str
             creation = Some(preview);
             text
         }
+        GameCommand::SetCommandRetention { formation, retain } => {
+            if !state.can_retain_command(*formation)
+                || state.command_retained(*formation) == *retain
+            {
+                return Err("Retention changed. Review this command again.".into());
+            }
+            Briefing {
+                title: if *retain { "Retain command" } else { "Allow automatic disband" }.into(),
+                scope: name(state, *formation).to_owned(),
+                lines: vec![if *retain {
+                    "Keep this command and its HQ even after the last subordinate transfers away."
+                } else {
+                    "Allow disbandment when a completed transfer leaves this command empty and eligible."
+                }.into()],
+                staffing: String::new(),
+                impact: "Existing reporting lines and orders stay in place.".into(),
+            }
+        }
+        GameCommand::DisbandEmptyCommand { formation } => {
+            state.can_disband_empty_command(*formation)?;
+            let hq = state
+                .oob()
+                .formation(*formation)
+                .and_then(|record| record.hq_unit());
+            let staffing = hq
+                .and_then(|id| state.unit_personnel_status(id))
+                .map_or_else(String::new, |status| {
+                    format!("Return {} HQ personnel to reserve.", status.actual.total())
+                });
+            Briefing {
+                title: "Disband empty command".into(),
+                scope: name(state, *formation).to_owned(),
+                lines: vec![hq.map_or_else(
+                    || "Remove this command from the hierarchy.".into(),
+                    |id| format!("Remove this command and physical HQ #U{}.", id.value()),
+                )],
+                staffing,
+                impact: "Release the command appointments. All combat units remain in play.".into(),
+            }
+        }
         GameCommand::Reorganise { preview, .. } => handoff::handoff_text(
             state,
             owner.ok_or("Select a country before reorganising.")?,
@@ -309,8 +349,12 @@ fn propose(sim: &SimulationResource, command: GameCommand) -> Result<Review, Str
                     scope.push_str(&reinforcement::membership(state, army.id(), formations));
                 }
             }
-            let mut impact =
-                String::from("Locations, ownership, HQs and manual orders stay unchanged.");
+            let mut impact = String::from(
+                "Transferred units keep their locations, ownership and manual orders.",
+            );
+            if parent.is_some() {
+                handoff::warn_empty_source(state, formations, &mut impact);
+            }
             if retained {
                 impact.push_str("\nMembership only. Orders and participants stay in place. Use Join frontline or Join operation separately when available.");
             }
@@ -380,9 +424,9 @@ pub(crate) fn confirm_review(world: &mut World) {
             *formations == handoff::sources(world)
         }
         GameCommand::Reorganise { preview, .. } => preview.formations == handoff::sources(world),
-        GameCommand::SetFrontLineParticipation { formation, .. } => {
-            handoff::sources(world) == [*formation]
-        }
+        GameCommand::SetFrontLineParticipation { formation, .. }
+        | GameCommand::SetCommandRetention { formation, .. }
+        | GameCommand::DisbandEmptyCommand { formation } => handoff::sources(world) == [*formation],
         GameCommand::ApplyBattleGroup { preview, .. } => matches!(
             &preview.request.action,
             ech_sim::BattleGroupAction::Update{remove_units,..}

@@ -112,7 +112,7 @@ pub(in crate::personnel_ui) fn handoff_text(
             }
             if other==HandoffAction::Independent {
                 summary.push_str("Operate independently.");
-                if preview.formations.iter().all(|&id|state.oob().administrative_parent(id).is_some()){
+                if preview.formations.iter().all(|&id| state.oob().administrative_parent(id).is_some_and(|home| home.is_active())) {
                     summary.push_str(" Use Return to organic command to rejoin.");
                 }
             }else{
@@ -143,7 +143,15 @@ pub(in crate::personnel_ui) fn handoff_text(
     if !retained.is_empty() {
         impact.push_str(&format!("\nProtected · {retained}"));
     }
-    impact.push_str("\nPositions, stocks, personnel and organic command stay unchanged.");
+    if matches!(
+        preview.action,
+        HandoffAction::ReportTo(_)
+            | HandoffAction::ReportToArmy { .. }
+            | HandoffAction::ReportAndJoin { .. }
+    ) {
+        warn_empty_source(state, &preview.formations, &mut impact);
+    }
+    impact.push_str("\nUnits keep their positions, stocks, personnel and organic records.");
     Ok(Briefing {
         title: destination(state, preview.action),
         scope,

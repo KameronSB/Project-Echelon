@@ -167,6 +167,12 @@ impl Plugin for MapSelectionPlugin {
             )
             .add_session_systems(Startup, setup_selection)
             .add_session_systems(
+                Update,
+                reconcile_command_selection
+                    .after(crate::clock::AuthoritativeTick)
+                    .before(crate::clock::GameplayCommandCollection::Toolbar),
+            )
+            .add_session_systems(
                 PostUpdate,
                 update_camera_gesture_motion
                     .after(bevy::camera::CameraUpdateSystems)
@@ -223,6 +229,38 @@ impl Plugin for MapSelectionPlugin {
                     .in_set(ContextualOrderResolved)
                     .in_set(crate::clock::GameplayCommandCollection::Map),
             );
+    }
+}
+
+/// The OOB panel can be closed during a pending transfer or disbandment.
+/// Recheck only selected IDs at a structural boundary, including while paused.
+pub(crate) fn reconcile_command_selection(
+    sim: Res<SimulationResource>,
+    mut stamp: Local<Option<u64>>,
+    mut units: ResMut<MapSelection>,
+    mut commands: Option<ResMut<crate::operational_ui::FormationSelection>>,
+) {
+    if *stamp == Some(sim.oob_version()) && !sim.is_added() {
+        return;
+    }
+    *stamp = Some(sim.oob_version());
+    let state = sim.state();
+    if let Some(formations) = commands.as_deref_mut() {
+        formations.retain_existing(state.oob());
+    }
+    let stale = |id| {
+        state
+            .unit(id)
+            .is_none_or(|unit| unit.disposition() == ech_sim::UnitDisposition::Disbanded)
+    };
+    if units.units.iter().any(stale) {
+        let selected = &mut units.units;
+        selected.selected.retain(|&id| !stale(id));
+        if selected.selected.is_empty() {
+            units.clear_units();
+        } else if selected.primary.is_some_and(stale) {
+            selected.primary = selected.selected.last().copied();
+        }
     }
 }
 

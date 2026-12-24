@@ -139,7 +139,10 @@ impl SimulationResource {
     fn routes_to_country(&self, command: &GameCommand) -> bool {
         matches!(
             command,
-            GameCommand::Reorganise { .. } | GameCommand::CancelHandoff { .. }
+            GameCommand::Reorganise { .. }
+                | GameCommand::CancelHandoff { .. }
+                | GameCommand::SetCommandRetention { .. }
+                | GameCommand::DisbandEmptyCommand { .. }
         ) || (self.state.uses_explicit_countries() && command.requires_country_authority())
     }
 

@@ -319,7 +319,10 @@ impl FormationSelection {
 
     pub(crate) fn retain_existing(&mut self, oob: &OrderOfBattle) {
         let before = self.selected.len();
-        self.selected.retain(|id| oob.formation(*id).is_some());
+        self.selected.retain(|id| {
+            oob.formation(*id)
+                .is_some_and(ech_sim::FormationRecord::is_active)
+        });
         if self.primary.is_some_and(|id| !self.selected.contains(&id)) {
             self.primary = self.selected.last().copied();
         }
@@ -1029,7 +1032,9 @@ fn build_formation_summary(
     tick: SimTick,
 ) -> Option<FormationSummary> {
     let oob = simulation.state().oob();
-    let record = oob.formation(formation)?;
+    let record = oob
+        .formation(formation)
+        .filter(|record| record.is_active())?;
     let mut subtree = BTreeSet::new();
     let mut stack = vec![formation];
     while let Some(id) = stack.pop() {
@@ -1278,6 +1283,7 @@ fn refresh_formation_condition(summary: &mut FormationSummary, simulation: &Simu
     summary.maximum_strength = maximum_strength;
     summary.current_organisation = current_organisation;
     summary.maximum_organisation = maximum_organisation;
+    summary.effective_battalions = readiness.combat_unit_count;
     summary.readiness = readiness;
 }
 

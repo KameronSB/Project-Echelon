@@ -59,6 +59,9 @@ fn summarize_entries(entries: impl IntoIterator<Item = ReadinessEntry>) -> Readi
     let mut organisation_weighted = 0_u128;
     let mut organisation_weight = 0_u128;
     for entry in entries {
+        if entry.disposition == UnitDisposition::Disbanded {
+            continue;
+        }
         if entry.disposition == UnitDisposition::Defeated {
             summary.defeated_count += 1;
             continue;
@@ -195,6 +198,12 @@ mod tests {
                 UnitDisposition::Active,
                 (100, 100),
                 (100, 100),
+            ),
+            entry(
+                UnitRole::Headquarters,
+                UnitDisposition::Disbanded,
+                (0, 100),
+                (0, 100),
             ),
             entry(
                 UnitRole::Battalion,

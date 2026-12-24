@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use bevy::{prelude::*, transform::TransformSystems};
 use ech_core::MicroHexCoord;
-use ech_sim::{CombatProfileId, FactionId, FormationKind, GameState, Unit, UnitId, UnitRole};
+use ech_sim::{FactionId, FormationKind, GameState, Unit, UnitId, UnitRole};
 
 use crate::{
     map_layout::micro_hex_center_xz,
@@ -262,11 +262,7 @@ pub(crate) fn local_counter_point(
 #[derive(Clone, Copy, Debug, Component, Eq, PartialEq)]
 pub(crate) struct UnitMarker(pub(crate) UnitId);
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum CounterRoleSymbol {
-    Infantry,
-    Headquarters,
-}
+use crate::counter_style::CounterSymbol as CounterRoleSymbol;
 
 #[derive(Component)]
 #[allow(dead_code)] // Semantic marker queried by presentation diagnostics and tests.
@@ -577,7 +573,15 @@ fn reconcile_unit_presentation(
         return;
     }
     *observed = Some(stamp);
-    for unit in simulation.state().units().filter(|unit| unit.is_on_map()) {
+    for unit in simulation.state().units() {
+        if !unit.is_on_map() {
+            if unit.disposition() == ech_sim::UnitDisposition::Disbanded
+                && let Some(entities) = presentation_index.0.remove(&unit.id())
+            {
+                commands.entity(entities.marker).despawn();
+            }
+            continue;
+        }
         if presentation_index.0.contains_key(&unit.id()) {
             continue;
         }
@@ -592,10 +596,7 @@ fn counter_symbols(unit: &Unit, state: &GameState) -> Option<(CounterRoleSymbol,
         UnitRole::Battalion => state.oob().battalion_formation_for_unit(unit.id()),
         UnitRole::Headquarters => state.oob().hq_formation_for_unit(unit.id()),
     }?;
-    let role = match unit.combat_profile_id() {
-        CombatProfileId::InfantryBattalion => CounterRoleSymbol::Infantry,
-        CombatProfileId::Headquarters => CounterRoleSymbol::Headquarters,
-    };
+    let role = CounterRoleSymbol::for_unit(unit);
     Some((role, CounterEchelon::for_formation(formation.kind())?))
 }
 
@@ -1061,8 +1062,12 @@ pub(crate) fn bounded_unit_label(label: &str, limit: usize) -> String {
 }
 
 pub(crate) fn unit_activity(unit: &Unit, state: &GameState) -> &'static str {
-    if unit.disposition() == ech_sim::UnitDisposition::Defeated {
-        "Defeated"
+    if !unit.is_on_map() {
+        if unit.disposition() == ech_sim::UnitDisposition::Disbanded {
+            "Disbanded"
+        } else {
+            "Defeated"
+        }
     } else {
         micro_stacks::activity(unit, state).label()
     }
@@ -1111,9 +1116,9 @@ pub(crate) fn unit_hierarchy_text(unit: &Unit, state: &GameState) -> String {
 
 fn unit_hover_text(unit: &Unit, state: &GameState) -> String {
     let grade = physical_grade(unit, state);
-    let identity = match unit.combat_profile_id() {
-        CombatProfileId::InfantryBattalion => format!("{} Infantry", crate::military::role(unit)),
-        CombatProfileId::Headquarters => physical_hq_label(
+    let identity = match unit.battalion_definition() {
+        Some(profile) => format!("{} {}", crate::military::role(unit), profile.label),
+        None => physical_hq_label(
             state
                 .oob()
                 .hq_formation_for_unit(unit.id())

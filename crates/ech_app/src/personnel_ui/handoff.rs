@@ -42,6 +42,38 @@ pub(super) fn sources(world: &World) -> Vec<FormationId> {
     }
 }
 
+/// Reviewable consequence only. The simulation checks pending work,
+/// temporary returns and active duties when the transfer actually completes.
+pub(super) fn warn_empty_source(state: &GameState, sources: &[FormationId], impact: &mut String) {
+    let now = state.clock().elapsed();
+    let parents = sources
+        .iter()
+        .filter_map(|&id| state.oob().effective_parent(id, now))
+        .map(|f| f.id())
+        .collect::<BTreeSet<_>>();
+    for parent in parents {
+        if state.can_retain_command(parent)
+            && state
+                .oob()
+                .effective_children(parent, now)
+                .iter()
+                .all(|child| sources.contains(&child.id()))
+        {
+            let action = if state.command_retained(parent)
+                || state.formation_kept_independent(parent)
+            {
+                "The command and its HQ are retained."
+            } else {
+                "If eligible, this command and its HQ disband. To keep them, cancel and choose Retain command before transferring."
+            };
+            impact.push_str(&format!(
+                "\n{} loses its last report. {action}",
+                name(state, parent)
+            ));
+        }
+    }
+}
+
 pub(super) fn feedback(result: &HandoffResult) -> String {
     match result {
         HandoffResult::Completed(_) => "Handoff completed.".into(),
@@ -242,6 +274,9 @@ pub(super) enum Duty {
     CancelPending,
     ResumeFrontage,
     ReviewMarch,
+    RetainCommand,
+    AllowDisband,
+    DisbandEmpty,
 }
 
 pub(super) fn setup(main: &mut ChildSpawnerCommands, theme: &OperationalUiTheme) {
@@ -258,6 +293,9 @@ pub(super) fn setup(main: &mut ChildSpawnerCommands, theme: &OperationalUiTheme)
         (CancelPending, "Cancel pending handoff"),
         (ResumeFrontage, "Resume frontage"),
         (ReviewMarch, "Review blocking march"),
+        (RetainCommand, "Retain command"),
+        (AllowDisband, "Allow automatic disband"),
+        (DisbandEmpty, "Disband empty command"),
     ]
     .map(|(action, title)| (Action::Manage(manager::Control::Duty(action)), title));
     controls(main, theme, &actions);
@@ -375,7 +413,7 @@ pub(super) fn options(sim: &SimulationResource, ui: &PersonnelUi) -> Options {
         state
             .oob()
             .administrative_parent(id)
-            .is_some_and(|home| Some(home.id()) != parent(id).map(|p| p.id()))
+            .is_some_and(|home| home.is_active() && Some(home.id()) != parent(id).map(|p| p.id()))
     }) {
         result.buttons.push(Organic);
     }
@@ -393,6 +431,31 @@ pub(super) fn options(sim: &SimulationResource, ui: &PersonnelUi) -> Options {
     );
     if result.buttons.contains(&ReviewMarch) {
         result.detail.push_str("\nReview blocking march opens the retained march. Cancel move there to release its hold and resume frontline deployment.");
+    }
+    if state.can_retain_command(id) {
+        if state.command_retained(id) {
+            result.buttons.push(AllowDisband);
+            result
+                .detail
+                .push_str("\nRetained · keep the command and HQ when empty.");
+        } else {
+            result.buttons.push(RetainCommand);
+            result
+                .detail
+                .push_str("\nAutomatic disband if empty and eligible after transfer.");
+        }
+        match state.can_disband_empty_command(id) {
+            Ok(()) => result.buttons.push(DisbandEmpty),
+            Err(reason)
+                if state
+                    .oob()
+                    .effective_children(id, state.clock().elapsed())
+                    .is_empty() =>
+            {
+                result.detail.push_str(&format!("\n{reason}"));
+            }
+            Err(_) => {}
+        }
     }
     if result.physical {
         if let Some((group, _)) = loan(state, id) {
@@ -504,7 +567,7 @@ pub(crate) fn inspector_handoff(
     } else if state
         .oob()
         .administrative_parent(id)
-        .is_some_and(|home| Some(home.id()) != superior.map(|p| p.id()))
+        .is_some_and(|home| home.is_active() && Some(home.id()) != superior.map(|p| p.id()))
     {
         Duty::Organic
     } else {
@@ -566,6 +629,23 @@ pub(super) fn prepare(
         return Err("Select active commands belonging to your country.".into());
     }
     let action = match duty {
+        RetainCommand | AllowDisband | DisbandEmpty => {
+            if ids != [id] || !state.can_retain_command(id) {
+                return Err("Choose one eligible higher command.".into());
+            }
+            if duty == DisbandEmpty {
+                state.can_disband_empty_command(id)?;
+                return Ok(GameCommand::DisbandEmptyCommand { formation: id });
+            }
+            let retain = duty == RetainCommand;
+            if state.command_retained(id) == retain {
+                return Err("Retention changed. Review the command again.".into());
+            }
+            return Ok(GameCommand::SetCommandRetention {
+                formation: id,
+                retain,
+            });
+        }
         Detach => HandoffAction::Independent,
         Organic => HandoffAction::Organic,
         Withdraw if !state.can_amend_operation(id, false) => {
@@ -691,6 +771,8 @@ pub(super) fn handle(world: &mut World, duty: Duty) {
     match proposal {
         Ok(
             cmd @ (GameCommand::Reorganise { .. }
+            | GameCommand::SetCommandRetention { .. }
+            | GameCommand::DisbandEmptyCommand { .. }
             | GameCommand::ApplyBattleGroup { .. }
             | GameCommand::SetFrontLineParticipation { .. }),
         ) => review_command(world, cmd),

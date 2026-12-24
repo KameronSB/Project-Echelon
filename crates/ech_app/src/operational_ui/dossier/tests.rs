@@ -464,6 +464,103 @@ fn operation_status_distinguishes_recovering_waiting_and_blocked() {
 }
 
 #[test]
+#[ignore = "requires the canonical Northern Italy V3 package"]
+fn specialised_battalion_overviews_show_current_roles_and_preserve_privacy() {
+    let dir = std::env::var_os("ECH_V3_ASSET_DIR").map_or_else(
+        || {
+            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../../map-generation/output/northern-italy-v3")
+        },
+        std::path::PathBuf::from,
+    );
+    let data = ech_core::imported_map::ImportedMap::load(&dir).unwrap();
+    let rivers = ech_sim::RiverCrossings::from_imported(
+        &data.rivers,
+        &data.map,
+        ech_sim::RiverCrossingRules::v1(),
+    )
+    .unwrap();
+    let initial = ech_sim::build_mixed_northern_italy_free_play(data.map, rivers).unwrap();
+    for side in [FactionId::SideA, FactionId::SideB] {
+        let sim = SimulationResource::for_player(initial.clone(), side);
+        let state = sim.state();
+        let work = state.work_diagnostics();
+        let mut roles = BTreeSet::new();
+        for unit in state.units().filter(|unit| unit.is_on_map()) {
+            let Some(kind) = unit.battalion_type() else {
+                continue;
+            };
+            let hint = crate::military::BattalionHint::read(&sim, unit.id())
+                .unwrap()
+                .text();
+            let sheet = Sheet::unit(&sim, unit.id(), Page::Overview).unwrap();
+            let profile = kind.definition();
+            assert!(sheet.heading.contains(profile.label));
+            if unit.faction() != side {
+                assert!(sheet.rows.is_empty());
+                assert!(hint.contains("at establishment"));
+                continue;
+            }
+            assert!(hint.contains(profile.purpose) && hint.contains("personnel"));
+            assert!(sheet.rows.len() <= ROWS);
+            assert!(
+                sheet
+                    .rows
+                    .iter()
+                    .any(|(label, value)| *label == "Role" && value == profile.purpose)
+            );
+            assert!(
+                sheet
+                    .rows
+                    .iter()
+                    .any(|(label, value)| *label == "Supply demand"
+                        && value.contains(&format!("{}%", profile.supply_percent)))
+            );
+            assert_eq!(
+                sheet
+                    .rows
+                    .iter()
+                    .any(|(label, _)| *label == "Reconnaissance"),
+                profile.observation_radius > 0
+            );
+            roles.insert(kind);
+        }
+        assert_eq!(roles.len(), ech_sim::BattalionType::ALL.len());
+        for formation in state
+            .oob()
+            .formations()
+            .filter(|r| r.is_active() && r.faction() == side)
+        {
+            let id = formation.id();
+            let summary = build_formation_summary(&sim, id, sim.clock().elapsed()).unwrap();
+            let sheet = Sheet::formation(&sim, &summary, Page::Overview, false).unwrap();
+            assert!(sheet.rows.len() <= ROWS);
+            let (_, mix) = sheet
+                .rows
+                .iter()
+                .find(|(label, _)| *label == "Effective Battalions")
+                .unwrap();
+            let counts = state.battalion_composition(id);
+            assert_eq!(
+                counts.iter().sum::<u32>() as usize,
+                summary.effective_battalions,
+                "{id}"
+            );
+            for (kind, count) in ech_sim::BattalionType::ALL.into_iter().zip(counts) {
+                if count > 0 {
+                    assert!(
+                        mix.lines()
+                            .any(|line| line == format!("{count} × {}", kind.definition().label))
+                    );
+                }
+            }
+        }
+        assert_eq!(state, &initial);
+        assert_eq!(state.work_diagnostics(), work);
+    }
+}
+
+#[test]
 fn dossier_physical_counts_match_authority_and_records_remain_private() {
     let mut sim = demo();
     for _ in 0..4 {

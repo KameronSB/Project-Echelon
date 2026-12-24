@@ -4,8 +4,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use bevy::{ecs::system::SystemParam, prelude::*, window::PrimaryWindow};
 use ech_core::MicroHexCoord;
 use ech_sim::{
-    CombatId, CombatProfileId, FactionId, GameState, MovementPlanSource, OrderStatus,
-    ParticipantState, Unit, UnitDisposition, UnitId, UnitRole,
+    CombatId, FactionId, GameState, MovementPlanSource, OrderStatus, ParticipantState, Unit,
+    UnitDisposition, UnitId, UnitRole,
 };
 
 use super::{CounterIdentityLabel, CounterLabelObstacle, CounterRegion};
@@ -65,42 +65,10 @@ impl Activity {
 }
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
-enum CounterType {
-    Infantry,
-    Headquarters,
-    Mixed,
-}
-
-impl CounterType {
-    fn label(self) -> &'static str {
-        match self {
-            Self::Infantry => "infantry",
-            Self::Headquarters => "HQ",
-            Self::Mixed => "mixed/unknown type",
-        }
-    }
-
-    fn from_profile(profile: CombatProfileId) -> Self {
-        match profile {
-            CombatProfileId::InfantryBattalion => Self::Infantry,
-            CombatProfileId::Headquarters => Self::Headquarters,
-        }
-    }
-
-    fn symbol(self) -> CounterSymbol {
-        match self {
-            Self::Infantry => CounterSymbol::Infantry,
-            Self::Headquarters => CounterSymbol::Headquarters,
-            Self::Mixed => CounterSymbol::Mixed,
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub(crate) struct GroupKey {
     coordinate: MicroHexCoord,
     faction: FactionId,
-    profile: CounterType,
+    profile: CounterSymbol,
     activity: Activity,
     /// Physical HQ identity never merges into a combat stack or another HQ.
     headquarters: Option<UnitId>,
@@ -477,7 +445,7 @@ impl MicroStackCache {
                         .join("\n");
                     let types = types
                         .into_iter()
-                        .map(CounterType::label)
+                        .map(CounterSymbol::label)
                         .collect::<Vec<_>>()
                         .join(", ");
                     let readiness =
@@ -513,7 +481,7 @@ impl MicroStackCache {
         let start = GroupKey {
             coordinate: filter.coordinate,
             faction: filter.faction,
-            profile: CounterType::Infantry,
+            profile: CounterSymbol::Infantry,
             activity: Activity::Routed,
             headquarters: None,
         };
@@ -658,9 +626,9 @@ fn observe(state: &GameState, id: UnitId, policy: CombatVisibilityPolicy) -> Opt
         key: GroupKey {
             coordinate: unit.position(),
             faction: unit.faction(),
-            profile: CounterType::from_profile(unit.combat_profile_id()),
+            profile: CounterSymbol::for_unit(unit),
             activity,
-            headquarters: (unit.combat_profile_id() == CombatProfileId::Headquarters).then_some(id),
+            headquarters: (unit.role() == UnitRole::Headquarters).then_some(id),
         },
         operational_reserve,
         committed_reserve,
@@ -899,8 +867,12 @@ fn collapse_tactical_block(rows: &mut [LocalEntry], state: &GameState) {
         }
         return;
     }
+    let mut symbol = first.content.symbol;
     let mut members = first.members.clone();
     for row in others {
+        if row.content.symbol != symbol {
+            symbol = CounterSymbol::Mixed;
+        }
         members.extend(&row.members);
         row.tactical = TacticalFace::Covered;
     }
@@ -925,11 +897,7 @@ fn collapse_tactical_block(rows: &mut [LocalEntry], state: &GameState) {
         filter,
         content: CounterContent {
             faction: filter.faction,
-            symbol: if hq_count > 0 {
-                CounterSymbol::Mixed
-            } else {
-                CounterSymbol::Infantry
-            },
+            symbol,
             count: members.len().to_string(),
             activity: if transporting {
                 "»"
@@ -1280,7 +1248,11 @@ fn local_entries(groups: &[(GroupKey, &Group)]) -> Vec<LocalEntry> {
             filter: StackFilter::local(key.coordinate, key.faction),
             content: CounterContent {
                 faction: key.faction,
-                symbol: CounterType::Mixed.symbol(),
+                symbol: if remaining.iter().all(|(other, _)| other.profile == key.profile) {
+                    key.profile
+                } else {
+                    CounterSymbol::Mixed
+                },
                 echelon: None,
                 supplement: String::new(),
             count: format!("{battalions}B/{rows}R"),
@@ -1367,7 +1339,7 @@ fn group_entry(key: GroupKey, group: &Group, slot: usize) -> LocalEntry {
         },
         content: CounterContent {
             faction: key.faction,
-            symbol: key.profile.symbol(),
+            symbol: key.profile,
             echelon: group.echelon,
             supplement: String::new(),
             count: group.text.clone(),
@@ -2327,7 +2299,7 @@ mod tests {
         let hqs = cache
             .groups
             .iter()
-            .filter(|(key, _)| key.profile == CounterType::Headquarters)
+            .filter(|(key, _)| key.profile == CounterSymbol::Headquarters)
             .map(|(_, group)| group.units.len())
             .sum::<usize>();
         assert_eq!(hqs, 1);
@@ -2335,7 +2307,7 @@ mod tests {
             cache
                 .groups
                 .iter()
-                .filter(|(key, _)| key.profile == CounterType::Infantry)
+                .filter(|(key, _)| key.profile == CounterSymbol::Infantry)
                 .map(|(_, group)| group.units.len())
                 .sum::<usize>(),
             6
@@ -2457,7 +2429,7 @@ mod tests {
                 GroupKey {
                     coordinate,
                     faction: FactionId::SideA,
-                    profile: CounterType::Infantry,
+                    profile: CounterSymbol::Infantry,
                     activity,
                     headquarters: None,
                 },
@@ -2935,6 +2907,46 @@ mod tests {
     }
 
     #[test]
+    fn specialised_micro_stack_preserves_homogeneous_faces_and_marks_mixed_members() {
+        let sim = SimulationResource::provisional();
+        for kind in ech_sim::BattalionType::ALL {
+            let symbol = CounterSymbol::from(kind);
+            let make = |id, activity, profile| {
+                let key = GroupKey {
+                    coordinate: MicroHexCoord::new(-2, -5),
+                    faction: FactionId::SideA,
+                    profile,
+                    activity,
+                    headquarters: None,
+                };
+                let group = Group {
+                    units: BTreeSet::from([UnitId::new(id)]),
+                    ..default()
+                };
+                group_entry(key, &group, 0)
+            };
+            for other in [symbol, CounterSymbol::Infantry, CounterSymbol::LightArmour] {
+                let mut rows = [
+                    make(1001, Activity::Holding, symbol),
+                    make(1002, Activity::Defending, other),
+                ];
+                collapse_tactical_block(&mut rows, sim.state());
+                let face = rows[0].face(false).unwrap();
+                assert_eq!(
+                    face.content.symbol,
+                    if symbol == other {
+                        symbol
+                    } else {
+                        CounterSymbol::Mixed
+                    }
+                );
+                assert_eq!(face.members.len(), 2);
+                assert!(rows[1].face(false).is_none());
+            }
+        }
+    }
+
+    #[test]
     fn micro_stack_primary_activity_is_an_exclusive_partition() {
         let fallback = Some((
             OrderStatus::Moving,
@@ -2950,13 +2962,16 @@ mod tests {
             primary_activity(UnitDisposition::Active, fallback, Some(false)),
             Activity::Withdrawing
         );
-        // A neutral view-model type exercises mixed stacks without adding a
-        // simulation armour type. The actual grouping/layout sees three groups.
+        // Two infantry activities and an armour group share the same hex.
         let coordinate = MicroHexCoord::new(-2, -5);
         let groups = [
-            (CounterType::Infantry, Activity::Defending, vec![1, 2, 3, 4]),
-            (CounterType::Mixed, Activity::Defending, vec![5, 6]),
-            (CounterType::Infantry, Activity::Withdrawing, vec![7]),
+            (
+                CounterSymbol::Infantry,
+                Activity::Defending,
+                vec![1, 2, 3, 4],
+            ),
+            (CounterSymbol::LightArmour, Activity::Defending, vec![5, 6]),
+            (CounterSymbol::Infantry, Activity::Withdrawing, vec![7]),
         ]
         .into_iter()
         .map(|(profile, activity, ids)| {
@@ -3002,7 +3017,7 @@ mod tests {
         assert_eq!(
             entries
                 .iter()
-                .find(|entry| entry.content.symbol == CounterSymbol::Mixed)
+                .find(|entry| entry.content.symbol == CounterSymbol::LightArmour)
                 .unwrap()
                 .content
                 .count,
@@ -3025,7 +3040,7 @@ mod tests {
             let key = GroupKey {
                 coordinate: MicroHexCoord::new(-7, -2),
                 faction: FactionId::SideA,
-                profile: CounterType::Headquarters,
+                profile: CounterSymbol::Headquarters,
                 activity,
                 headquarters: Some(id),
             };
@@ -3107,7 +3122,7 @@ mod tests {
                 GroupKey {
                     coordinate,
                     faction: FactionId::SideA,
-                    profile: CounterType::Headquarters,
+                    profile: CounterSymbol::Headquarters,
                     activity,
                     headquarters: Some(UnitId::new(id)),
                 },
