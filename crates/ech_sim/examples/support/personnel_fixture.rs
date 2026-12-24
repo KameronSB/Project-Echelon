@@ -8,6 +8,15 @@ use ech_sim::{
 /// A legal flat OOB: nine infantry leaves in three logical Regiments, one own HQ
 /// per Division. Both factions have unique friendly positions and no plans.
 pub fn fixture(count: usize) -> Result<GameState, String> {
+    fixture_with_profiles(count, |_, _| MovementProfile::ProvisionalGround)
+}
+
+/// Set each Battalion's profile at construction. Arguments are the zero-based
+/// Division and member ordinals. Physical HQs always use the original profile.
+pub fn fixture_with_profiles(
+    count: usize,
+    profile: impl Fn(usize, u32) -> MovementProfile,
+) -> Result<GameState, String> {
     if count == 0 || !count.is_multiple_of(10) || count > 20_000 {
         return Err("fixture needs 10..20000 physical units in groups of ten".into());
     }
@@ -98,18 +107,19 @@ pub fn fixture(count: usize) -> Result<GameState, String> {
                 column
             };
             let position = MicroHexCoord::new(q, (own_ordinal / 100) as i32);
+            let (movement, role) = if offset == 9 {
+                (MovementProfile::ProvisionalGround, UnitRole::Headquarters)
+            } else {
+                (profile(group, offset), UnitRole::Battalion)
+            };
             state
                 .insert_unit(Unit::new_with_role(
                     id,
                     faction,
                     format!("Scale {id}"),
                     position,
-                    MovementProfile::ProvisionalGround,
-                    if offset == 9 {
-                        UnitRole::Headquarters
-                    } else {
-                        UnitRole::Battalion
-                    },
+                    movement,
+                    role,
                 ))
                 .map_err(|error| error.to_string())?;
         }

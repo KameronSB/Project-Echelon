@@ -39,7 +39,11 @@ pub(crate) fn scale_roster() -> Option<ech_sim::GameState> {
     if !matches!(count, 1_000 | 5_000 | 10_000 | 20_000) {
         return None;
     }
-    let state = crate::personnel_ui::personnel_fixture::fixture(count).ok()?;
+    let state = if scale::roles_enabled() {
+        scale::mixed_roster(count).ok()?
+    } else {
+        crate::personnel_ui::personnel_fixture::fixture(count).ok()?
+    };
     eprintln!("Project Echelon native timing roster of {count} physical units");
     Some(state)
 }
@@ -654,6 +658,12 @@ fn metadata(world: &mut World, boundary: &str, fixed_room: bool) -> String {
     if fixed_room {
         // Snapshot only at capture boundaries, outside per-tick measurement.
         if let Some(simulation) = world.get_resource::<SimulationResource>() {
+            if scale::roles_enabled() && std::env::var_os("ECH_TACTICAL_SCALE").is_some() {
+                value.push_str(&format!(
+                    "ECH_SCALE_ROLES=1\nECH_SCALE_REDEPLOY={:?}\n",
+                    std::env::var_os("ECH_SCALE_REDEPLOY")
+                ));
+            }
             let digest = ech_sim::FrozenSimulation::capture(simulation.state())
                 .and_then(|snapshot| snapshot.canonical_digest());
             value.push_str(&format!("authority_digest={digest:?}\n"));
