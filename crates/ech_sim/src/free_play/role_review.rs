@@ -207,7 +207,7 @@ mod tests {
             let mut game = fresh.clone();
             game.prepare_role_review(review).unwrap();
             let unit_ids = game.player_order_units(FormationId::new(110));
-            let target = MicroHexCoord::new(-7, 6);
+            let target = MicroHexCoord::new(-7, if review == RoleReview::Division { 8 } else { 6 });
             let command = if review == RoleReview::Division {
                 GameCommand::PlayerOrder {
                     unit_ids,

@@ -7,6 +7,8 @@ const CAVALRY: UnitId = UnitId::new(1003);
 const ARMOUR: UnitId = UnitId::new(1004);
 const PLAIN: Cell = Cell::new(-1, -9);
 const HILL: Cell = Cell::new(-2, 0);
+// Leave a full cell between the ground target and the neighbouring HQ artwork.
+const COLUMN: Cell = Cell::new(-7, 8);
 const HOME: FormationId = FormationId::new(20049);
 const CORPS: FormationId = FormationId::new(20050);
 const RECEIVER: FormationId = FormationId::new(20051);
@@ -95,9 +97,9 @@ pub(super) fn lesson(key: &str) -> &'static [Step] {
         ],
         "roles-division" => &[
             Step(
-                Order(FIRST, MARCH),
+                Order(FIRST, COLUMN),
                 "March a mixed Division",
-                "Check the six roles in the selected 1st Division. Right-click (-7, 6) to give one march order to all ten counters.",
+                "Check the six roles in the selected 1st Division. Right-click (-7, 8) to give one march order to all ten counters.",
             ),
             Step(
                 Role(Column),
@@ -165,7 +167,7 @@ impl Stage {
     pub(super) fn anchor(self) -> Cell {
         match self {
             Self::Race(id) | Self::Lead(id) | Self::Both(id) => race(id).0,
-            Self::Column => MARCH,
+            Self::Column => COLUMN,
             Self::Engage | Self::Secure => DEFENDED,
             Self::Transfer => Cell::new(-7, -3),
             Self::Report => Cell::new(0, -2),
@@ -251,8 +253,7 @@ impl Stage {
 
     pub(super) fn marker(self, world: &mut World) -> Option<Rect> {
         match self {
-            Self::Transfer => crate::personnel_ui::assignment_confirmation(world)
-                .or_else(|| crate::personnel_ui::assignment_picker(world, RECEIVER))
+            Self::Transfer => crate::personnel_ui::assignment_picker(world, RECEIVER)
                 .and_then(|id| entity_rect(world, id))
                 .or_else(|| {
                     crate::command_cards::card_entity(world, RECEIVER)

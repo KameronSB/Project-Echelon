@@ -514,7 +514,7 @@ impl Review {
                 Roles,
                 Roles.label(),
                 "1st Division has all six roles, nine Battalions and an HQ.",
-                "Right-click (-7, 6) with 1st Division selected. Press Space to march.",
+                "Right-click (-7, 8) with 1st Division selected. Press Space to march.",
                 "All ten counters reach their assigned positions at the mixed column pace.",
                 3,
             ),

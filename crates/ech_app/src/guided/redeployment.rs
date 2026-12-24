@@ -606,11 +606,7 @@ pub(super) fn smoke(world: &mut World, step: u8, directory: &std::path::Path) ->
                     (unit_rect(world, HQ), true)
                 }
             }
-            Goal::Return => (
-                button_rect(world, GroupAction::Confirm)
-                    .or_else(|| button_rect(world, GroupAction::Dissolve)),
-                false,
-            ),
+            Goal::Return => (return_control(world), false),
             _ => (
                 crate::personnel_ui::assignment_picker(world, FormationId::new(20051))
                     .and_then(|id| entity_rect(world, id)),

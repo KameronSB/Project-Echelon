@@ -508,7 +508,7 @@ pub(super) fn start(world: &mut World, review: Review) {
             },
             BackgroundColor(theme.panel_background),
             BorderColor::all(theme.accent),
-            GlobalZIndex(85),
+            GlobalZIndex(101),
             UiPointerSurface,
             FocusPolicy::Block,
         ))
@@ -569,7 +569,7 @@ pub(super) fn start(world: &mut World, review: Review) {
                 ..default()
             },
             BorderColor::all(Color::srgb_u8(255, 211, 92)),
-            GlobalZIndex(84),
+            GlobalZIndex(1102),
             FocusPolicy::Pass,
             Visibility::Hidden,
         ))
@@ -829,6 +829,20 @@ fn cell_rect(world: &mut World, cell: Cell) -> Option<Rect> {
     Some(Rect::from_center_size(center, Vec2::splat(size)))
 }
 
+fn return_control(world: &mut World) -> Option<Rect> {
+    let reviewing = world
+        .get_resource::<crate::battle_groups::BattleGroupUi>()
+        .is_some_and(|ui| ui.reviewing_dissolution());
+    button_rect(
+        world,
+        if reviewing {
+            GroupAction::Confirm
+        } else {
+            GroupAction::Dissolve
+        },
+    )
+}
+
 fn highlight(world: &mut World, goal: Goal, guide: &Guide) -> Option<Rect> {
     use Goal::*;
     match goal {
@@ -897,8 +911,7 @@ fn highlight(world: &mut World, goal: Goal, guide: &Guide) -> Option<Rect> {
         Lend => button_rect(world, crate::personnel_ui::TransferChoice::Target(FIRST))
             .or_else(|| button_rect(world, GroupAction::Confirm))
             .or_else(|| unit_rect(world, HQ)),
-        Return => button_rect(world, GroupAction::Confirm)
-            .or_else(|| button_rect(world, GroupAction::Dissolve)),
+        Return => return_control(world),
     }
 }
 

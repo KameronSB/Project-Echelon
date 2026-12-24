@@ -225,6 +225,11 @@ pub(crate) fn open_direct_loan(
 }
 
 impl BattleGroupUi {
+    /// Guides follow the displayed preview instead of repeating a no-op edit.
+    pub(crate) fn reviewing_dissolution(&self) -> bool {
+        self.open && self.dissolving && self.preview.is_some()
+    }
+
     /// Inspect the rendered review without validating again or changing draft state.
     #[cfg(debug_assertions)]
     pub(crate) fn probe_review(&self) -> (Option<FormationId>, Option<&BattleGroupPreview>, &str) {
