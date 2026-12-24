@@ -60,6 +60,8 @@ pub(super) fn run(options: &Options, case: Case) -> Result<(), String> {
         "workload":format!("{case:?}"), "profile":if cfg!(debug_assertions) {"debug"} else {"release"},
         "units":initial.units().len(), "map_cells":initial.map().len(), "divisions":count,
         "outcome":warm.outcome, "timings":timings,
+        "final_digest":ech_sim::FrozenSimulation::capture(&warm.state)
+            .and_then(|frozen| frozen.canonical_digest()).map_err(message)?,
         "unmeasured_reference_trials":1, "equal_final_authority_and_work":true,
         "scope":"All units ordered. Fixed ticks exclude admission, lost control injection and verification. Active ticks start with a nonempty movement index. Headless throughput excludes rendering."
     });
@@ -233,7 +235,8 @@ fn trial(
         "peak_active_orders":peak, "ending_active_orders":backlog, "last_active_tick":last_active,
         "ticks_delivered":state.clock().elapsed().value(), "admission_searches":work.movement_searches,
         "admission_nodes":work.movement_nodes_visited, "tick_searches":tick_work.movement_searches,
-        "tick_nodes":tick_work.movement_nodes_visited
+        "tick_nodes":tick_work.movement_nodes_visited,
+        "summary_units":tick_work.command_summary_units,"summary_children":tick_work.command_summary_children
     });
     let timing = json!({
         "admission_ns":statistics(admission), "control_loss_ns":loss_ns,
