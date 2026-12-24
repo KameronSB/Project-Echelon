@@ -13,6 +13,12 @@ country. Choose **Human vs human** for the default manual sandbox. Press
 require the validated Northern Italy V3 runtime files. A fresh clone needs a
 local installation. [V3 package setup](docs/northern-italy-v3-package.md)
 
+For a faster move behind the front, select a unit or command, press **B**
+and right-click friendly ground. Battalions trade organisation for speed
+and hold after reassembly. Press **B** again for normal marches and attacks.
+[Strategic Redeployment V1](docs/strategic-redeployment-v1.md) includes
+eight guided exercises, from a two-Battalion race to moving an Army.
+
 **[Presentation Scalability V2](docs/presentation-scalability-v2.md)** follows
 the mouse wheel from individual Battalions and HQs through Regiment, Division,
 Corps and Regional views. Click a counted stack to choose the exact units.

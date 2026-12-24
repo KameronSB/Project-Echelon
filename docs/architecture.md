@@ -1,5 +1,43 @@
 # Architecture
 
+## Strategic Redeployment V1
+
+[Player controls and reviews](strategic-redeployment-v1.md) use
+`GameCommand::Redeploy { unit_ids, target, append }` at the country
+boundary. The client expands the current effective selection, including
+physical HQs, into a stable snapshot. The simulation checks authority,
+deduplicates IDs and admits each eligible participant before handing it
+manual ownership. Ordinary duties stay attached. A rejected replacement
+leaves that unit's queue, plan and combat ownership intact.
+
+In `ech_sim`, `state/relocation/deployment/player/redeployment.rs` builds a
+temporary tree of the selected members and their effective parents. The
+existing formation layout allocates subordinate footprints, using projected
+origins for queued moves, indexed inbound reservations and shared directed
+microhex fields. The private layout key for unrelated roots never enters
+the OOB. No command, frontline or physical unit is created by the move.
+
+`state/redeployment.rs` adds preparation, travel and reassembly to the
+ordinary indexed movement loop. The movement order owns the current route,
+edge progress and waypoints. Transport retains rules, countdowns, queued
+paths and arrived or interrupted holds by stable ID. It checks the occupied
+cell and next step on active ticks. Existing physical movement handles
+contact, occupancy, capacity and transfers across cell boundaries. The
+client reads progress and estimated time from retained state. Guide receipts,
+visual markers and profiling counters have no authority.
+
+Save V16 carries this state when present. Load validates rules, owners,
+phases and route consistency before rebuilding indexes. A subsequent loss
+of control is checked on execution so a save between capture and the next
+step resumes consistently. Without transport state or non-default rules
+the previous version selection still applies.
+
+Future rail infrastructure can narrow the friendly-edge predicate and
+change pricing in both the shared approach and execution. Any finite
+capacity reservations would need deterministic command admission, release,
+invalidation and persistence alongside the movement order. V1 models
+neither physical infrastructure nor a transport economy.
+
 ## Presentation Scalability V2
 
 [Zoom and stack controls](presentation-scalability-v2.md) sit entirely in
