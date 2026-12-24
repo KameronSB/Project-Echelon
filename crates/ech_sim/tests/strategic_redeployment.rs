@@ -479,6 +479,10 @@ fn occupied_step_waits_for_capacity_and_preserves_queued_transport_on_reload() {
 }
 
 fn free_play() -> GameState {
+    italy(false)
+}
+
+fn italy(mixed: bool) -> GameState {
     let assets = std::env::var_os("ECH_V3_ASSET_DIR").map_or_else(
         || {
             PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -489,7 +493,23 @@ fn free_play() -> GameState {
     let layer = ImportedMap::load(&assets).unwrap();
     let rivers =
         RiverCrossings::from_imported(&layer.rivers, &layer.map, RiverCrossingRules::v1()).unwrap();
-    build_northern_italy_free_play(layer.map, rivers).unwrap()
+    if mixed {
+        build_mixed_northern_italy_free_play(layer.map, rivers).unwrap()
+    } else {
+        build_northern_italy_free_play(layer.map, rivers).unwrap()
+    }
+}
+
+/// Independent physical count, including attached Battalions and excluding
+/// all HQs. Check both the command and each direct donor after a return.
+fn check_composition(game: &GameState, root: FormationId) {
+    let ids = game.player_order_units(root);
+    let counts = BattalionType::ALL.map(|kind| {
+        ids.iter()
+            .filter(|&&id| game.unit(id).unwrap().battalion_type() == Some(kind))
+            .count() as u32
+    });
+    assert_eq!(game.battalion_composition(root), counts, "{root:?}");
 }
 
 fn army(game: &mut GameState, side: FactionId) -> (FormationId, FormationId) {
@@ -532,6 +552,7 @@ fn rear(game: &GameState, side: FactionId) -> Hex {
 }
 
 fn deploy(game: &mut GameState, side: FactionId, root: FormationId) -> Vec<UnitId> {
+    check_composition(game, root);
     let target = rear(game, side);
     let ids = game.player_order_units(root);
     let before = positions(game, &ids);
@@ -580,6 +601,7 @@ fn deploy(game: &mut GameState, side: FactionId, root: FormationId) -> Vec<UnitI
         "scattered assembly {destinations:?}"
     );
     let mut replay = restart(game, side);
+    check_composition(&replay, root);
     for _ in 0..450 {
         step(game, &ids);
         replay.advance_one_tick();
@@ -604,6 +626,7 @@ fn deploy(game: &mut GameState, side: FactionId, root: FormationId) -> Vec<UnitI
     assert_eq!(positions(game, &ids), held);
     assert!(ids.iter().all(|&id| game.has_player_order(id)));
     assert_eq!(*game.oob().definition(), structure);
+    check_composition(game, root);
     assert!(game.front_line_orders().map(|l| l.id()).eq(existing));
     println!(
         "{side:?} {root:?} physical arrivals {} at {target:?}, held through tick {}",
@@ -616,7 +639,25 @@ fn deploy(game: &mut GameState, side: FactionId, root: FormationId) -> Vec<UnitI
 #[test]
 #[ignore = "requires installed Northern Italy V3 assets"]
 fn both_countries_redeploy_every_supported_echelon_from_ordinary_free_play() {
-    let base = free_play();
+    deploy_all_echelons(free_play());
+}
+
+#[test]
+#[ignore = "requires installed Northern Italy V3 assets"]
+fn mixed_roles_redeploy_every_supported_echelon_for_both_countries() {
+    let game = italy(true);
+    for side in [SideA, SideB] {
+        for kind in BattalionType::ALL {
+            assert!(
+                game.units()
+                    .any(|unit| unit.faction() == side && unit.battalion_type() == Some(kind))
+            );
+        }
+    }
+    deploy_all_echelons(game);
+}
+
+fn deploy_all_echelons(base: GameState) {
     for side in [SideA, SideB] {
         let mut game = base.clone();
         let offset = if side == SideA { 0 } else { 100 };
@@ -681,7 +722,55 @@ fn both_countries_redeploy_every_supported_echelon_from_ordinary_free_play() {
 #[test]
 #[ignore = "requires installed Northern Italy V3 assets"]
 fn free_play_front_and_designated_reserve_do_not_reclaim_a_manual_assembly() {
-    let base = free_play();
+    deploy_with_duties(free_play());
+}
+
+#[test]
+#[ignore = "requires installed Northern Italy V3 assets"]
+fn mixed_roles_keep_manual_assembly_over_front_and_designated_reserve() {
+    deploy_with_duties(italy(true));
+}
+
+#[test]
+#[ignore = "requires installed Northern Italy V3 assets"]
+fn mixed_roles_national_reviews_replay_without_overriding_player_transport() {
+    let opening = italy(true);
+    for player in [SideA, SideB] {
+        let mut game = opening.clone();
+        game.enable_free_play_opponent_v31(player, ForcePosture::Balanced)
+            .unwrap();
+        let id = UnitId::new(if player == SideA { 1002 } else { 2002 });
+        let target = rear(&game, player);
+        assert_eq!(send(&mut game, player, &[id], target).assigned.len(), 1);
+        game.advance_ticks(5);
+        let mut replay = restart(&game, player);
+        let mut screened = false;
+        for _ in 0..192 {
+            assert_eq!(
+                game.advance_one_tick_detailed(),
+                replay.advance_one_tick_detailed()
+            );
+            assert!(game == replay);
+            assert!(game.has_player_order(id));
+            let ai = game.opponent().unwrap();
+            assert_eq!(ai.faction, player.opposite());
+            let before = game.strength_work();
+            if let Some(report) = ai.army.and_then(|army| game.strength_report(army)) {
+                assert!(report.enemy.reserve.is_none());
+                assert!(report.enemy.recon_cells <= report.enemy.sampled_cells);
+                assert!(report.enemy.recon_cells <= report.sectors.len() * 8 * 61);
+                screened |= report.enemy.confidence() == StrengthConfidence::Reconnaissance;
+            }
+            assert_eq!(game.strength_work(), before);
+        }
+        assert!(screened, "no screened report for {:?}", player.opposite());
+        assert_eq!(game.unit(id).unwrap().position(), target);
+        assert_eq!(game.redeployment(id).unwrap().phase, Arrived);
+        assert_eq!(checkpoint(&game, player), checkpoint(&replay, player));
+    }
+}
+
+fn deploy_with_duties(base: GameState) {
     let division = FormationId::new(110);
     let mut reserve = base.clone();
     let (_, corps) = army(&mut reserve, SideA);
@@ -788,7 +877,16 @@ fn loan(game: &mut GameState, action: BattleGroupAction) -> BattleGroupId {
 #[test]
 #[ignore = "requires installed Northern Italy V3 assets"]
 fn battle_group_expiry_returns_loans_without_rewriting_the_admitted_snapshot() {
-    let mut game = free_play();
+    deploy_with_battle_group(free_play());
+}
+
+#[test]
+#[ignore = "requires installed Northern Italy V3 assets"]
+fn mixed_roles_expiry_and_manual_assembly_replay_in_fresh_process() {
+    deploy_with_battle_group(italy(true));
+}
+
+fn deploy_with_battle_group(mut game: GameState) {
     let host = FormationId::new(112);
     let [removed, expiring, late] = [1001, 1020, 1040].map(UnitId::new);
     let administration = game.oob().definition().formations.clone();
@@ -802,6 +900,7 @@ fn battle_group_expiry_returns_loans_without_rewriting_the_admitted_snapshot() {
         },
     );
     let ids = game.player_order_units(host);
+    check_composition(&game, host);
     assert!(ids.contains(&removed) && ids.contains(&expiring) && !ids.contains(&late));
     let target = rear(&game, SideA);
     let result = send(&mut game, SideA, &ids, target);
@@ -819,6 +918,7 @@ fn battle_group_expiry_returns_loans_without_rewriting_the_admitted_snapshot() {
     );
     assert_eq!(positions(&game, &ids), before);
     let now = game.player_order_units(host);
+    check_composition(&game, host);
     assert!(now.contains(&late) && now.contains(&expiring) && !now.contains(&removed));
     assert!(game.redeployment(late).is_none() && !game.has_player_order(late));
     let bytes = checkpoint(&game, SideA);
@@ -829,7 +929,10 @@ fn battle_group_expiry_returns_loans_without_rewriting_the_admitted_snapshot() {
         assert!(game == replay);
     }
     assert!(game.battle_group(group_id).is_none());
+    check_composition(&game, host);
+    check_composition(&replay, host);
     for (formation, id) in [(110, removed), (130, expiring), (140, late)] {
+        check_composition(&game, FormationId::new(formation));
         assert!(
             game.player_order_units(FormationId::new(formation))
                 .contains(&id)
