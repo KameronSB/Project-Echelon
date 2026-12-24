@@ -19,22 +19,23 @@ impl GameState {
 
     pub(super) fn rebuild_battalion_composition(&mut self) {
         self.composition.clear();
-        for (&unit, &formation) in &self.command.unit_formations {
-            let Some(kind) = self
-                .units
-                .get(&unit)
+        // The OOB is already validated, including its timed assignments.
+        // A scenario may have no operational graph yet at tick zero.
+        for formation in self.oob.formations().filter(|f| f.is_active()) {
+            let Some(kind) = formation
+                .unit()
+                .and_then(|unit| self.units.get(&unit))
                 .filter(|u| u.is_on_map())
                 .and_then(Unit::battalion_type)
             else {
                 continue;
             };
             let mut cursor = Some(formation);
-            // A loaded graph is still awaiting validation. Never follow
-            // an untrusted parent chain without a bound.
-            for _ in 0..=self.command.parents.len() {
-                let Some(id) = cursor else { break };
-                self.composition.entry(id).or_default()[kind as usize] += 1;
-                cursor = self.command.parents.get(&id).copied();
+            while let Some(current) = cursor {
+                self.composition.entry(current.id()).or_default()[kind as usize] += 1;
+                cursor = self
+                    .oob
+                    .effective_parent(current.id(), self.clock.elapsed());
             }
         }
     }
@@ -43,12 +44,18 @@ impl GameState {
         let Some(kind) = self.unit(unit).and_then(Unit::battalion_type) else {
             return;
         };
-        let mut cursor = self.command.unit_formations.get(&unit).copied();
+        let mut cursor = self
+            .oob
+            .battalion_formation_for_unit(unit)
+            .map(FormationRecord::id);
         while let Some(id) = cursor {
             if let Some(counts) = self.composition.get_mut(&id) {
                 counts[kind as usize] = counts[kind as usize].saturating_sub(1);
             }
-            cursor = self.command.parents.get(&id).copied();
+            cursor = self
+                .oob
+                .effective_parent(id, self.clock.elapsed())
+                .map(FormationRecord::id);
         }
     }
 

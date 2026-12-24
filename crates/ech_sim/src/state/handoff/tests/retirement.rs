@@ -190,3 +190,101 @@ fn staffed_army_returns_personnel_and_stock_without_casualties_and_can_recall_of
     );
     reload(&s);
 }
+
+#[test]
+fn a_scheduled_attachment_protects_an_empty_corps_through_expiry() {
+    let mut game = fixture();
+    let (army_id, corps) = army(&mut game, &[110]);
+    let (_, destination) = army(&mut game, &[130]);
+    let mut definition = game.oob.definition().clone();
+    definition
+        .operational_assignments
+        .push(OperationalAssignment {
+            assignment_id: 987,
+            assignee: FormationId::new(140),
+            operational_parent: corps,
+            effective_tick: SimTick::new(2),
+            expiry_tick: Some(SimTick::new(4)),
+            sequence: 987,
+        });
+    game.install_order_of_battle(definition).unwrap();
+    complete(
+        &mut game,
+        FormationId::new(110),
+        Action::ReportTo(destination),
+    );
+    assert!(game.can_disband_empty_command(corps).is_err());
+    assert_eq!(game.battalion_composition(corps), [0; 6]);
+    let mut game = reload(&game);
+    game.advance_ticks(3);
+    assert_eq!(game.battalion_composition(corps), [9, 0, 0, 0, 0, 0]);
+    game.advance_ticks(2);
+    assert!(game.oob.formation(army_id).unwrap().is_active());
+    assert!(game.can_disband_empty_command(corps).is_ok());
+    assert_eq!(game.battalion_composition(corps), [0; 6]);
+}
+
+#[test]
+fn active_front_and_waiting_handoff_keep_the_last_corps_until_completion() {
+    let mut s = fixture();
+    let (home, owner) = army(&mut s, &[110]);
+    let (_, target) = army(&mut s, &[130, 140]);
+    let source = player_orders::front(&mut s, target);
+    let review = s
+        .preview_player_march(
+            RelocationRequest {
+                issuing_faction: SIDE,
+                formation: owner,
+                hq_destination: MicroHexCoord::new(-7, 6),
+                facing: HexDirection::West,
+            },
+            false,
+        )
+        .unwrap();
+    let CommandResult::FormationRelocation(RelocationCommandResult::Accepted { plan_id }) =
+        issue(&mut s, review.command())
+    else {
+        panic!("march")
+    };
+    let preview = s
+        .preview_handoff(
+            actor(&s),
+            &[FormationId::new(110)],
+            Action::ReportAndJoin {
+                superior: target,
+                source,
+            },
+        )
+        .unwrap();
+    let CommandResult::Handoff(Outcome::Pending(ticket, _)) = issue(&mut s, preview.command())
+    else {
+        panic!("waiting")
+    };
+    let mut s = reload(&s);
+    assert!(s.oob.formation(owner).unwrap().is_active());
+    assert!(s.can_disband_empty_command(owner).is_err());
+    issue(
+        &mut s,
+        GameCommand::CancelFormationRelocation {
+            issuing_faction: SIDE,
+            plan_id,
+        },
+    );
+    s.advance_ticks(RETRY);
+    assert_eq!(s.handoff(ticket).unwrap().status, HandoffStatus::Completed);
+    assert!(s.front_line_order(source).is_some());
+    for id in [owner, home] {
+        assert!(!s.oob.formation(id).unwrap().is_active());
+    }
+    reload(&s);
+}
+
+#[test]
+fn physical_roles_are_available_before_first_tick_without_personnel_or_planning() {
+    let map = generate_synthetic_map(SyntheticMapConfig::demonstration()).unwrap();
+    let mut game = crate::build_provisional_scenario(map).unwrap();
+    let division = FormationId::new(110);
+    assert_eq!(game.battalion_composition(division), [9, 0, 0, 0, 0, 0]);
+    game.defeat_unit(UnitId::new(1002));
+    assert_eq!(game.battalion_composition(division), [8, 0, 0, 0, 0, 0]);
+}

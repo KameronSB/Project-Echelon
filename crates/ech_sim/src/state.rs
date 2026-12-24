@@ -1177,6 +1177,8 @@ impl GameState {
             if self.command.graph_revision.is_some() {
                 self.refresh_command_graph();
                 self.refresh_operational_summaries();
+            } else {
+                self.rebuild_battalion_composition();
             }
         }
         self.refresh_personnel_command_indexes();
