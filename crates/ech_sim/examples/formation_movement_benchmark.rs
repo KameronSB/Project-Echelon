@@ -14,6 +14,8 @@ use serde_json::{Value, json};
 
 #[path = "support/formation_movement_routing.rs"]
 mod routing;
+#[path = "support/strategic_redeployment.rs"]
+mod strategic;
 
 const SCALES: [u32; 5] = [1, 10, 50, 100, 200];
 const CHECKPOINT_TICK: u64 = 24;
@@ -34,6 +36,7 @@ struct Options {
     mass_transfers: bool,
     active_transfers: bool,
     trace: bool,
+    strategic: Option<strategic::Case>,
 }
 
 #[derive(Clone, Copy)]
@@ -59,14 +62,17 @@ impl Options {
             mass_transfers: false,
             active_transfers: false,
             trace: false,
+            strategic: None,
         };
         for argument in std::env::args().skip(1) {
             if let Some(value) = argument.strip_prefix("--divisions=") {
                 let count = value.parse().map_err(|_| "invalid --divisions")?;
-                if !(1..=400).contains(&count) {
-                    return Err("divisions must be between 1 and 400".into());
+                if !(1..=2000).contains(&count) {
+                    return Err("divisions must be between 1 and 2000".into());
                 }
                 options.divisions = vec![count];
+            } else if let Some(value) = argument.strip_prefix("--strategic=") {
+                options.strategic = Some(strategic::Case::parse(value)?);
             } else if let Some(value) = argument.strip_prefix("--total-divisions=") {
                 let count = value.parse().map_err(|_| "invalid --total-divisions")?;
                 if !(1..=2000).contains(&count) {
@@ -106,6 +112,25 @@ impl Options {
         }
         if !(1..=20).contains(&options.repeats) || !(120..=1200).contains(&options.ticks) {
             return Err("use 1..20 repeats and 120..1200 ticks".into());
+        }
+        if options.strategic.is_some() {
+            if options.divisions.len() != 1
+                || options.total_divisions.is_some()
+                || options.mass_transfers
+                || options.shared_choke
+                || options.exact
+                || options.player
+                || options.trace
+                || options.replacement.is_some()
+                || options.write_checkpoint.is_some()
+                || options.read_checkpoint.is_some()
+            {
+                return Err(
+                    "use --strategic with --divisions, --repeats, --ticks and --output only".into(),
+                );
+            }
+        } else if options.divisions.iter().any(|&count| count > 400) {
+            return Err("legacy workloads support up to 400 active Divisions".into());
         }
         if (options.read_checkpoint.is_some() || options.write_checkpoint.is_some())
             && options.divisions.len() != 1
@@ -151,6 +176,9 @@ fn main() -> ExitCode {
 
 fn run() -> Result<(), String> {
     let options = Options::read()?;
+    if let Some(case) = options.strategic {
+        return strategic::run(&options, case);
+    }
     let mut cases = Vec::new();
     for &count in &options.divisions {
         let total = options.total_divisions.unwrap_or(count);

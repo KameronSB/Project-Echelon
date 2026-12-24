@@ -2,6 +2,8 @@
 use super::*;
 use std::{cmp::Reverse, collections::BinaryHeap, rc::Rc};
 
+mod redeployment;
+
 const MAX_ASSEMBLY_RADIUS: u32 = 40;
 const MAX_ASSEMBLY_CELLS: usize = 4_096;
 const THREAT_RADIUS: u32 = 3;
@@ -111,6 +113,7 @@ fn assembly_cells(
     request: RelocationRequest,
     participants: usize,
     dispersed: bool,
+    redeploy: bool,
 ) -> Result<BTreeSet<MicroHexCoord>, RelocationRejection> {
     let anchor = request.hq_destination;
     let friendly = |cell| {
@@ -122,7 +125,7 @@ fn assembly_cells(
                 == Some(TerritorialControl::Controlled(request.issuing_faction))
             && state
                 .remaining_capacity(cell, request.issuing_faction)
-                .is_some()
+                .is_some_and(|free| !redeploy || free.value() > 0 || cell == anchor)
     };
     if !friendly(anchor) {
         return Err(RelocationRejection::InvalidHeadquartersDestination);
@@ -354,6 +357,24 @@ struct PlayerLayout {
     groups: BTreeMap<UnitId, FormationId>,
     fallback: BTreeMap<FormationId, Vec<Rc<[MicroHexCoord]>>>,
     dispersed: bool,
+    redeploy: bool,
+}
+
+fn assembly_group(state: &GameState, unit: &Unit) -> Option<FormationId> {
+    match unit.role() {
+        UnitRole::Headquarters => state.oob.hq_formation_for_unit(unit.id()),
+        UnitRole::Battalion => {
+            state
+                .oob
+                .battalion_formation_for_unit(unit.id())
+                .and_then(|record| {
+                    state
+                        .oob
+                        .effective_parent(record.id(), state.clock.elapsed())
+                })
+        }
+    }
+    .map(FormationRecord::id)
 }
 
 impl PlayerLayout {
@@ -368,20 +389,7 @@ impl PlayerLayout {
             let unit = units
                 .get(&id)
                 .ok_or(RelocationRejection::IneligibleParticipant(id))?;
-            let mut cursor = match unit.role() {
-                UnitRole::Headquarters => state.oob.hq_formation_for_unit(id),
-                UnitRole::Battalion => {
-                    state
-                        .oob
-                        .battalion_formation_for_unit(id)
-                        .and_then(|record| {
-                            state
-                                .oob
-                                .effective_parent(record.id(), state.clock.elapsed())
-                        })
-                }
-            }
-            .map_or(fallback, FormationRecord::id);
+            let mut cursor = assembly_group(state, unit).unwrap_or(fallback);
             let mut path = Vec::new();
             while cursor != request.formation {
                 path.push(cursor);
@@ -395,8 +403,23 @@ impl PlayerLayout {
             path.reverse();
             tree.insert(&path, id, unit.position());
         }
-        let dispersed = threatened(state, request.issuing_faction, request.hq_destination);
-        let cells = assembly_cells(state, request, units.len(), dispersed)?;
+        Self::from_tree(state, request, &tree, false)
+    }
+
+    fn from_tree(
+        state: &GameState,
+        request: RelocationRequest,
+        tree: &DeploymentBranch,
+        redeploy: bool,
+    ) -> Result<Self, RelocationRejection> {
+        let single = redeploy && tree.count() == 1;
+        let dispersed =
+            !single && threatened(state, request.issuing_faction, request.hq_destination);
+        let cells = if single {
+            BTreeSet::from([request.hq_destination])
+        } else {
+            assembly_cells(state, request, tree.count(), dispersed, redeploy)?
+        };
         let mut layout = Self {
             assembly: AssemblyLayout {
                 centres: BTreeMap::new(),
@@ -406,12 +429,13 @@ impl PlayerLayout {
             groups: BTreeMap::new(),
             fallback: BTreeMap::new(),
             dispersed,
+            redeploy,
         };
         layout.subdivide(
             state,
             request,
             request.formation,
-            &tree,
+            tree,
             (&layout.assembly.cells.clone(), &[]),
             request.hq_destination,
         )?;
@@ -456,7 +480,7 @@ impl PlayerLayout {
                     area.centre,
                 )?;
             } else {
-                if self.assembly.centres.len() >= RELOCATION_MAX_GROUPS {
+                if !self.redeploy && self.assembly.centres.len() >= RELOCATION_MAX_GROUPS {
                     return Err(RelocationRejection::GroupLimit);
                 }
                 self.assembly.centres.insert(area.formation, area.centre);
@@ -594,7 +618,19 @@ impl GameState {
             })
             .collect::<BTreeMap<_, _>>();
         let layout = PlayerLayout::new(self, request, eligible, &units)?;
+        self.allocate_player_layout(request, headquarters, &units, layout, !projected.is_empty())
+    }
+
+    fn allocate_player_layout(
+        &self,
+        request: RelocationRequest,
+        headquarters: Option<UnitId>,
+        units: &BTreeMap<UnitId, Unit>,
+        layout: PlayerLayout,
+        append: bool,
+    ) -> Result<MarchDeployment, RelocationRejection> {
         let dispersed = layout.dispersed;
+        let redeploy = layout.redeploy;
         let groups = layout.groups;
         let fallback = layout.fallback;
         let mut planner = AssemblyPlanner::with_limits(
@@ -602,8 +638,12 @@ impl GameState {
             layout.assembly,
             units.values(),
             request.hq_destination,
-            !projected.is_empty(),
-            AssemblyRoutingLimits::for_player(units.len()),
+            append,
+            if redeploy {
+                AssemblyRoutingLimits::for_redeployment(units.len(), self.map().len())
+            } else {
+                AssemblyRoutingLimits::for_player(units.len())
+            },
         );
         let mut roster = units.values().collect::<Vec<_>>();
         roster.sort_by_key(|unit| {
@@ -631,7 +671,7 @@ impl GameState {
                 .get(&group)
                 .ok_or(RelocationRejection::GroupLimit)?;
             let is_hq = unit.role() == UnitRole::Headquarters;
-            let exact = Some(id) == headquarters && !dispersed;
+            let exact = (Some(id) == headquarters && !dispersed) || (redeploy && units.len() == 1);
             let preferred = if exact {
                 request.hq_destination
             } else if is_hq && dispersed {
@@ -649,8 +689,11 @@ impl GameState {
                     .ok_or(RelocationRejection::GroupLimit)?
             };
             planner.candidates += source_cells.len();
-            let candidates =
+            let mut candidates =
                 player_candidates(&planner, request, unit, centre, source_cells, dispersed);
+            if redeploy {
+                candidates.remove(&unit.position());
+            }
             let mut route = planner.route(unit, preferred, &candidates);
             if !exact && let Some(overflow_chain) = fallback.get(&group) {
                 let mut tried = candidates.clone();
@@ -662,18 +705,21 @@ impl GameState {
                     let mut additional =
                         player_candidates(&planner, request, unit, centre, overflow, dispersed);
                     additional.retain(|cell| !tried.contains(cell));
+                    if redeploy {
+                        additional.remove(&unit.position());
+                    }
                     if !additional.is_empty() {
                         tried.extend(additional.iter().copied());
                         route = planner.route(unit, preferred, &additional);
                     }
                 }
             }
-            if Some(id) == headquarters && exact && candidates.is_empty() {
+            if exact && candidates.is_empty() && (!redeploy || units.len() == 1) {
                 return Err(RelocationRejection::InvalidHeadquartersDestination);
             }
             let route = match route {
                 Ok(route) => route,
-                Err(reason) if Some(id) == headquarters => {
+                Err(reason) if !redeploy && Some(id) == headquarters => {
                     let work = planner.work();
                     return Err(match reason {
                         RelocationExclusionReason::SearchBudgetExhausted => {

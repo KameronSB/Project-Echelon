@@ -49,6 +49,7 @@ impl GameCommand {
                     | Self::AppendFormationMarch { .. }
                     | Self::OrderFormationAdvance { .. }
                     | Self::PlayerFormationMarch { .. }
+                    | Self::Redeploy { .. }
                     | Self::PlayerOrder { .. }
                     | Self::PlayerMove { .. }
                     | Self::PlayerAttack { .. }
@@ -139,7 +140,8 @@ impl GameState {
                 };
         }
         match command {
-            GameCommand::PlayerOrder { unit_ids, .. }
+            GameCommand::Redeploy { unit_ids, .. }
+            | GameCommand::PlayerOrder { unit_ids, .. }
             | GameCommand::PlayerMove { unit_ids, .. }
             | GameCommand::PlayerAttack {
                 attacker_ids: unit_ids,
@@ -462,7 +464,8 @@ impl GameState {
             | ReplaceLocalMovementPlan { unit_id, .. }
             | AppendMovementWaypoint { unit_id, .. }
             | ClearMovementPlan { unit_id } => owns(*unit_id),
-            PlayerOrder { unit_ids, .. }
+            Redeploy { unit_ids, .. }
+            | PlayerOrder { unit_ids, .. }
             | PlayerMove { unit_ids, .. }
             | ResumePlan { unit_ids }
             | IssueGroupAreaAdvance { unit_ids, .. }

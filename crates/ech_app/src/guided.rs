@@ -20,6 +20,9 @@ use bevy::{input::mouse::AccumulatedMouseScroll, prelude::*, ui::FocusPolicy};
 use ech_core::MicroHexCoord as Cell;
 use ech_sim::{FactionId, FormationId, GameState, TacticalAdvanceMode, TerritorialControl, UnitId};
 
+#[path = "guided/redeployment.rs"]
+mod redeployment;
+
 const FIRST: FormationId = FormationId::new(110);
 const SECOND: FormationId = FormationId::new(130);
 const THIRD: FormationId = FormationId::new(140);
@@ -32,6 +35,7 @@ const LOAN: UnitId = UnitId::new(1020);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Goal {
+    Journey(redeployment::Stage),
     Zoom(ZoomTier),
     Stack,
     NamedHq,
@@ -209,7 +213,7 @@ fn lesson(key: &str) -> &'static [Step] {
                 "Choose Preview dissolve, then Confirm dissolve. Verify that Battalion 1020 returns to 2nd Division.",
             ),
         ],
-        _ => &[],
+        _ => redeployment::lesson(key),
     }
 }
 
@@ -240,6 +244,7 @@ pub(super) struct Guide {
     box_revision: u64,
     order_revision: u64,
     admitted: Vec<UnitId>,
+    journey: redeployment::Evidence,
     owner: Option<FormationId>,
     transfer: Option<(FormationId, ech_sim::RelocationPlanId)>,
     root: Entity,
@@ -265,6 +270,7 @@ impl Guide {
                 self.observed.fill(false);
                 self.paused = false;
                 self.admitted.clear();
+                self.journey.reset_progress();
             }
             Control::Pause => self.paused = !self.paused,
             Control::Exit | Control::Locate => return,
@@ -278,6 +284,9 @@ impl Guide {
         let Some(goal) = self.current() else {
             return;
         };
+        if let Goal::Journey(_) = goal {
+            self.journey.track(world.resource());
+        }
         let reached = self.reached(world, goal)
             && match goal {
                 // Only a real row release and a parent-button press teach these
@@ -304,6 +313,9 @@ impl Guide {
             };
         let outcome = world.resource::<CommandOutcome>();
         if reached {
+            if let Goal::Journey(stage) = goal {
+                self.journey.record(world, stage);
+            }
             if let Goal::Order(..) = goal
                 && let Some(group) = &outcome.player_order
             {
@@ -324,6 +336,7 @@ impl Guide {
         let ui = || world.resource::<RelocationUi>();
         let tool = || world.resource::<FrontLineToolState>();
         match goal {
+            Journey(stage) => self.journey.reached(world, self, stage),
             Zoom(tier) => {
                 let overview = world.resource::<Overview>();
                 overview.view_override == ViewOverride::Auto
@@ -354,6 +367,7 @@ impl Guide {
                 // or a step reached later by selecting a different formation.
                 let outcome = world.resource::<CommandOutcome>();
                 if outcome.player_order_revision <= self.order_revision
+                    || outcome.player_order_redeploy
                     || outcome.player_order_target != Some(cell)
                 {
                     return false;
@@ -574,6 +588,7 @@ pub(super) fn start(world: &mut World, review: Review) {
         box_revision: world.resource::<MapSelection>().box_revision(),
         order_revision: world.resource::<CommandOutcome>().player_order_revision,
         admitted: vec![],
+        journey: redeployment::Evidence::opening(state),
         root,
         heading,
         copy,
@@ -650,6 +665,7 @@ fn refresh(world: &mut World, guide: &mut Guide, action: Option<Control>) {
             let state = world.resource::<SimulationResource>().state();
             let hq = |id| state.oob().formation(id)?.hq_unit();
             let cell = match goal {
+                Goal::Journey(stage) => stage.anchor(guide, state),
                 Goal::Select(id) => state.unit(id).map(|u| u.position()),
                 Goal::Box => state.unit(UnitId::new(1002)).map(|u| u.position()),
                 Goal::Command(id) => hq(id).and_then(|id| state.unit(id)).map(|u| u.position()),
@@ -686,7 +702,7 @@ fn refresh(world: &mut World, guide: &mut Guide, action: Option<Control>) {
     }
     let rect = guide
         .current()
-        .and_then(|goal| highlight(world, goal, guide.transfer.map(|(corps, _)| corps)));
+        .and_then(|goal| highlight(world, goal, guide));
     if let Some(strip) = world.resource::<HudLayout>().rect(HudPanel::Strip)
         && let Some(panel) = world.get::<ComputedNode>(guide.root)
     {
@@ -807,9 +823,10 @@ fn cell_rect(world: &mut World, cell: Cell) -> Option<Rect> {
     Some(Rect::from_center_size(center, Vec2::splat(size)))
 }
 
-fn highlight(world: &mut World, goal: Goal, transfer_parent: Option<FormationId>) -> Option<Rect> {
+fn highlight(world: &mut World, goal: Goal, guide: &Guide) -> Option<Rect> {
     use Goal::*;
     match goal {
+        Journey(stage) => redeployment::highlight(world, guide, stage),
         Zoom(_) => button_rect(world, super::Action::Overview),
         Stack => unit_rect(world, HQ),
         NamedHq => button_rect(world, AccessAction::Unit(HQ)).or_else(|| unit_rect(world, HQ)),
@@ -857,7 +874,7 @@ fn highlight(world: &mut World, goal: Goal, transfer_parent: Option<FormationId>
         }
         Transfer => {
             let state = world.resource::<SimulationResource>().state();
-            let corps = transfer_parent?;
+            let (corps, _) = guide.transfer?;
             let hq = state.oob().formation(corps)?.hq_unit()?;
             button_rect(world, crate::personnel_ui::TransferChoice::Target(corps))
                 .or_else(|| {
@@ -939,7 +956,9 @@ fn march_input(world: &mut World, step: u8, directory: &std::path::Path) {
         }
         16..=18 => {
             assert_eq!(guide.current(), Some(Goal::Box));
-            let area = highlight(world, Goal::Box, None).expect("visible demonstration Battalions");
+            let area = world
+                .resource_scope(|world, guide: Mut<Guide>| highlight(world, Goal::Box, &guide))
+                .expect("visible demonstration Battalions");
             let (point, edge) = match step {
                 16 => (area.min - Vec2::splat(10.), Down),
                 17 => (area.max + Vec2::splat(10.), Held),
@@ -1110,11 +1129,15 @@ pub(super) fn smoke(world: &mut World, step: u8, directory: &std::path::Path) ->
     use super::{Action, ReviewBrowserProbe, review_probe_click};
     use crate::clock::SpeedLevel;
     let key = std::env::var("ECH_GUIDED_LESSON").unwrap_or_else(|_| "v12-defended".into());
+    if key.starts_with("redeploy-") && step >= 10 {
+        return redeployment::smoke(world, step, directory);
+    }
     let (owner, target) = match key.as_str() {
         "march-direct" => (FIRST, MARCH),
         "v12-loan" => (SECOND, Cell::new(-5, -1)),
         "v12-defended" => (FIRST, DEFENDED),
         "v12-piacenza" => (THIRD, ASSIGNED),
+        key if key.starts_with("redeploy-") => (FIRST, MARCH),
         _ => panic!("Unsupported guided smoke lesson {key}"),
     };
     let march = key == "march-direct";
@@ -1153,6 +1176,18 @@ pub(super) fn smoke(world: &mut World, step: u8, directory: &std::path::Path) ->
                 return stack_input(world, step, directory);
             }
             let guide = world.resource::<Guide>();
+            if key.starts_with("redeploy-") {
+                let state = world.resource::<SimulationResource>().state();
+                let fronts = state
+                    .front_line_orders()
+                    .map(|o| o.id())
+                    .collect::<Vec<_>>();
+                assert_eq!(fronts.is_empty(), key != "redeploy-front");
+                assert_eq!(guide.index, 0);
+                world.resource_mut::<ReviewBrowserProbe>().opening_fronts = fronts;
+                shot(world, "02-target");
+                return true;
+            }
             assert_eq!(
                 guide.current(),
                 Some(if march {
@@ -1265,6 +1300,7 @@ mod tests {
         world.init_resource::<CommandOutcome>();
         world.init_resource::<MapSelection>();
         world.init_resource::<FormationSelection>();
+        world.init_resource::<crate::toolbar::ActiveMapTool>();
         world.init_resource::<OperationalUiTheme>();
         world.init_resource::<crate::overview::Overview>();
         start(&mut world, review);
@@ -1472,6 +1508,134 @@ mod tests {
             Some(Goal::Select(LOAN))
         );
         assert!(world.resource::<CommandQueue>().is_empty());
+    }
+
+    #[test]
+    #[ignore = "plays all strategic journeys on the installed Northern Italy V3 package"]
+    fn guided_redeployment_requires_admission_physical_travel_and_each_outcome() {
+        use super::redeployment::Stage;
+        use crate::scenario_catalogue::reviews::{Category, REVIEWS};
+        use crate::toolbar::ActiveMapTool;
+        for &review in REVIEWS
+            .iter()
+            .filter(|r| r.guide().category == Category::Redeployment)
+        {
+            let (mut sim, _) =
+                super::super::load_scenario(super::super::Scenario::ItalyFreePlay).unwrap();
+            sim.set_player_faction(FactionId::SideA);
+            let owner = sim.prepare_frontage_review(review).unwrap().unwrap();
+            let mut world = open_lesson(review, sim);
+            world.resource_mut::<Guide>().owner = Some(owner);
+            let mut ids = world
+                .resource::<SimulationResource>()
+                .state()
+                .player_order_units(owner);
+            if let Some(Goal::Select(id)) = world.resource::<Guide>().current() {
+                world
+                    .resource_mut::<MapSelection>()
+                    .select_unit(id, FactionId::SideA, false);
+                ids = vec![id];
+                observe(&mut world);
+            } else {
+                world.resource_mut::<FormationSelection>().select(owner);
+            }
+            observe(&mut world);
+            assert_eq!(
+                world.resource::<Guide>().current(),
+                Some(Goal::Journey(Stage::Mode))
+            );
+            world.insert_resource(ActiveMapTool::Redeploy);
+            observe(&mut world);
+            for _ in 0..512 {
+                let Some(goal) = world.resource::<Guide>().current() else {
+                    break;
+                };
+                match goal {
+                    Goal::Journey(stage @ (Stage::Send(_) | Stage::Redirect)) => {
+                        let target = stage
+                            .anchor(
+                                world.resource::<Guide>(),
+                                world.resource::<SimulationResource>().state(),
+                            )
+                            .unwrap();
+                        let redirect = ids.iter().any(|&id| {
+                            world
+                                .resource::<SimulationResource>()
+                                .state()
+                                .redeployment(id)
+                                .is_some_and(|s| {
+                                    s.phase == ech_sim::RedeploymentPhase::Travelling
+                                        && s.completed_edges > 0
+                                })
+                        });
+                        let result = world
+                            .resource_mut::<SimulationResource>()
+                            .apply_player_command(&GameCommand::Redeploy {
+                                unit_ids: ids.clone(),
+                                target,
+                                append: false,
+                            })
+                            .unwrap();
+                        let ech_sim::CommandResult::GroupAreaMove(group) = result else {
+                            panic!("{result:?}")
+                        };
+                        assert_eq!(
+                            group.assigned.len(),
+                            ids.len(),
+                            "{} {:?}",
+                            review.key,
+                            group.unassigned
+                        );
+                        // A march or stale receipt must not prove these steps.
+                        let mut out = world.resource_mut::<CommandOutcome>();
+                        out.player_order = Some(group);
+                        out.player_order_target = Some(target);
+                        out.player_order_redeploy = true;
+                        out.redirected_in_transit = redirect;
+                        observe(&mut world);
+                        assert_eq!(world.resource::<Guide>().current(), Some(goal));
+                        let mut out = world.resource_mut::<CommandOutcome>();
+                        out.player_order_revision += 1;
+                        if stage != Stage::Redirect {
+                            out.player_order_redeploy = false;
+                            observe(&mut world);
+                            assert_eq!(world.resource::<Guide>().current(), Some(goal));
+                            let mut out = world.resource_mut::<CommandOutcome>();
+                            out.player_order_redeploy = true;
+                            out.player_order_revision += 1;
+                        }
+                    }
+                    _ => {
+                        world
+                            .resource_mut::<SimulationResource>()
+                            .advance_one_tick();
+                    }
+                }
+                observe(&mut world);
+            }
+            let guide = world.resource::<Guide>();
+            let state = world.resource::<SimulationResource>().state();
+            eprintln!(
+                "{} tick={} step={:?}",
+                review.key,
+                state.clock().elapsed().value(),
+                guide.current()
+            );
+            assert!(
+                guide.observed.iter().all(|s| *s),
+                "{} {:?} {:?}",
+                review.key,
+                guide.current(),
+                ids.iter()
+                    .map(|&id| (
+                        id,
+                        state.unit(id).unwrap().position(),
+                        state.redeployment(id)
+                    ))
+                    .collect::<Vec<_>>()
+            );
+            assert!(world.resource::<CommandQueue>().is_empty());
+        }
     }
 
     #[test]

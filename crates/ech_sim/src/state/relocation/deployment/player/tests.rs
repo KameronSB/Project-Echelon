@@ -220,6 +220,187 @@ fn all_echelons_allocate_exact_effective_cohorts_without_inventing_hqs() {
 }
 
 #[test]
+fn redeployment_reuses_effective_nested_areas_and_queues_projected_origins() {
+    for faction in [FactionId::SideA, FactionId::SideB] {
+        let state = hierarchy(faction);
+        let before = state.clone();
+        for root in [1, 2, 3, 5, 7, 9] {
+            let formation = FormationId::new(root);
+            let (hq, eligible) = scoped_roster(&state, formation);
+            let target = MicroHexCoord::new(8, 0);
+            let origins = eligible
+                .keys()
+                .map(|&id| (id, state.unit(id).unwrap().position()))
+                .collect::<BTreeMap<_, _>>();
+            let routes = state.redeployment_routes(&origins, target, faction);
+            assert_eq!(routes.len(), eligible.len());
+            let mut destinations = BTreeSet::new();
+            for (&id, route) in &routes {
+                let path = route.as_ref().unwrap().path();
+                assert_eq!(path.first(), origins.get(&id));
+                assert!(path.len() > 1);
+                assert!(
+                    path.windows(2)
+                        .all(|edge| edge[0].distance_to(edge[1]) == 1)
+                );
+                assert!(destinations.insert(*path.last().unwrap()));
+                if Some(id) == hq {
+                    assert_eq!(path.last(), Some(&target));
+                }
+            }
+            assert_eq!(routes, state.redeployment_routes(&origins, target, faction));
+            let queued = routes
+                .into_iter()
+                .map(|(id, route)| (id, *route.unwrap().path().last().unwrap()))
+                .collect::<BTreeMap<_, _>>();
+            for (id, route) in
+                state.redeployment_routes(&queued, MicroHexCoord::new(0, -10), faction)
+            {
+                assert_eq!(route.unwrap().path().first(), queued.get(&id));
+            }
+        }
+        assert_eq!(state, before);
+    }
+}
+
+#[test]
+fn redeployment_shares_a_long_friendly_detour_and_rejects_disconnection() {
+    let c = MicroHexCoord::new;
+    let faction = FactionId::SideA;
+    let cells = (-2..=2)
+        .flat_map(|q| (0..=70).map(move |r| c(q, r)))
+        .filter(|cell| cell.q() != 0 || cell.r() == 70)
+        .collect::<Vec<_>>();
+    let mut map = MicroHexMap::new();
+    for &cell in &cells {
+        map.insert(MicroHexTile::new(
+            cell,
+            TerrainClass::Plains,
+            Elevation::new(0),
+            true,
+        ))
+        .unwrap();
+    }
+    let mut state = GameState::new(map);
+    for cell in cells {
+        state
+            .set_control(cell, TerritorialControl::Controlled(faction))
+            .unwrap();
+    }
+    let mut origins = BTreeMap::new();
+    for n in 0..10 {
+        let id = UnitId::new(n);
+        let start = c(-2, n as i32);
+        state
+            .insert_unit(Unit::new(
+                id,
+                faction,
+                "Detached",
+                start,
+                MovementProfile::ProvisionalGround,
+            ))
+            .unwrap();
+        origins.insert(id, start);
+    }
+    let target = c(2, 0);
+    state.reset_work_diagnostics();
+    let routes = state.redeployment_routes(&origins, target, faction);
+    assert_eq!(routes.len(), origins.len());
+    for route in routes.values() {
+        let path = route.as_ref().unwrap().path();
+        assert!(path.contains(&c(0, 70)));
+        assert!(path.len() > 100);
+    }
+    assert_eq!(
+        state.work_diagnostics().movement_searches,
+        2,
+        "one shared approach and one local tree"
+    );
+    let id = UnitId::new(0);
+    let one = BTreeMap::from([(id, c(-2, 0))]);
+    assert_eq!(
+        state.redeployment_routes(&one, target, faction)[&id]
+            .as_ref()
+            .unwrap()
+            .path()
+            .last(),
+        Some(&target)
+    );
+    state
+        .set_control(c(0, 70), TerritorialControl::Controlled(FactionId::SideB))
+        .unwrap();
+    state.reset_work_diagnostics();
+    assert!(
+        state
+            .redeployment_routes(&origins, target, faction)
+            .values()
+            .all(|r| r == &Err(GroupUnitFailureReason::NoRoute))
+    );
+    assert_eq!(state.work_diagnostics().movement_searches, 1);
+    assert!(state.work_diagnostics().movement_nodes_visited <= state.map().len() as u64);
+}
+
+#[test]
+fn redeployment_respects_inbound_slots_and_mixed_parentless_units() {
+    let faction = FactionId::SideA;
+    let mut state = hierarchy(faction);
+    let target = MicroHexCoord::new(8, 0);
+    let detached = UnitId::new(999);
+    for n in 996..=999 {
+        let position = if n == 999 {
+            MicroHexCoord::new(-9, 0)
+        } else {
+            target
+        };
+        state
+            .insert_unit(Unit::new(
+                UnitId::new(n),
+                faction,
+                "Detached",
+                position,
+                MovementProfile::ProvisionalGround,
+            ))
+            .unwrap();
+    }
+    let reserving = UnitId::new(390);
+    let other = UnitId::new(391);
+    let answer = state.apply_command(&GameCommand::ReplaceMovementPlan {
+        unit_id: reserving,
+        destination: target,
+    });
+    assert!(matches!(answer, CommandResult::MovementPlanReplaced { .. }));
+    let before = state.clone();
+    let roster = |ids: &[UnitId]| {
+        ids.iter()
+            .map(|&id| (id, state.unit(id).unwrap().position()))
+            .collect::<BTreeMap<_, _>>()
+    };
+    let direct = state.redeployment_routes(&roster(&[other]), target, faction);
+    assert_eq!(
+        direct[&other],
+        Err(GroupUnitFailureReason::NoAvailableStackSlot)
+    );
+    let replacement = state.redeployment_routes(&roster(&[reserving]), target, faction);
+    assert_eq!(
+        replacement[&reserving].as_ref().unwrap().path().last(),
+        Some(&target)
+    );
+
+    let mixed = state.redeployment_routes(&roster(&[other, detached]), target, faction);
+    assert_eq!(
+        mixed,
+        state.redeployment_routes(&roster(&[detached, other]), target, faction)
+    );
+    let slots = mixed
+        .values()
+        .map(|route| *route.as_ref().unwrap().path().last().unwrap())
+        .collect::<BTreeSet<_>>();
+    assert_eq!(slots.len(), 2);
+    assert!(!slots.contains(&target));
+    assert_eq!(state, before);
+}
+
+#[test]
 fn threatened_assembly_keeps_physical_headquarters_behind_and_routes_friendly() {
     let faction = FactionId::SideA;
     let mut state = hierarchy(faction);
@@ -439,6 +620,22 @@ fn large_command_layout_uses_bounded_shared_routes_and_all_available_members() {
         .unwrap();
     assert_eq!(deployment.participants, repeated.participants);
     assert_eq!(deployment.areas, repeated.areas);
+    let origins = eligible
+        .keys()
+        .map(|&id| (id, state.unit(id).unwrap().position()))
+        .collect::<BTreeMap<_, _>>();
+    state.reset_work_diagnostics();
+    let strategic = state.redeployment_routes(&origins, anchor, faction);
+    assert_eq!(strategic.len(), origins.len());
+    for assignment in &deployment.participants {
+        assert_eq!(
+            strategic[&assignment.unit_id].as_ref(),
+            Ok(&assignment.route)
+        );
+    }
+    let work = state.work_diagnostics();
+    assert!(work.movement_searches <= deployment.work.route_searches as u64);
+    assert!(work.movement_nodes_visited <= deployment.work.route_nodes as u64);
     eprintln!(
         "{} member hierarchy: {} route nodes, {} local fields, {} exact fallbacks",
         eligible.len(),

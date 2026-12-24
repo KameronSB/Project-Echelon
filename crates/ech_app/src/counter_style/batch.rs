@@ -242,7 +242,11 @@ impl CounterBatch {
                 letter(out, c, min + Vec2::new(x + n as f32 * step, 20.));
             }
         }
-        if !hq && let Some(&mark) = content.activity.as_bytes().first() {
+        if content.activity == "»" {
+            // The tactical atlas uses one ASCII slot per mark. Reserve ':' for
+            // the paired transport chevron instead of indexing its UTF-8 bytes.
+            letter(out, b':', min + Vec2::new(size.x * SCALE - 18., 1.));
+        } else if !hq && let Some(&mark) = content.activity.as_bytes().first() {
             letter(out, mark, min + Vec2::new(size.x * SCALE - 18., 1.));
         }
         if let Some((strength, organisation)) = content.bars.filter(|_| !hq) {
@@ -344,6 +348,7 @@ fn make_atlas() -> Image {
         (b'Y', [17, 17, 10, 4, 4, 4, 4]),
         (b'*', [0, 21, 14, 31, 14, 21, 0]),
         (b'>', [0, 8, 4, 2, 4, 8, 0]),
+        (b':', [0, 20, 10, 5, 10, 20, 0]),
         (b'<', [0, 2, 4, 8, 4, 2, 0]),
         (b'!', [4, 4, 4, 4, 4, 0, 4]),
         (b'-', [0, 0, 0, 31, 0, 0, 0]),

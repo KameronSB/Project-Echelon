@@ -71,6 +71,42 @@ use Opening::{Adaptive, Counterattack, Manual, Observe};
 
 pub(crate) const REVIEWS: &[Review] = &[
     Review::march(
+        "redeploy-compare",
+        "March versus redeploy",
+        MarchReview::TransportComparison,
+    ),
+    Review::march(
+        "redeploy-division",
+        "Redeploy a Division",
+        MarchReview::DirectDivision,
+    ),
+    Review::march("redeploy-army", "Redeploy an Army", MarchReview::ArmyMarch),
+    Review::march(
+        "redeploy-front",
+        "Leave frontline and redeploy",
+        MarchReview::V12Piacenza,
+    ),
+    Review::march(
+        "redeploy-redirect",
+        "Redirect while travelling",
+        MarchReview::DirectDivision,
+    ),
+    Review::march(
+        "redeploy-interrupt",
+        "Interrupted journey",
+        MarchReview::TransportInterception,
+    ),
+    Review::march(
+        "redeploy-recover",
+        "Recover combat readiness",
+        MarchReview::DirectDivision,
+    ),
+    Review::march(
+        "redeploy-group",
+        "Redeploy a battle group",
+        MarchReview::TransportGroup,
+    ),
+    Review::march(
         "v12-vacant",
         "Take a vacant border cell",
         MarchReview::V12Vacant,
@@ -332,6 +368,7 @@ pub(crate) const REVIEWS: &[Review] = &[
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Category {
     Essential,
+    Redeployment,
     Tactical12,
     Tactical11,
     Tactical,
@@ -344,8 +381,9 @@ pub(crate) enum Category {
 }
 
 impl Category {
-    pub(crate) const ALL: [Self; 10] = [
+    pub(crate) const ALL: [Self; 11] = [
         Self::Essential,
+        Self::Redeployment,
         Self::Tactical12,
         Self::Tactical11,
         Self::Tactical,
@@ -360,6 +398,7 @@ impl Category {
     pub(crate) const fn label(self) -> &'static str {
         match self {
             Self::Essential => "Essential tests",
+            Self::Redeployment => "Strategic Redeployment V1",
             Self::Tactical12 => "Tactical Formation AI V1.2",
             Self::Tactical11 => "Tactical Formation AI V1.1",
             Self::Tactical => "Tactical Formation AI V1",
@@ -387,6 +426,70 @@ impl Review {
     pub(crate) fn guide(self) -> Guide {
         use Category::*;
         let (category, milestone, start, controls, expected, minutes) = match self.key {
+            "redeploy-compare" => (
+                Redeployment,
+                Redeployment.label(),
+                "U1008 has orders to march to (-7, 6). U1002 is also seven hexes away.",
+                "Click U1002 at (-3, -1), press B and right-click (-7, 6) while paused. Press Space.",
+                "U1002 arrives first with reduced organisation. Keep the clock running until U1008 joins it.",
+                3,
+            ),
+            "redeploy-division" => (
+                Redeployment,
+                Redeployment.label(),
+                "1st Division is selected with its HQ and nine Battalions.",
+                "Choose Redeploy or B, right-click (-7, 6) and run the clock.",
+                "The Division assembles on friendly ground and holds. A red cross marks a blocked approach.",
+                3,
+            ),
+            "redeploy-army" => (
+                Redeployment,
+                Redeployment.label(),
+                "An Army and its two Corps are selected through their Army HQ.",
+                "Choose Redeploy, right-click (-7, 6) and press Space. Inspect both Corps.",
+                "Each branch assembles near the target with its physical HQ. The Army keeps its chain of command.",
+                3,
+            ),
+            "redeploy-front" => (
+                Redeployment,
+                Redeployment.label(),
+                "3rd Division covers part of Corps 2's line under Army 1.",
+                "Choose Redeploy and right-click (-7, 6). Resume and watch the gap in the line.",
+                "Your order takes priority. The command still reports to Corps 2. Resume plan hands the members back.",
+                3,
+            ),
+            "redeploy-redirect" => (
+                Redeployment,
+                Redeployment.label(),
+                "1st Division is selected for a two-stage exercise.",
+                "Redeploy to (-7, 6). Run until the first move, pause, then right-click (-5, -7) in Redeploy without Shift. Resume.",
+                "The new order replaces the first from current positions. A rejected replacement leaves the old order intact.",
+                3,
+            ),
+            "redeploy-interrupt" => (
+                Redeployment,
+                Redeployment.label(),
+                "Country B has ordered U2004 into the vacant border hex (0, 2).",
+                "While paused select U1002, choose Redeploy and right-click (0, 2). Press Space.",
+                "The enemy takes the point. U1002 stops on friendly ground. Choose another friendly destination to continue.",
+                3,
+            ),
+            "redeploy-recover" => (
+                Redeployment,
+                Redeployment.label(),
+                "U1002 is available at (-3, -1).",
+                "Select U1002, press B and right-click (-7, 6). Resume and leave it stationary after arrival.",
+                "Organisation drops in transit and rises again after reassembly. Engagement or movement interrupts recovery.",
+                3,
+            ),
+            "redeploy-group" => (
+                Redeployment,
+                Redeployment.label(),
+                "1st Division has borrowed U1020 from 2nd Division.",
+                "Choose Redeploy and right-click (-7, 6). Resume and inspect the loaned Battalion.",
+                "U1020 travels with its host. The loan and original administrative parent survive the journey.",
+                3,
+            ),
             "v12-vacant" => (
                 Tactical12,
                 "Tactical Formation AI V1.2",
@@ -1227,6 +1330,7 @@ mod tests {
                     !review.key.starts_with("ux-")
                         && !review.key.starts_with("tactical-")
                         && !review.key.starts_with("v12-")
+                        && !review.key.starts_with("redeploy-")
                 })
                 .copied()
                 .map(|review| {

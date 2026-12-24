@@ -134,6 +134,17 @@ fn pause(world: &mut World, paused: bool) {
 /// All but the four columns nearest contact on each side march to stacks
 /// of four. Each A lead Battalion separately closes the gap at q=0.
 fn move_roster(simulation: &mut SimulationResource) -> Result<(), String> {
+    // Separate from the paired Presentation V2 run. The first two members
+    // of each destination stack travel strategically, the others march.
+    // Leave the contact columns and subsequent live combat identical.
+    let mixed = std::env::var_os("ECH_SCALE_REDEPLOY").is_some();
+    move_roster_with_transport(simulation, mixed)
+}
+
+fn move_roster_with_transport(
+    simulation: &mut SimulationResource,
+    mixed: bool,
+) -> Result<(), String> {
     let orders: Vec<_> = simulation
         .state()
         .units()
@@ -147,6 +158,13 @@ fn move_roster(simulation: &mut SimulationResource) -> Result<(), String> {
             } else {
                 return None;
             };
+            if mixed && column > 4 && matches!(column % 4, 1 | 2) {
+                return Some(GameCommand::Redeploy {
+                    unit_ids: vec![unit.id()],
+                    target: destination,
+                    append: false,
+                });
+            }
             Some(GameCommand::ReplaceMovementPlan {
                 unit_id: unit.id(),
                 destination,
@@ -154,14 +172,35 @@ fn move_roster(simulation: &mut SimulationResource) -> Result<(), String> {
         })
         .collect();
     for command in orders {
-        if !matches!(
-            simulation.apply_player_command(&command),
-            Ok(CommandResult::MovementPlanReplaced { .. })
-        ) {
-            return Err(format!("movement rejected: {command:?}"));
+        match simulation.apply_player_command(&command) {
+            Ok(CommandResult::MovementPlanReplaced { .. }) => {}
+            Ok(CommandResult::GroupAreaMove(group))
+                if mixed && group.assigned.len() == 1 && group.unassigned.is_empty() => {}
+            other => return Err(format!("movement rejected: {command:?} {other:?}")),
         }
     }
+    if mixed {
+        let state = simulation.state();
+        let expected = state.units().len() / 200 * 96;
+        if state.redeploying_units().count() != expected {
+            return Err(format!("expected {expected} active transports"));
+        }
+        eprintln!("Project Echelon mixed movement: {expected} strategic journeys");
+    }
     Ok(())
+}
+
+#[test]
+fn redeployment_profile_delivers_both_sides_to_stacks_before_contact() {
+    let mut sim =
+        SimulationResource::new(crate::personnel_ui::personnel_fixture::fixture(1000).unwrap());
+    move_roster_with_transport(&mut sim, true).unwrap();
+    assert_eq!(sim.state().redeploying_units().count(), 480);
+    for _ in 0..64 {
+        sim.advance_one_tick();
+    }
+    assert_eq!(sim.state().active_movement_order_ids().len(), 0);
+    assert_eq!(fight(&mut sim).unwrap(), 240);
 }
 
 /// Count real shared cells once after arrival. All rows have an opposing

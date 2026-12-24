@@ -9,6 +9,7 @@ param(
     [int]$Repeats = 3,
     [switch]$Exact,
     [switch]$Player,
+    [ValidateSet("march", "mass", "mixed", "choke", "interrupted")][string]$Strategic,
     [switch]$SharedChoke,
     [ValidateSet("none", "legacy", "direct")][string]$Replacement = "none",
     [switch]$MassTransfers,
@@ -20,6 +21,7 @@ $benchmarkExe = (Resolve-Path -LiteralPath $Executable).ProviderPath
 $benchmarkOutput = (New-Item -ItemType Directory -Path $OutputDirectory -Force).FullName
 $memory = foreach ($count in $Divisions) {
     $label = if ($TotalDivisions -gt 0) { "$count-active-$TotalDivisions-total" } else { "$count-divisions" }
+    if ($Strategic) { $label = "$Strategic-$label" }
     $report = Join-Path $benchmarkOutput "$label.json"
     $workerArguments = @(
         "--divisions=$count", "--ticks=$Ticks", "--repeats=$Repeats", ('--output="{0}"' -f $report)
@@ -27,6 +29,7 @@ $memory = foreach ($count in $Divisions) {
     if ($TotalDivisions -gt 0) { $workerArguments += "--total-divisions=$TotalDivisions" }
     if ($Exact) { $workerArguments += "--exact" }
     if ($Player) { $workerArguments += "--player" }
+    if ($Strategic) { $workerArguments += "--strategic=$Strategic" }
     if ($SharedChoke) { $workerArguments += "--shared-choke" }
     if ($Replacement -ne "none") { $workerArguments += "--replace-$Replacement" }
     if ($MassTransfers) { $workerArguments += "--mass-transfers" }
@@ -70,6 +73,7 @@ $memory = foreach ($count in $Divisions) {
         $worker.Dispose()
     }
 }
+$memoryFile = if ($Strategic) { "$Strategic-process-memory.json" } else { "process-memory.json" }
 ConvertTo-Json -InputObject @($memory) -Depth 4 |
-    Set-Content -LiteralPath (Join-Path $benchmarkOutput "process-memory.json") -Encoding UTF8
+    Set-Content -LiteralPath (Join-Path $benchmarkOutput $memoryFile) -Encoding UTF8
 $memory | Format-Table -AutoSize

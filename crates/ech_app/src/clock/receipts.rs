@@ -90,7 +90,16 @@ pub(super) fn record(
             receipt.batch = true;
             receipt.accepted = group.assigned.len();
             receipt.rejected = group.unassigned.len();
-            receipt.progress = if let C::PlayerOrder { target, append, .. }
+            receipt.progress = if matches!(command, C::Redeploy { .. }) {
+                if group
+                    .assigned
+                    .iter()
+                    .any(|a| state.unit_frontline_participation(a.unit_id).is_some())
+                {
+                    receipt.subject.push_str(" | Front may have gaps");
+                }
+                "Watch Organisation. Units hold after reassembly until redirected or released with Resume plan."
+            } else if let C::PlayerOrder { target, append, .. }
             | C::PlayerMove { target, append, .. } = command
             {
                 let action = match (*append, admission) {
@@ -111,11 +120,12 @@ pub(super) fn record(
                 "Travel uses simulation ticks."
             };
             receipt.first_reason = group.unassigned.first().map(|failure| {
-                format!(
-                    "{} (unit {})",
-                    group_reason(failure.reason),
-                    failure.unit_id
-                )
+                let reason = if matches!(command, C::Redeploy { .. }) {
+                    transport_reason(failure.reason)
+                } else {
+                    group_reason(failure.reason)
+                };
+                format!("{reason} (unit {})", failure.unit_id)
             });
             if group.assigned.is_empty() && group.unassigned.is_empty() {
                 receipt.first_reason = Some("no recipients".into());
@@ -271,6 +281,16 @@ fn subject(command: &C, state: &ech_sim::GameState) -> String {
             .map_or("unavailable command", |record| record.technical_label())
     };
     match command {
+        C::Redeploy { target, append, .. } => format!(
+            "{} ({}, {})",
+            if *append {
+                "Queue redeployment"
+            } else {
+                "Redeploy"
+            },
+            target.q(),
+            target.r()
+        ),
         C::PlayerOrder { target, append, .. } => format!(
             "{} ({}, {})",
             if *append {
@@ -440,6 +460,16 @@ fn subject(command: &C, state: &ech_sim::GameState) -> String {
             "{} recommendation #{decision}",
             if *approve { "Approve" } else { "Dismiss" }
         ),
+    }
+}
+
+fn transport_reason(reason: ech_sim::GroupUnitFailureReason) -> String {
+    use ech_sim::GroupUnitFailureReason::*;
+    match reason {
+        InvalidTarget => "choose passable, friendly ground".into(),
+        NoRoute => "no friendly route · try a connected destination".into(),
+        CannotMove => "check readiness, destination or pending advance".into(),
+        _ => group_reason(reason),
     }
 }
 
@@ -686,6 +716,39 @@ mod tests {
                 .receipt_detail()
                 .contains("contact attack did not start")
         );
+    }
+
+    #[test]
+    fn redeploy_rejection_identifies_the_unsafe_target_and_recipient() {
+        use ech_sim::GroupUnitFailureReason;
+        assert!(
+            transport_reason(GroupUnitFailureReason::NoAvailableStackSlot).contains("less crowded")
+        );
+        assert!(transport_reason(GroupUnitFailureReason::NoRoute).contains("connected"));
+        let unit = UnitId::new(1001);
+        let mut receipt = None;
+        record(
+            &mut receipt,
+            &C::Redeploy {
+                unit_ids: vec![unit],
+                target: MicroHexCoord::new(1, 2),
+                append: false,
+            },
+            Ok(&R::GroupAreaMove(ech_sim::GroupAreaMoveResult {
+                assigned: Vec::new(),
+                unassigned: vec![ech_sim::GroupUnitFailure {
+                    unit_id: unit,
+                    reason: ech_sim::GroupUnitFailureReason::InvalidTarget,
+                }],
+            })),
+            crate::simulation::SimulationResource::provisional().state(),
+        );
+        let mut feedback = ContextualOrderFeedback::default();
+        receipt.unwrap().publish(&mut feedback, SimTick::ZERO, None);
+        let message = feedback.message();
+        assert!(message.starts_with("Rejected 0/1"));
+        assert!(message.contains("friendly ground") && message.contains("Redeploy (1, 2)"));
+        assert!(message.contains(&format!("unit {unit}")));
     }
 
     #[test]

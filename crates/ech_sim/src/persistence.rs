@@ -41,6 +41,8 @@ pub const FORCE_POLICY_SAVE_FORMAT_VERSION: u32 = 13;
 pub const TACTICAL_ADVANCE_SAVE_FORMAT_VERSION: u32 = 14;
 /// Non-empty player order ownership, retained across movement completion.
 pub const PLAYER_ORDER_SAVE_FORMAT_VERSION: u32 = 15;
+/// Strategic transport rules, countdowns, retained queued routes and holds.
+pub const REDEPLOYMENT_SAVE_FORMAT_VERSION: u32 = 16;
 const MAGIC: &[u8; 8] = b"ECHSAVE1";
 const HEADER_BYTES: usize = 8 + 4 + 8 + 32;
 
@@ -212,7 +214,11 @@ impl FrozenSimulation {
                 &state.frontage_missions,
                 &state.offensive_recovery,
                 &state.force_policy,
-                (&state.tactical_advance_scopes, &state.player_orders),
+                (
+                    &state.tactical_advance_scopes,
+                    &state.player_orders,
+                    &state.transport,
+                ),
             ))
             .map_err(codec_error)?
             > MAX_SAVE_BYTES.saturating_sub(2048) as u64
@@ -556,7 +562,20 @@ impl FrozenSimulation {
     /// Deterministic authority-only encoding suitable for continuation evidence.
     pub fn canonical_bytes(&self) -> Result<Vec<u8>, SaveError> {
         let legacy = self.legacy_canonical_bytes()?;
-        if !self.state.player_orders.is_empty() {
+        if self.state.transport.present() {
+            codec()
+                .serialize(&(
+                    REDEPLOYMENT_SAVE_FORMAT_VERSION,
+                    legacy,
+                    &self.state.frontage_missions,
+                    &self.state.offensive_recovery,
+                    &self.state.force_policy,
+                    &self.state.tactical_advance_scopes,
+                    &self.state.player_orders,
+                    &self.state.transport,
+                ))
+                .map_err(codec_error)
+        } else if !self.state.player_orders.is_empty() {
             codec()
                 .serialize(&(
                     PLAYER_ORDER_SAVE_FORMAT_VERSION,
@@ -741,7 +760,8 @@ pub fn encode_save(
     if metadata.map_fingerprint != snapshot.map_fingerprint {
         return Err(SaveError::MapMismatch);
     }
-    let (version, payload) = if !snapshot.state.player_orders.is_empty()
+    let (version, payload) = if snapshot.state.transport.present()
+        || !snapshot.state.player_orders.is_empty()
         || !snapshot.state.tactical_advance_scopes.is_empty()
         || snapshot.state.force_policy.present()
         || snapshot.state.frontage_missions.present()
@@ -768,7 +788,20 @@ pub fn encode_save(
             &snapshot.state.frontage_missions,
             &snapshot.state.offensive_recovery,
         );
-        if !snapshot.state.player_orders.is_empty() {
+        if snapshot.state.transport.present() {
+            (
+                REDEPLOYMENT_SAVE_FORMAT_VERSION,
+                codec()
+                    .serialize(&(
+                        operational,
+                        &snapshot.state.force_policy,
+                        &snapshot.state.tactical_advance_scopes,
+                        &snapshot.state.player_orders,
+                        &snapshot.state.transport,
+                    ))
+                    .map_err(codec_error)?,
+            )
+        } else if !snapshot.state.player_orders.is_empty() {
             (
                 PLAYER_ORDER_SAVE_FORMAT_VERSION,
                 codec()
@@ -993,6 +1026,7 @@ pub fn decode_save(bytes: &[u8]) -> Result<(SaveMetadata, FrozenSimulation), Sav
         FORCE_POLICY_SAVE_FORMAT_VERSION,
         TACTICAL_ADVANCE_SAVE_FORMAT_VERSION,
         PLAYER_ORDER_SAVE_FORMAT_VERSION,
+        REDEPLOYMENT_SAVE_FORMAT_VERSION,
     ]
     .contains(&version)
     {
@@ -1016,11 +1050,28 @@ pub fn decode_save(bytes: &[u8]) -> Result<(SaveMetadata, FrozenSimulation), Sav
             | FORCE_POLICY_SAVE_FORMAT_VERSION
             | TACTICAL_ADVANCE_SAVE_FORMAT_VERSION
             | PLAYER_ORDER_SAVE_FORMAT_VERSION
+            | REDEPLOYMENT_SAVE_FORMAT_VERSION
     ) {
         let mut player_orders = std::collections::BTreeSet::new();
+        let mut transport = crate::state::redeployment::Transport::default();
         let (decoded, force_policy, scopes, canonical) = if version
-            == PLAYER_ORDER_SAVE_FORMAT_VERSION
+            == REDEPLOYMENT_SAVE_FORMAT_VERSION
         {
+            let envelope: (
+                FrontageMissionSavePayload,
+                crate::state::intelligence::ForcePolicyState,
+                std::collections::BTreeMap<FrontLineOrderId, crate::state::TacticalAdvanceScope>,
+                std::collections::BTreeSet<crate::UnitId>,
+                crate::state::redeployment::Transport,
+            ) = codec().deserialize(payload).map_err(codec_error)?;
+            if !envelope.4.present() {
+                return Err(SaveError::InvalidState("empty transport envelope".into()));
+            }
+            let canonical = codec().serialize(&envelope).map_err(codec_error)?;
+            transport = envelope.4;
+            player_orders = envelope.3;
+            (envelope.0, envelope.1, envelope.2, canonical)
+        } else if version == PLAYER_ORDER_SAVE_FORMAT_VERSION {
             let envelope: (
                 FrontageMissionSavePayload,
                 crate::state::intelligence::ForcePolicyState,
@@ -1086,7 +1137,8 @@ pub fn decode_save(bytes: &[u8]) -> Result<(SaveMetadata, FrozenSimulation), Sav
             missions,
             recovery,
         ) = decoded;
-        if (player_orders.is_empty()
+        if (!transport.present()
+            && player_orders.is_empty()
             && scopes.is_empty()
             && !force_policy.present()
             && !missions.present()
@@ -1114,6 +1166,7 @@ pub fn decode_save(bytes: &[u8]) -> Result<(SaveMetadata, FrozenSimulation), Sav
         snapshot.state.force_policy = force_policy;
         snapshot.state.tactical_advance_scopes = scopes;
         snapshot.state.player_orders = player_orders;
+        snapshot.state.transport = transport;
         (metadata, snapshot, canonical)
     } else if matches!(
         version,

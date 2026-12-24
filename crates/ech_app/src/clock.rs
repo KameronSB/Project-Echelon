@@ -796,8 +796,17 @@ pub(crate) fn apply_queued_commands(
                 | ech_sim::GameCommand::SetReserveFormation { .. }
                 | ech_sim::GameCommand::KeepFormationIndependent { .. }
         );
+        let redirect = matches!(&command, ech_sim::GameCommand::Redeploy { unit_ids, append:false, .. }
+            if unit_ids.iter().any(|&id| simulation.state().redeployment(id).is_some_and(|s|
+                s.phase == ech_sim::RedeploymentPhase::Travelling && s.completed_edges > 0)));
         let admission = simulation.apply_player_command(&command);
-        if let ech_sim::GameCommand::PlayerOrder { target, .. } = &command {
+        if let ech_sim::GameCommand::PlayerOrder { target, append, .. }
+        | ech_sim::GameCommand::Redeploy { target, append, .. } = &command
+        {
+            outcome.player_order_append = *append;
+            outcome.redirected_in_transit = redirect;
+            outcome.player_order_redeploy =
+                matches!(command, ech_sim::GameCommand::Redeploy { .. });
             outcome.player_order_revision = outcome.player_order_revision.saturating_add(1);
             outcome.player_order_target = Some(*target);
             outcome.player_order = match &admission {

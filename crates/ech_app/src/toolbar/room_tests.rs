@@ -751,6 +751,7 @@ fn explicit_move_and_attack_can_return_to_contextual_orders_without_escape() {
     room_click(&mut app, ToolbarAction::SelectCombatUnits);
     let selected = app.world().resource::<MapSelection>().units().clone();
     for (button, mode) in [
+        (ToolbarAction::Redeploy, ActiveMapTool::Redeploy),
         (ToolbarAction::Move, ActiveMapTool::Move),
         (ToolbarAction::Attack, ActiveMapTool::Attack),
     ] {
@@ -764,4 +765,142 @@ fn explicit_move_and_attack_can_return_to_contextual_orders_without_escape() {
         assert_eq!(app.world().resource::<MapSelection>().units(), &selected);
         assert!(app.world().resource::<CommandQueue>().is_empty());
     }
+}
+
+#[test]
+fn redeploy_receipt_progress_overview_halt_and_resume_use_admitted_members() {
+    let owner = FormationId::new(110);
+    let mut app = room_fixture(simulation(), owner);
+    let state = app.world().resource::<SimulationResource>().state();
+    let ids = state.player_order_units(owner);
+    let target = state
+        .map()
+        .iter()
+        .find(|tile| {
+            tile.is_traversable()
+                && state.occupants_at(tile.coordinate()).is_empty()
+                && state.control_at(tile.coordinate())
+                    == Some(ech_sim::TerritorialControl::Controlled(FactionId::SideA))
+        })
+        .unwrap()
+        .coordinate();
+    let mut cache = crate::macro_units::MacroUnitCache::default();
+    cache.refresh(
+        state,
+        None,
+        crate::combat::CombatVisibilityPolicy::default(),
+    );
+    let original = cache.summaries.clone();
+    room_click(&mut app, ToolbarAction::Redeploy);
+    app.world_mut()
+        .resource_mut::<CommandQueue>()
+        .push(GameCommand::Redeploy {
+            unit_ids: ids,
+            target,
+            append: false,
+        });
+    app.update();
+    let receipt = app.world().resource::<CommandOutcome>();
+    assert!(receipt.player_order_redeploy);
+    assert_eq!(receipt.player_order_target, Some(target));
+    let admitted = receipt
+        .player_order
+        .as_ref()
+        .unwrap()
+        .assigned
+        .iter()
+        .map(|a| a.unit_id)
+        .collect::<Vec<_>>();
+    assert!(!admitted.is_empty());
+    let state = app.world().resource::<SimulationResource>().state();
+    let before = state.clone();
+    assert!(cache.refresh(
+        state,
+        None,
+        crate::combat::CombatVisibilityPolicy::default()
+    ));
+    assert_eq!(cache.summaries, original);
+    assert_eq!(
+        cache
+            .summaries
+            .values()
+            .map(|summary| cache.transport_count(&summary.units))
+            .sum::<usize>(),
+        admitted.len()
+    );
+    assert!(!cache.refresh(
+        state,
+        None,
+        crate::combat::CombatVisibilityPolicy::default()
+    ));
+    let readout = manual::transport_status(state, &admitted, ActiveMapTool::Redeploy).unwrap();
+    assert!(readout.contains("Preparing") && readout.contains("ETA"));
+    for &id in &admitted {
+        let unit = state.unit(id).unwrap();
+        assert_eq!(
+            crate::units::micro_stacks::activity(unit, state).mark(),
+            "»"
+        );
+        assert!(crate::counter_access::member_label(state, unit).contains("Preparing"));
+    }
+    assert_eq!(state, &before);
+    fitted_strip_count(&mut app);
+    room_click(&mut app, ToolbarAction::Halt);
+    let state = app.world().resource::<SimulationResource>().state();
+    assert!(
+        admitted
+            .iter()
+            .all(|&id| state.redeployment(id).is_none() && state.has_player_order(id))
+    );
+    assert!(cache.refresh(
+        state,
+        None,
+        crate::combat::CombatVisibilityPolicy::default()
+    ));
+    assert_eq!(cache.transport_count(&admitted), 0);
+    room_click(&mut app, ToolbarAction::ResumePlan);
+    let state = app.world().resource::<SimulationResource>().state();
+    assert!(admitted.iter().all(|&id| !state.has_player_order(id)));
+}
+
+#[test]
+fn redeploy_toggle_respects_keyboard_capture_and_keeps_the_whole_formation() {
+    let owner = FormationId::new(110);
+    let mut app = room_fixture(simulation(), owner);
+    app.init_resource::<ButtonInput<KeyCode>>()
+        .init_resource::<crate::ui_theme::UiInputCapture>();
+    let before = app.world().resource::<SimulationResource>().state().clone();
+    room_click(&mut app, ToolbarAction::Redeploy);
+    assert_eq!(
+        *app.world().resource::<ActiveMapTool>(),
+        ActiveMapTool::Redeploy
+    );
+    let button = icon_button(&mut app, ToolbarAction::Redeploy);
+    let state = app.world().get::<ToolbarButtonState>(button).unwrap();
+    assert!(state.selected);
+    assert!(
+        ToolbarAction::Redeploy
+            .tooltip_message(state)
+            .contains("Shortcut: B")
+    );
+    let world = app.world_mut();
+    world
+        .resource_mut::<ButtonInput<KeyCode>>()
+        .press(KeyCode::KeyB);
+    world
+        .resource_mut::<crate::ui_theme::UiInputCapture>()
+        .set_browser_keyboard(true);
+    manual::redeploy_shortcut(world);
+    assert_eq!(*world.resource::<ActiveMapTool>(), ActiveMapTool::Redeploy);
+    world
+        .resource_mut::<crate::ui_theme::UiInputCapture>()
+        .set_browser_keyboard(false);
+    manual::redeploy_shortcut(world);
+    assert_eq!(*world.resource::<ActiveMapTool>(), ActiveMapTool::None);
+    assert_eq!(
+        world.resource::<FormationSelection>().selected(),
+        Some(owner)
+    );
+    assert!(world.resource::<CommandQueue>().is_empty());
+    assert_eq!(world.resource::<SimulationResource>().state(), &before);
 }

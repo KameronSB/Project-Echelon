@@ -193,9 +193,50 @@ pub(crate) struct MacroUnitCache {
     membership: BTreeMap<MicroHexCoord, MacroId>,
     map_key: Option<(u64, bool)>,
     count_key: Option<CountKey>,
+    /// Transport markers are independent of physical membership and denominators.
+    transporting: BTreeSet<UnitId>,
 }
 
 impl MacroUnitCache {
+    pub(crate) fn transport_count(&self, local: &[UnitId]) -> usize {
+        if self.transporting.is_empty() {
+            return 0;
+        }
+        local
+            .iter()
+            .filter(|id| self.transporting.contains(*id))
+            .count()
+    }
+
+    fn refresh_transport(&mut self, state: &GameState, changed: Option<&BTreeSet<UnitId>>) -> bool {
+        if self.transporting.is_empty() && state.redeploying_units().next().is_none() {
+            return false;
+        }
+        if let Some(ids) = changed.filter(|_| self.count_key.is_some()) {
+            let mut dirty = false;
+            for &id in ids {
+                dirty |= if state.redeployment(id).is_some_and(|s| {
+                    matches!(
+                        s.phase,
+                        ech_sim::RedeploymentPhase::Preparing
+                            | ech_sim::RedeploymentPhase::Travelling
+                            | ech_sim::RedeploymentPhase::Reassembling
+                    )
+                }) {
+                    self.transporting.insert(id)
+                } else {
+                    self.transporting.remove(&id)
+                };
+            }
+            dirty
+        } else {
+            let active = state.redeploying_units().collect();
+            let dirty = self.transporting != active;
+            self.transporting = active;
+            dirty
+        }
+    }
+
     /// Refreshes cached counts without mutating simulation or running any solver.
     /// Imported geometry is immutable for a session; its resource-change hook
     /// invalidates the map key if an asset is explicitly replaced.
@@ -231,8 +272,12 @@ impl MacroUnitCache {
             assignment_boundary: state.oob().operational_revision_at(state.clock().elapsed()),
             visibility,
         };
+        let transport_changed = self.refresh_transport(state, changed);
         if self.count_key == Some(key) {
-            return false;
+            if transport_changed {
+                self.generation = self.generation.saturating_add(1);
+            }
+            return transport_changed;
         }
         let focused = self.count_key.is_some_and(|old| {
             CountKey {
@@ -1093,6 +1138,52 @@ mod tests {
             assert!(!cache.refresh(&state, Some(&imported), CombatVisibilityPolicy::default()));
             assert_eq!(state, before);
         }
+    }
+
+    #[test]
+    fn macro_redeploy_refreshes_only_changed_ids_without_rebuilding_physical_membership() {
+        let (mut state, imported) = fixture();
+        let mut cache = MacroUnitCache::default();
+        let policy = CombatVisibilityPolicy::default();
+        cache.refresh(&state, Some(&imported), policy);
+        let source_visits = cache.source_visits;
+        let unit_id = UnitId::new(1001);
+        let target = state
+            .map()
+            .iter()
+            .find(|tile| {
+                tile.is_traversable()
+                    && state.occupants_at(tile.coordinate()).is_empty()
+                    && state.control_at(tile.coordinate())
+                        == Some(ech_sim::TerritorialControl::Controlled(FactionId::SideA))
+            })
+            .unwrap()
+            .coordinate();
+        state.apply_command(&GameCommand::Redeploy {
+            unit_ids: vec![unit_id],
+            target,
+            append: false,
+        });
+        let changed = BTreeSet::from([unit_id]);
+        assert!(cache.refresh_changed(&state, Some(&imported), policy, Some(&changed)));
+        let snapshot = state.clone();
+        assert_eq!(
+            cache.transport_count(&cache.summaries[&key(71, FactionId::SideA)].units),
+            1
+        );
+        for _ in 0..10 {
+            assert!(!cache.refresh_changed(
+                &state,
+                Some(&imported),
+                policy,
+                Some(&BTreeSet::new())
+            ));
+        }
+        assert_eq!(state, snapshot);
+        state.apply_command(&GameCommand::ClearMovementPlan { unit_id });
+        assert!(cache.refresh_changed(&state, Some(&imported), policy, Some(&changed)));
+        assert_eq!(cache.transport_count(&[unit_id]), 0);
+        assert_eq!(source_visits, cache.source_visits);
     }
 
     #[test]

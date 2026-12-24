@@ -330,6 +330,12 @@ pub enum GameCommand {
         attacker_ids: Vec<UnitId>,
         target: MicroHexCoord,
     },
+    /// Direct strategic transport on friendly ground for a stable physical roster.
+    Redeploy {
+        unit_ids: Vec<UnitId>,
+        target: MicroHexCoord,
+        append: bool,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -517,6 +523,8 @@ pub enum UnitEntryCause {
     Retreat,
     FrontlineDeployment,
     HeadquartersPositioning,
+    /// Strategic transport cannot capture territory.
+    Redeployment,
 }
 
 impl UnitEntryCause {
@@ -997,6 +1005,11 @@ impl MovementPlan {
     }
     #[must_use]
     pub fn estimated_remaining(&self, state: &crate::GameState) -> TravelTicks {
+        if self.front_entry_cause() == Some(UnitEntryCause::Redeployment)
+            && let Some(status) = state.redeployment(self.unit_id)
+        {
+            return status.eta;
+        }
         let Some(leg) = &self.active_route else {
             return TravelTicks::ZERO;
         };

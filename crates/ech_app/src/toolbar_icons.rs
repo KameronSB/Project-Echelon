@@ -33,6 +33,7 @@ pub(super) enum CommandIcon {
     Hold,
     Capture,
     Relocate,
+    Redeploy,
     Hierarchy,
     Confirm,
 }
@@ -83,6 +84,16 @@ impl CommandIcon {
                 (16., 15., 16., 9.),
                 (16., 9., 25., 9.),
             ]),
+            Self::Redeploy => {
+                // Paired chevrons distinguish transport from the single move arrow.
+                lines.extend([
+                    (2., 7., 9., 14.),
+                    (9., 14., 2., 21.),
+                    (12., 7., 19., 14.),
+                    (19., 14., 12., 21.),
+                    (25., 5., 25., 23.),
+                ]);
+            }
             Self::Relocate => {
                 rectangle(2., 15., 9., 9.);
                 rectangle(17., 3., 9., 9.);

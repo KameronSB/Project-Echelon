@@ -66,6 +66,9 @@ impl Plugin for ContextualToolbarPlugin {
                 Update,
                 (
                     derive_toolbar_state,
+                    manual::redeploy_shortcut.run_if(|keys: Option<Res<ButtonInput<KeyCode>>>| {
+                        keys.is_some_and(|keys| keys.just_pressed(KeyCode::KeyB))
+                    }),
                     update_toolbar_nodes,
                     handle_toolbar_buttons,
                     room::refresh,
@@ -118,6 +121,7 @@ pub(crate) enum ActiveMapTool {
     #[default]
     None,
     Move,
+    Redeploy,
     Attack,
     FrontLineDraw,
     FrontLineEdit,
@@ -285,9 +289,9 @@ fn clamp_toolbar(
 
 fn toolbar_width(context: ToolbarContext) -> f32 {
     match context {
-        ToolbarContext::FormationSelection | ToolbarContext::GroupingSelection => {
-            COMPACT_TOOLBAR_WIDTH
-        }
+        // Only the formation row adds a Redeploy icon and its inter-button gap.
+        ToolbarContext::FormationSelection => COMPACT_TOOLBAR_WIDTH + ICON_BUTTON_WIDTH + 7.0,
+        ToolbarContext::GroupingSelection => COMPACT_TOOLBAR_WIDTH,
         ToolbarContext::OffensivePlan | ToolbarContext::FrontLineObjective => {
             OFFENSIVE_TOOLBAR_WIDTH
         }
@@ -320,6 +324,7 @@ const fn selection_context(context: ToolbarContext) -> bool {
 #[derive(Clone, Copy, Component, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub(crate) enum ToolbarAction {
     Move,
+    Redeploy,
     Attack,
     Halt,
     SelectParent,
@@ -391,8 +396,9 @@ pub(crate) enum ToolbarAction {
     AutomaticPolicy,
 }
 
-const ACTIONS: [ToolbarAction; 60] = [
+const ACTIONS: [ToolbarAction; 61] = [
     ToolbarAction::Move,
+    ToolbarAction::Redeploy,
     ToolbarAction::Attack,
     ToolbarAction::Halt,
     ToolbarAction::SelectCombatUnits,
@@ -548,6 +554,7 @@ impl ToolbarAction {
     const fn label(self) -> &'static str {
         match self {
             Self::Move => "Move only",
+            Self::Redeploy => "Redeploy",
             Self::Attack => "Attack only",
             Self::Halt => "Halt",
             Self::SelectParent => "Parent",
@@ -637,6 +644,7 @@ impl ToolbarAction {
             Self::Capture => Icon::Capture,
             Self::AddObjective => Icon::Hold,
             Self::Relocate | Self::Move => Icon::Relocate,
+            Self::Redeploy => Icon::Redeploy,
             Self::Organise | Self::SelectCommandedFormation | Self::CreateBattleGroup => {
                 Icon::Hierarchy
             }
@@ -721,6 +729,7 @@ impl ToolbarAction {
     const fn shortcut(self) -> Option<&'static str> {
         match self {
             Self::Halt => Some("H"),
+            Self::Redeploy => Some("B"),
             Self::Draft(DraftAction::Undo) => Some("Ctrl+Z"),
             Self::Draft(DraftAction::Redo) => Some("Ctrl+Y or Ctrl+Shift+Z"),
             Self::ConfirmFrontLine | Self::ConfirmOffensive => Some("Enter"),
@@ -759,6 +768,9 @@ impl ToolbarAction {
             }
             Self::Move => {
                 "Right-click for movement only. Shift queues a waypoint. The selected units hold on arrival until Resume plan. Click again to return to contextual orders."
+            }
+            Self::Redeploy => {
+                "Right-click connected friendly ground to travel faster at reduced Organisation. Shift queues a leg. Units hold after reassembly. Toggle off for ordinary orders or choose Resume plan to release control."
             }
             Self::Attack => {
                 "Right-click an adjacent enemy to attack with eligible selected units. They stay under manual control until Resume plan. Click again for contextual orders."
@@ -1343,6 +1355,18 @@ fn action_state_for_button(
     front_line: &FrontLineToolState,
     subject: &mut Option<String>,
 ) -> (bool, bool, Option<String>) {
+    if action == ToolbarAction::Redeploy {
+        let visible = matches!(
+            context,
+            ToolbarContext::UnitSelection | ToolbarContext::FormationSelection
+        );
+        let enabled = visible && manual::can_redeploy(simulation, units, formations);
+        return (
+            visible,
+            enabled,
+            (visible && !enabled).then(|| "Select units or a formation you command.".into()),
+        );
+    }
     if action == ToolbarAction::CreateBattleGroup {
         let available = context == ToolbarContext::UnitSelection
             && crate::battle_groups::selection_unavailable(simulation, units).is_none();
@@ -1533,6 +1557,23 @@ fn queue_halt_commands(
             queue.push(GameCommand::ClearMovementPlan { unit_id });
         }
     }
+}
+
+/// Formation Halt must leave automatic work belonging to other members intact.
+pub(crate) fn halt_manual_group(
+    simulation: &SimulationResource,
+    units: &MapSelection,
+    formations: &FormationSelection,
+    queue: &mut CommandQueue,
+) -> bool {
+    let mut submitted = false;
+    for unit_id in manual::controlled(simulation, units, formations) {
+        if has_active_movement_or_destination_intent(simulation, unit_id) {
+            queue.push(GameCommand::ClearMovementPlan { unit_id });
+            submitted = true;
+        }
+    }
+    submitted
 }
 
 fn selected_front_line_participation_command(
@@ -1860,6 +1901,11 @@ fn update_toolbar_nodes(
     } else {
         Vec::new()
     };
+    let manual_group = units.units().is_empty() || units.explicit_mixed(&formations);
+    let active_manual = manual_ids
+        .iter()
+        .filter(|&&id| has_active_movement_or_destination_intent(&simulation, id))
+        .count();
     for (action, mut state, ui_enabled, mut visibility, mut colour, mut node) in &mut buttons {
         if hud.is_some() && action.in_roster() {
             continue;
@@ -1932,6 +1978,11 @@ fn update_toolbar_nodes(
                     enabled = true;
                     subject = Some(format!("{} units under manual control.", manual_ids.len()));
                 }
+                if *action == ToolbarAction::Halt && manual_group && active_manual > 0 {
+                    shown = true;
+                    enabled = true;
+                    reason = None;
+                }
             }
             if shown && enabled && *action == ToolbarAction::SelectParticipants {
                 match &participants {
@@ -1967,7 +2018,13 @@ fn update_toolbar_nodes(
         }
         // A tool must remain dismissible if its last eligible attacker
         // entered combat after the tool was selected.
-        if shown && *action == ToolbarAction::Attack && map_tool == ActiveMapTool::Attack {
+        if shown
+            && matches!(
+                (*action, map_tool),
+                (ToolbarAction::Attack, ActiveMapTool::Attack)
+                    | (ToolbarAction::Redeploy, ActiveMapTool::Redeploy)
+            )
+        {
             enabled = true;
             reason = None;
         }
@@ -1984,6 +2041,7 @@ fn update_toolbar_nodes(
         state.selected = shown
             && match action {
                 ToolbarAction::Move => map_tool == ActiveMapTool::Move,
+                ToolbarAction::Redeploy => map_tool == ActiveMapTool::Redeploy,
                 ToolbarAction::Attack => map_tool == ActiveMapTool::Attack,
                 ToolbarAction::Draft(DraftAction::Mode(mode)) => {
                     front_line.authoring_mode() == *mode
@@ -2036,6 +2094,19 @@ fn update_toolbar_nodes(
                 ToolbarAction::SelectCombatUnits => effective_battalions.map(|count| {
                     format!("Selects {count} effective battalions. Physical HQs are excluded.")
                 }),
+                ToolbarAction::Redeploy => {
+                    let rules = simulation.state().redeployment_rules();
+                    Some(format!(
+                        "{}× on clear ground · {} ticks preparing + {} reassembling · {}% Battalion ORG cap. Cyan chevrons mark transport. Contact and crossings slow travel.",
+                        rules.speed_multiplier,
+                        rules.preparation_ticks,
+                        rules.reassembly_ticks,
+                        rules.organisation_cap_percent
+                    ))
+                }
+                ToolbarAction::Halt if manual_group => Some(format!(
+                    "Stop {active_manual} active manual orders. Members hold until Resume plan."
+                )),
                 ToolbarAction::Halt => Some(format!(
                     "Button: {} active recipients. H addresses all {} selected units.",
                     units
@@ -2084,7 +2155,17 @@ fn update_toolbar_nodes(
                     },
                 )
             };
-            let scoped = match toolbar.context {
+            let transport =
+                if matches!(
+                    toolbar.context,
+                    ToolbarContext::UnitSelection | ToolbarContext::FormationSelection
+                ) && matches!(map_tool, ActiveMapTool::Redeploy | ActiveMapTool::None)
+                {
+                    manual::transport_status(simulation.state(), &manual_ids, map_tool)
+                } else {
+                    None
+                };
+            let scoped = transport.unwrap_or_else(|| match toolbar.context {
                 ToolbarContext::UnitSelection | ToolbarContext::FormationSelection
                     if !manual_ids.is_empty() && map_tool == ActiveMapTool::None => {
                         manual::status(simulation.state(), &manual_ids)
@@ -2161,7 +2242,7 @@ fn update_toolbar_nodes(
                     text
                 }),
                 ToolbarContext::GroupingSelection => format!("Organise | {} formations · {} effective Bn · {} physical units selected", formations.iter().len(), effective_battalions.unwrap_or(0), units.units().len()),
-            };
+            });
             let scoped = scoped.replace('\n', "    ·    ");
             if text.as_str() != scoped {
                 **text = scoped;
@@ -2644,6 +2725,7 @@ fn handle_toolbar_buttons(
                 *input_mode = ActiveMapTool::None;
             }
 
+            ToolbarAction::Redeploy => manual::toggle_redeploy(&mut input_mode),
             ToolbarAction::Move | ToolbarAction::Attack => {
                 let requested = if *action == ToolbarAction::Move {
                     ActiveMapTool::Move
@@ -2656,7 +2738,13 @@ fn handle_toolbar_buttons(
                     requested
                 };
             }
-            ToolbarAction::Halt => queue_halt_commands(&simulation, &units, &mut queue),
+            ToolbarAction::Halt => {
+                if units.units().is_empty() || units.explicit_mixed(&formations) {
+                    halt_manual_group(&simulation, &units, &formations, &mut queue);
+                } else {
+                    queue_halt_commands(&simulation, &units, &mut queue);
+                }
+            }
             ToolbarAction::SelectParent => {
                 if let Some(ids) = manual::parents(simulation.state(), &units, &formations) {
                     formations.replace_commands(&ids, None);

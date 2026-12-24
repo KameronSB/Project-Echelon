@@ -2300,6 +2300,18 @@ fn stack_tray_symbol(unit: &Unit, state: &ech_sim::GameState) -> &'static str {
     }
 }
 
+// A right-click in Redeploy always addresses terrain. A neighbouring HQ
+// can overhang that hex even at its centre. Keep clicks on the counter and
+// Ctrl-right assignments tied to the actual counter identity.
+fn transport_target(
+    tool: Option<&crate::toolbar::ActiveMapTool>,
+    mouse: Option<&ButtonInput<MouseButton>>,
+    keys: Option<&ButtonInput<KeyCode>>,
+) -> bool {
+    tool == Some(&crate::toolbar::ActiveMapTool::Redeploy)
+        && mouse.is_some_and(|mouse| direct_order_pointer(mouse, keys))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn update_hovered_hex(
     windows: Query<&Window, With<PrimaryWindow>>,
@@ -2314,11 +2326,14 @@ fn update_hovered_hex(
     counter_hover: Option<Res<crate::units::micro_stacks::MicroCounterHover>>,
     access: Option<Res<crate::counter_access::CounterAccess>>,
     map_tool: Option<Res<crate::toolbar::ActiveMapTool>>,
+    mouse: Option<Res<ButtonInput<MouseButton>>>,
+    keys: Option<Res<ButtonInput<KeyCode>>>,
     mut selection: ResMut<MapSelection>,
 ) {
     // Counter faces own their occupied hex even when screen-space artwork
     // extends beyond that hex or captures terrain picking underneath it.
     if !terrain_drafting(map_tool.as_deref())
+        && !transport_target(map_tool.as_deref(), mouse.as_deref(), keys.as_deref())
         && let Some(coordinate) = access
             .as_deref()
             .and_then(crate::counter_access::CounterAccess::hovered_coordinate)
@@ -2830,8 +2845,29 @@ struct FormationMoveRouting<'w> {
 #[derive(Clone)]
 struct PendingFormationMove {
     click: FormationMoveClick,
+    redeploy: bool,
     revision: u64,
     cursor: Vec2,
+}
+
+fn submit_formation_move(
+    request: PendingFormationMove,
+    routing: &mut FormationMoveRouting,
+    simulation: Option<&SimulationResource>,
+    queue: &mut CommandQueue,
+) {
+    let click = request.click;
+    if request.redeploy {
+        if let Some(sim) = simulation {
+            queue.push(GameCommand::Redeploy {
+                unit_ids: player_order_recipients(sim.state(), click.formations, []),
+                target: click.destination,
+                append: click.append,
+            });
+        }
+    } else if let Some(direct) = routing.direct.as_deref_mut() {
+        direct.0 = Some(click);
+    }
 }
 
 /// Let a right-button map order pass through a decorative counter face.
@@ -2923,15 +2959,17 @@ fn queue_movement_commands(
                 return None;
             }
             let selected = formations.selection.as_deref()?;
+            let redeploy = mode == crate::toolbar::ActiveMapTool::Redeploy;
             let formations = direct_march_sources(
                 &selection,
                 selected,
                 formations.inspector.as_deref()?,
-                order_mode.as_deref(),
+                order_mode.as_deref().filter(|_| !redeploy),
                 simulation.as_deref()?,
             )?;
             let cursor = windows.single().ok()?.cursor_position()?;
             Some(PendingFormationMove {
+                redeploy,
                 click: FormationMoveClick {
                     formations,
                     destination: selection.hovered?,
@@ -2948,15 +2986,14 @@ fn queue_movement_commands(
                 && let Some(end) = candidate
             {
                 *pending = None;
-                if let Some(request) = formations.direct.as_deref_mut() {
-                    request.0 = Some(end.click);
-                }
+                submit_formation_move(end, &mut formations, simulation.as_deref(), &mut queue);
                 return;
             }
             *pending = candidate;
             if pending.is_none() && !blocked && !hierarchy_gesture {
                 match mode {
-                    crate::toolbar::ActiveMapTool::None => {
+                    crate::toolbar::ActiveMapTool::None
+                    | crate::toolbar::ActiveMapTool::Redeploy => {
                         feedback.set(
                             "Select eligible whole formations and right-click a loaded map cell.",
                         );
@@ -2974,13 +3011,12 @@ fn queue_movement_commands(
         };
         if let Some(end) = candidate
             && end.click == press.click
+            && end.redeploy == press.redeploy
             && end.revision == press.revision
             && end.cursor.distance(press.cursor) <= DRAG_THRESHOLD * ui_scale.scale()
         {
             if mouse.just_released(MouseButton::Right) {
-                if let Some(request) = formations.direct.as_deref_mut() {
-                    request.0 = Some(press.click);
-                }
+                submit_formation_move(press, &mut formations, simulation.as_deref(), &mut queue);
             } else if mouse.pressed(MouseButton::Right) {
                 *pending = Some(press);
             }
@@ -3047,6 +3083,24 @@ fn queue_movement_commands(
                         queue.push(command);
                     }
                 }
+                crate::toolbar::ActiveMapTool::Redeploy => {
+                    let Some(sim) = simulation.as_deref() else {
+                        return;
+                    };
+                    let ids = formations
+                        .selection
+                        .as_deref()
+                        .filter(|ids| selection.explicit_mixed(ids))
+                        .into_iter()
+                        .flat_map(|ids| ids.iter());
+                    let unit_ids =
+                        player_order_recipients(sim.state(), ids, selection.units.iter());
+                    queue.push(GameCommand::Redeploy {
+                        unit_ids,
+                        target: destination,
+                        append,
+                    });
+                }
                 crate::toolbar::ActiveMapTool::Move => {
                     let resolution =
                         movement_order_resolution(&selection, destination, append, "Manual move");
@@ -3078,6 +3132,7 @@ fn queue_movement_commands(
             mode,
             crate::toolbar::ActiveMapTool::None
                 | crate::toolbar::ActiveMapTool::Move
+                | crate::toolbar::ActiveMapTool::Redeploy
                 | crate::toolbar::ActiveMapTool::Attack
         )
         && !ui_scale
@@ -3088,6 +3143,13 @@ fn queue_movement_commands(
             .as_deref()
             .is_some_and(|tool| tool.blocks_map_orders())
     {
+        if let (Some(sim), Some(ids)) = (simulation.as_deref(), formations.selection.as_deref())
+            && (formation_context || selection.explicit_mixed(ids))
+            && crate::toolbar::halt_manual_group(sim, &selection, ids, &mut queue)
+        {
+            feedback.set("Halt queued for selected manual orders.");
+            return;
+        }
         if selection.units.is_empty() {
             feedback.set("Select a unit to halt.");
             return;
@@ -4204,6 +4266,7 @@ mod tests {
             Camera,
             Counter,
             ChangedSelection,
+            ChangedTool,
             Tool(ActiveMapTool),
         }
         use Gesture::*;
@@ -4220,6 +4283,8 @@ mod tests {
             Camera,
             Counter,
             ChangedSelection,
+            ChangedTool,
+            Tool(ActiveMapTool::Redeploy),
             Tool(ActiveMapTool::Attack),
             Tool(ActiveMapTool::FrontLineDraw),
         ] {
@@ -4282,7 +4347,10 @@ mod tests {
             install_terrain_selection_test_input(&mut app);
             app.add_systems(Update, queue_movement_commands);
             let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
-            if matches!(gesture, Append | ControlShift | ReleasedShift) {
+            if matches!(
+                gesture,
+                Append | ControlShift | ReleasedShift | Tool(ActiveMapTool::Redeploy)
+            ) {
                 keys.press(KeyCode::ShiftLeft);
             }
             if gesture == ControlShift {
@@ -4313,6 +4381,10 @@ mod tests {
             }
             app.update();
             assert!(app.world().resource::<DirectFormationMove>().0.is_none());
+            assert!(app.world().resource::<CommandQueue>().is_empty());
+            if gesture == ChangedTool {
+                app.insert_resource(ActiveMapTool::Redeploy);
+            }
             if gesture == Ui {
                 app.world_mut()
                     .resource_mut::<UiInputCapture>()
@@ -4353,6 +4425,19 @@ mod tests {
                     append: gesture == Append,
                 });
             assert_eq!(app.world().resource::<DirectFormationMove>().0, expected);
+            let orders = app.world_mut().resource_mut::<CommandQueue>().drain();
+            if gesture == Tool(ActiveMapTool::Redeploy) {
+                assert_eq!(
+                    orders,
+                    vec![GameCommand::Redeploy {
+                        unit_ids: before.player_order_units(formation),
+                        target,
+                        append: true,
+                    }]
+                );
+            } else {
+                assert!(orders.is_empty());
+            }
             if expected.is_some() {
                 assert_eq!(
                     app.world().resource::<FormationSelection>().selected(),
@@ -5145,6 +5230,19 @@ mod tests {
         assert_eq!(
             app.world_mut().resource_mut::<CommandQueue>().drain(),
             vec![GameCommand::PlayerOrder {
+                unit_ids: expected.clone(),
+                target,
+                append: false
+            }]
+        );
+        app.insert_resource(crate::toolbar::ActiveMapTool::Redeploy);
+        let mut mouse = app.world_mut().resource_mut::<ButtonInput<MouseButton>>();
+        mouse.reset_all();
+        mouse.press(MouseButton::Right);
+        app.update();
+        assert_eq!(
+            app.world_mut().resource_mut::<CommandQueue>().drain(),
+            vec![GameCommand::Redeploy {
                 unit_ids: expected,
                 target,
                 append: false
@@ -5398,6 +5496,7 @@ mod tests {
     fn none_is_contextual_while_explicit_tools_keep_their_command_kind() {
         for tool in [
             crate::toolbar::ActiveMapTool::None,
+            crate::toolbar::ActiveMapTool::Redeploy,
             crate::toolbar::ActiveMapTool::Move,
             crate::toolbar::ActiveMapTool::Attack,
             crate::toolbar::ActiveMapTool::FrontLineDraw,
@@ -5436,6 +5535,12 @@ mod tests {
                                 && *target == MicroHexCoord::new(2, 0)
                     ))
                 }
+                crate::toolbar::ActiveMapTool::Redeploy => assert!(matches!(
+                    commands.as_slice(),
+                    [GameCommand::Redeploy { unit_ids, target, append: false }]
+                        if unit_ids == &[UnitId::new(1)]
+                            && *target == MicroHexCoord::new(2, 0)
+                )),
                 crate::toolbar::ActiveMapTool::Move => assert!(matches!(
                     commands.as_slice(),
                     [GameCommand::PlayerMove { unit_ids, target, append: false }]
@@ -6122,10 +6227,37 @@ mod tests {
         }
     }
     #[test]
+    fn redeploy_picks_terrain_under_overhanging_counters_only_for_order_gestures() {
+        use crate::toolbar::ActiveMapTool::*;
+        let mut mouse = ButtonInput::default();
+        let mut keys = ButtonInput::default();
+        mouse.press(MouseButton::Left);
+        assert!(!transport_target(
+            Some(&Redeploy),
+            Some(&mouse),
+            Some(&keys)
+        ));
+        mouse.reset_all();
+        mouse.press(MouseButton::Right);
+        assert!(transport_target(Some(&Redeploy), Some(&mouse), Some(&keys)));
+        assert!(!transport_target(Some(&None), Some(&mouse), Some(&keys)));
+        keys.press(KeyCode::ControlLeft);
+        assert!(!transport_target(
+            Some(&Redeploy),
+            Some(&mouse),
+            Some(&keys)
+        ));
+        keys.reset_all();
+        mouse.release(MouseButton::Right);
+        assert!(transport_target(Some(&Redeploy), Some(&mouse), Some(&keys)));
+    }
+
+    #[test]
     fn ctrl_right_over_terrain_or_counter_never_falls_through_to_orders() {
         use crate::toolbar::ActiveMapTool;
         let modes = [
             ActiveMapTool::None,
+            ActiveMapTool::Redeploy,
             ActiveMapTool::Move,
             ActiveMapTool::Attack,
             ActiveMapTool::OffensiveDraw,

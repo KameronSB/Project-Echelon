@@ -26,8 +26,8 @@ pub(crate) fn room_size(world: &World) -> (f32, f32, f32) {
         return (0., 0., 0.);
     }
     let minimum = match context {
-        ToolbarContext::FormationSelection => 846.,
-        ToolbarContext::UnitSelection => 800.,
+        ToolbarContext::FormationSelection => 980.,
+        ToolbarContext::UnitSelection => 856.,
         ToolbarContext::FrontLineSelection => 874.,
         // Keep the controls stationary when an explanation wraps to two lines.
         ToolbarContext::FrontLineDrawing | ToolbarContext::FrontLineEditing => {
@@ -159,6 +159,7 @@ impl A {
             Self::Capture | Self::PlanSettings | Self::CreateBattleGroup => 98.,
             Self::FrontLine => 76.,
             Self::SelectParent => 58.,
+            Self::Halt => 46.,
             Self::ResumePlan => 92.,
             Self::OffensiveLine => 70.,
             Self::Defence => 65.,
@@ -187,6 +188,7 @@ impl A {
 const STRIP: &[A] = &[
     A::Move,
     A::Attack,
+    A::Redeploy,
     A::Halt,
     A::ResumePlan,
     A::SelectParent,
@@ -707,7 +709,11 @@ pub(super) fn adjust(
         *enabled = blocked.is_none();
         *reason = blocked;
     }
-    if (is_group && !matches!(action, A::CreateCorps | A::FormArmy | A::Organise))
+    if (is_group
+        && !matches!(
+            action,
+            A::CreateCorps | A::FormArmy | A::Organise | A::Redeploy
+        ))
         || (context == C::FormationSelection && !is_group && action.hierarchy_action())
     {
         *shown = false;

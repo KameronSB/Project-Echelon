@@ -1,0 +1,248 @@
+//! Entire rosters use the same country boundary as a direct Free Play order.
+//! Run one workload per process to keep working-set peaks attributable.
+use super::{
+    MEMBERS_PER_DIVISION, Options, advance_with_physical_checks, fixture, message, statistics,
+};
+use ech_core::MicroHexCoord;
+use ech_sim::{
+    CommandResult, GameCommand, GameState, RedeploymentPhase, RelocationRequest, TerritorialControl,
+};
+use serde_json::json;
+use std::{fs, time::Instant};
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum Case {
+    March,
+    Mass,
+    Mixed,
+    Choke,
+    Interrupted,
+}
+
+impl Case {
+    pub(super) fn parse(value: &str) -> Result<Self, String> {
+        match value {
+            "march" => Ok(Self::March),
+            "mass" => Ok(Self::Mass),
+            "mixed" => Ok(Self::Mixed),
+            "choke" => Ok(Self::Choke),
+            "interrupted" => Ok(Self::Interrupted),
+            _ => Err("use --strategic=march|mass|mixed|choke|interrupted".into()),
+        }
+    }
+}
+
+pub(super) fn run(options: &Options, case: Case) -> Result<(), String> {
+    let &[count] = options.divisions.as_slice() else {
+        return Err("one roster per worker required".into());
+    };
+    let shared = matches!(case, Case::Choke | Case::Interrupted);
+    let (initial, requests) = fixture(count, count, shared, false)?;
+    // The untimed trial checks every physical step. Timed repeats check full
+    // final authority and work against the instrumented trial.
+    let warm = trial(initial.clone(), &requests, case, options.ticks, true)?;
+    let mut timings = Vec::new();
+    for _ in 0..options.repeats {
+        let measured = trial(initial.clone(), &requests, case, options.ticks, false)?;
+        if measured.state != warm.state || measured.outcome != warm.outcome {
+            return Err("repeat diverged from the physical reference run".into());
+        }
+        timings.push(measured.timing);
+    }
+    if let Some(parent) = options
+        .output
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+    {
+        fs::create_dir_all(parent).map_err(message)?;
+    }
+    let report = json!({
+        "workload":format!("{case:?}"), "profile":if cfg!(debug_assertions) {"debug"} else {"release"},
+        "units":initial.units().len(), "map_cells":initial.map().len(), "divisions":count,
+        "outcome":warm.outcome, "timings":timings,
+        "unmeasured_reference_trials":1, "equal_final_authority_and_work":true,
+        "scope":"All units ordered. Fixed ticks exclude admission, lost control injection and verification. Active ticks start with a nonempty movement index. Headless throughput excludes rendering."
+    });
+    fs::write(
+        &options.output,
+        serde_json::to_vec_pretty(&report).map_err(message)?,
+    )
+    .map_err(message)
+}
+
+fn trial(
+    mut state: GameState,
+    requests: &[RelocationRequest],
+    case: Case,
+    ticks: u64,
+    verify: bool,
+) -> Result<super::Trial, String> {
+    let mut admission = Vec::new();
+    let mut destinations = Vec::new();
+    let mut strategic_units = 0;
+    let before = state.work_diagnostics();
+    for (index, request) in requests.iter().enumerate() {
+        let actor = state
+            .unique_country_for_faction(request.issuing_faction)
+            .ok_or("ambiguous owner")?;
+        let unit_ids = state.player_order_units(request.formation);
+        let target = request.hq_destination;
+        // Successive pairs alternate so both countries use both modes.
+        let command = if case == Case::March || (case == Case::Mixed && index / 2 % 2 == 1) {
+            GameCommand::PlayerOrder {
+                unit_ids,
+                target,
+                append: false,
+            }
+        } else {
+            strategic_units += unit_ids.len();
+            GameCommand::Redeploy {
+                unit_ids,
+                target,
+                append: false,
+            }
+        };
+        let started = Instant::now();
+        let result = state
+            .apply_country_command(actor, &command)
+            .map_err(|e| format!("authority {e:?}"))?;
+        admission.push(started.elapsed().as_nanos());
+        let CommandResult::GroupAreaMove(group) = result else {
+            return Err(format!("unexpected receipt {result:?}"));
+        };
+        if !group.unassigned.is_empty() || group.assigned.len() != MEMBERS_PER_DIVISION as usize {
+            return Err(format!(
+                "incomplete Division {index}: {:?}",
+                group.unassigned
+            ));
+        }
+        destinations.extend(
+            group
+                .assigned
+                .into_iter()
+                .map(|a| (a.unit_id, a.destination, target.r() - 13)),
+        );
+    }
+    let work = state.work_diagnostics().since(before);
+    let before = state.work_diagnostics();
+    let mut positions = state
+        .units()
+        .map(|u| (u.id(), u.position()))
+        .collect::<Vec<_>>();
+    let mut all = Vec::new();
+    let mut active = Vec::new();
+    let mut peak = 0;
+    let mut last_active = None;
+    let mut loss_ns = None;
+    let mut closures = 0;
+    for tick in 0..ticks {
+        if case == Case::Interrupted && tick == 10 {
+            let started = Instant::now();
+            // Each same-country pair crosses the same two open cells at row
+            // 12 of its lane. Close both ahead of the approaching travellers.
+            for (index, request) in requests.iter().enumerate().filter(|(i, _)| i / 2 % 2 == 0) {
+                for dq in [4, 5] {
+                    let position = MicroHexCoord::new(
+                        request.hq_destination.q() + dq,
+                        request.hq_destination.r() - 13,
+                    );
+                    if !state.occupants_at(position).is_empty()
+                        || !state
+                            .set_control(
+                                position,
+                                TerritorialControl::Controlled(request.issuing_faction.opposite()),
+                            )
+                            .map_err(|e| format!("{e:?}"))?
+                    {
+                        return Err(format!("invalid closure in lane {index}"));
+                    }
+                    closures += 1;
+                }
+            }
+            loss_ns = Some(started.elapsed().as_nanos());
+        }
+        let backlog = state.active_movement_order_ids().len();
+        peak = peak.max(backlog);
+        let started = Instant::now();
+        if verify {
+            advance_with_physical_checks(&mut state, &mut positions, u32::MAX)?;
+        } else {
+            state.advance_one_tick();
+        }
+        let elapsed = started.elapsed().as_nanos();
+        all.push(elapsed);
+        if backlog > 0 {
+            last_active = Some(tick + 1);
+            active.push(elapsed);
+        }
+    }
+    let tick_work = state.work_diagnostics().since(before);
+    state
+        .validate_movement_order_index()
+        .map_err(|e| format!("{e:?}"))?;
+    state
+        .validate_combat_indexes()
+        .map_err(|e| format!("{e:?}"))?;
+    let mut arrived = 0;
+    let mut interrupted = 0;
+    let mut waiting = 0;
+    for (id, destination, passage_row) in destinations {
+        let unit = state.unit(id).ok_or("lost physical unit")?;
+        if !state.has_player_order(id) {
+            return Err(format!("lost manual hold on {id:?}"));
+        }
+        if case == Case::Interrupted {
+            if unit.position().r() >= passage_row {
+                return Err(format!("{id:?} crossed a lost passage"));
+            }
+            let status = state.redeployment(id).ok_or("lost strategic status")?;
+            let blocked = status.blocked_at.ok_or("missing obstruction")?;
+            // The first ranks halt at the new boundary. Their full stacks
+            // physically block following units, which remain live orders.
+            match status.phase {
+                RedeploymentPhase::Interrupted if blocked.r() == passage_row => interrupted += 1,
+                RedeploymentPhase::Travelling
+                    if state
+                        .remaining_capacity(blocked, unit.faction())
+                        .is_some_and(|free| free.value() == 0) =>
+                {
+                    waiting += 1
+                }
+                _ => return Err(format!("unexplained halt for {id:?}: {status:?}")),
+            }
+        } else if unit.position() == destination {
+            arrived += 1;
+        } else {
+            return Err(format!(
+                "{id:?} ended at {:?}, expected {destination:?}",
+                unit.position()
+            ));
+        }
+    }
+    let backlog = state.active_movement_order_ids().len();
+    if backlog != waiting
+        || (case == Case::Interrupted && interrupted == 0)
+        || state.clock().elapsed().value() != ticks
+    {
+        return Err(format!(
+            "unfinished run: {backlog} active after {ticks} ticks"
+        ));
+    }
+    let outcome = json!({
+        "redeployed":strategic_units, "arrived":arrived, "interrupted":interrupted, "closed_cells":closures, "waiting_for_capacity":waiting,
+        "peak_active_orders":peak, "ending_active_orders":backlog, "last_active_tick":last_active,
+        "ticks_delivered":state.clock().elapsed().value(), "admission_searches":work.movement_searches,
+        "admission_nodes":work.movement_nodes_visited, "tick_searches":tick_work.movement_searches,
+        "tick_nodes":tick_work.movement_nodes_visited
+    });
+    let timing = json!({
+        "admission_ns":statistics(admission), "control_loss_ns":loss_ns,
+        "active_ticks_per_second": (active.len() as f64*1e9)/active.iter().sum::<u128>() as f64,
+        "active_tick_ns":statistics(active), "all_tick_ns":statistics(all)
+    });
+    Ok(super::Trial {
+        state,
+        timing,
+        outcome,
+    })
+}

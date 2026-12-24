@@ -74,14 +74,16 @@ pub(crate) struct MacroCounterHover {
 /// Only the facts printed on a badge and its hover card. Moving within a
 /// region or exchanging two equivalent occupants does not change its text.
 struct Caption {
+    transporting: usize,
     battalions: usize,
     headquarters: usize,
     profiles: BTreeMap<ech_sim::CombatProfileId, usize>,
     command: Option<(ech_sim::FormationId, RegionalCommand)>,
 }
 impl Caption {
-    fn new(summary: &MacroSummary) -> Self {
+    fn new(summary: &MacroSummary, transporting: usize) -> Self {
         Self {
+            transporting,
             battalions: summary.battalions,
             headquarters: summary.headquarters,
             profiles: summary.profile_counts.clone(),
@@ -89,8 +91,9 @@ impl Caption {
         }
     }
 
-    fn matches(&self, summary: &MacroSummary) -> bool {
-        self.battalions == summary.battalions
+    fn matches(&self, summary: &MacroSummary, transporting: usize) -> bool {
+        self.transporting == transporting
+            && self.battalions == summary.battalions
             && self.headquarters == summary.headquarters
             && self.profiles == summary.profile_counts
             && self.command.as_ref().map(|(id, c)| (*id, c)) == leading_command(summary)
@@ -267,6 +270,23 @@ fn total_summary(key: MacroKey, summary: &MacroSummary) -> String {
     )
 }
 
+fn regional_caption(
+    key: MacroKey,
+    summary: &MacroSummary,
+    transporting: usize,
+) -> (CounterContent, String) {
+    let mut content = total_content(key, summary);
+    let mut text = total_summary(key, summary);
+    if transporting > 0 {
+        content.count.insert_str(0, "» ");
+        if let Some(last) = text.rfind('\n') {
+            text.truncate(last);
+        }
+        text.push_str(&format!("\n{transporting} redeploying · Inspect"));
+    }
+    (content, text)
+}
+
 fn selected_total(
     key: MacroKey,
     inspector: &InspectorState,
@@ -376,6 +396,7 @@ fn reconcile_counters(
         }
     }
     for (&key, summary) in &cache.summaries {
+        let transporting = cache.transport_count(&summary.units);
         let paired = cache.summaries.contains_key(&MacroKey {
             faction: key.faction.opposite(),
             ..key
@@ -386,12 +407,11 @@ fn reconcile_counters(
         };
         if let Some(entry) = pool.entries.get_mut(&key) {
             entry.slot = slot;
-            if entry.caption.matches(summary) {
+            if entry.caption.matches(summary, transporting) {
                 continue;
             }
-            entry.caption = Caption::new(summary);
-            let content = total_content(key, summary);
-            let text = total_summary(key, summary);
+            entry.caption = Caption::new(summary, transporting);
+            let (content, text) = regional_caption(key, summary, transporting);
             if let Ok(mut current) = contents.get_mut(entry.entity)
                 && !current.same_summary(&content)
             {
@@ -403,8 +423,7 @@ fn reconcile_counters(
                 entry.summary = text;
             }
         } else {
-            let content = total_content(key, summary);
-            let text = total_summary(key, summary);
+            let (content, text) = regional_caption(key, summary, transporting);
             let entity = counter_style::spawn_counter(&mut commands, FORCE_TOTAL_SIZE);
             commands.entity(entity).insert((
                 Name::new(format!(
@@ -420,7 +439,7 @@ fn reconcile_counters(
             pool.entries.insert(
                 key,
                 RetainedCounter {
-                    caption: Caption::new(summary),
+                    caption: Caption::new(summary, transporting),
                     entity,
                     summary: text,
                     slot,

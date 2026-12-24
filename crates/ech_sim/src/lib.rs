@@ -184,6 +184,7 @@ pub use scenario::{
 pub use state::intelligence::*;
 pub use state::opponent::*;
 pub use state::progress::{OperationalProgress, ProgressLane, ProgressReason};
+pub use state::redeployment::{RedeploymentPhase, RedeploymentRules, RedeploymentStatus};
 pub use state::strength::*;
 pub use state::{
     CombatIndexInvariantError, CommandCreationFailure, CommandCreationNode, CommandCreationPreview,

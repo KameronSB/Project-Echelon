@@ -345,6 +345,10 @@ pub(crate) struct CommandOutcome {
     /// The clicked point can differ from every assigned flank position.
     /// Keep this receipt through unrelated commands at the same boundary.
     pub(crate) player_order_target: Option<MicroHexCoord>,
+    pub(crate) player_order_redeploy: bool,
+    pub(crate) player_order_append: bool,
+    /// Captured immediately before replacement, while the previous leg exists.
+    pub(crate) redirected_in_transit: bool,
     pub(crate) player_order: Option<ech_sim::GroupAreaMoveResult>,
     pub(crate) player_order_revision: u64,
     /// Dedicated outcome survives unrelated commands at the same boundary.

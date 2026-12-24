@@ -728,7 +728,7 @@ fn update_faces(
         }
         let activity = if force_total {
             content.supplement.clone()
-        } else if browser || headquarters {
+        } else if browser || (headquarters && content.activity != "»") {
             String::new()
         } else if operational && !overflow {
             format!("{}  {}", presence_label(content.echelon), content.activity)
@@ -787,7 +787,7 @@ fn update_faces(
             } else {
                 face.size.x - 13.
             });
-            let top = px(if layout.0 {
+            let top = px(if layout.0 || content.activity == "»" {
                 0.
             } else if force_total {
                 21.

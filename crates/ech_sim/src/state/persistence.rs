@@ -168,7 +168,7 @@ mod tests {
         );
         let valid = encode_save(&metadata(&state), &snapshot).unwrap();
         let mut bytes = valid.clone();
-        let unsupported = crate::PLAYER_ORDER_SAVE_FORMAT_VERSION + 1;
+        let unsupported = crate::REDEPLOYMENT_SAVE_FORMAT_VERSION + 1;
         bytes[8..12].copy_from_slice(&unsupported.to_le_bytes());
         assert!(matches!(
             decode_save(&bytes),
@@ -426,6 +426,7 @@ impl GameState {
                 ));
             }
         }
+        self.validate_transport(MAX_GEOMETRY).map_err(invalid)?;
         for intent in self.destination_intents.values() {
             if intent.waypoint_count() > MAX_GEOMETRY {
                 return Err(invalid("destination queue budget exceeded"));
@@ -571,6 +572,7 @@ impl GameState {
             .map_err(invalid)?;
         self.validate_tactical_advance_runtime().map_err(invalid)?;
         self.validate_persistence_bounds()?;
+        self.validate_transport_map()?;
         self.validate_mission_formations(&self.oob)
             .map_err(invalid)?;
         for mission in self.frontage_missions().filter(|m| m.status.retains_duty()) {
@@ -1175,13 +1177,16 @@ impl GameState {
         Ok(())
     }
 
-    fn validate_saved_coordinate(&self, coordinate: MicroHexCoord) -> Result<(), SaveError> {
+    pub(super) fn validate_saved_coordinate(
+        &self,
+        coordinate: MicroHexCoord,
+    ) -> Result<(), SaveError> {
         if self.map.get(coordinate).is_none_or(|t| !t.is_traversable()) {
             return Err(invalid("operation coordinate is absent or untraversable"));
         }
         Ok(())
     }
-    fn validate_saved_route(&self, route: &PlannedRoute) -> Result<(), SaveError> {
+    pub(super) fn validate_saved_route(&self, route: &PlannedRoute) -> Result<(), SaveError> {
         if route.path().is_empty() || route.path().len() > MAX_GEOMETRY {
             return Err(invalid("invalid route length"));
         }
@@ -1612,6 +1617,7 @@ impl GameState {
             opponent: self.opponent.clone(),
             force_policy: self.force_policy.clone(),
             player_orders: self.player_orders.clone(),
+            transport: self.transport.clone(),
             tactical_advance_scopes: self.tactical_advance_scopes.clone(),
             strength: Default::default(),
             frontage_missions: self.frontage_missions.clone(),
