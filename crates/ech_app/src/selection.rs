@@ -2300,6 +2300,18 @@ fn stack_tray_symbol(unit: &Unit, state: &ech_sim::GameState) -> &'static str {
     }
 }
 
+// A right-click in Redeploy always addresses terrain. A neighbouring HQ
+// can overhang that hex even at its centre. Keep clicks on the counter and
+// Ctrl-right assignments tied to the actual counter identity.
+fn transport_target(
+    tool: Option<&crate::toolbar::ActiveMapTool>,
+    mouse: Option<&ButtonInput<MouseButton>>,
+    keys: Option<&ButtonInput<KeyCode>>,
+) -> bool {
+    tool == Some(&crate::toolbar::ActiveMapTool::Redeploy)
+        && mouse.is_some_and(|mouse| direct_order_pointer(mouse, keys))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn update_hovered_hex(
     windows: Query<&Window, With<PrimaryWindow>>,
@@ -2314,11 +2326,14 @@ fn update_hovered_hex(
     counter_hover: Option<Res<crate::units::micro_stacks::MicroCounterHover>>,
     access: Option<Res<crate::counter_access::CounterAccess>>,
     map_tool: Option<Res<crate::toolbar::ActiveMapTool>>,
+    mouse: Option<Res<ButtonInput<MouseButton>>>,
+    keys: Option<Res<ButtonInput<KeyCode>>>,
     mut selection: ResMut<MapSelection>,
 ) {
     // Counter faces own their occupied hex even when screen-space artwork
     // extends beyond that hex or captures terrain picking underneath it.
     if !terrain_drafting(map_tool.as_deref())
+        && !transport_target(map_tool.as_deref(), mouse.as_deref(), keys.as_deref())
         && let Some(coordinate) = access
             .as_deref()
             .and_then(crate::counter_access::CounterAccess::hovered_coordinate)
@@ -6211,6 +6226,32 @@ mod tests {
             );
         }
     }
+    #[test]
+    fn redeploy_picks_terrain_under_overhanging_counters_only_for_order_gestures() {
+        use crate::toolbar::ActiveMapTool::*;
+        let mut mouse = ButtonInput::default();
+        let mut keys = ButtonInput::default();
+        mouse.press(MouseButton::Left);
+        assert!(!transport_target(
+            Some(&Redeploy),
+            Some(&mouse),
+            Some(&keys)
+        ));
+        mouse.reset_all();
+        mouse.press(MouseButton::Right);
+        assert!(transport_target(Some(&Redeploy), Some(&mouse), Some(&keys)));
+        assert!(!transport_target(Some(&None), Some(&mouse), Some(&keys)));
+        keys.press(KeyCode::ControlLeft);
+        assert!(!transport_target(
+            Some(&Redeploy),
+            Some(&mouse),
+            Some(&keys)
+        ));
+        keys.reset_all();
+        mouse.release(MouseButton::Right);
+        assert!(transport_target(Some(&Redeploy), Some(&mouse), Some(&keys)));
+    }
+
     #[test]
     fn ctrl_right_over_terrain_or_counter_never_falls_through_to_orders() {
         use crate::toolbar::ActiveMapTool;

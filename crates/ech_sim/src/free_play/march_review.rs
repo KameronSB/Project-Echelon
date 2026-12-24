@@ -81,12 +81,24 @@ pub enum MarchReview {
     V12Loan,
     /// Transfer a marching Division.
     V12Transfer,
+    /// An ordinary march to compare against a player-issued redeployment.
+    TransportComparison,
+    /// An opposing Battalion has orders to occupy the destination.
+    TransportInterception,
+    /// A temporary Battalion loan already serves the selected Division.
+    TransportGroup,
 }
 
 impl MarchReview {
     pub const fn tick(self) -> u64 {
         match self {
-            Self::V12Vacant | Self::V12Defended | Self::V12Broad | Self::V12Penetrate => 0,
+            Self::V12Vacant
+            | Self::V12Defended
+            | Self::V12Broad
+            | Self::V12Penetrate
+            | Self::TransportComparison
+            | Self::TransportInterception
+            | Self::TransportGroup => 0,
             Self::V12Loan => 48,
             Self::V12Piacenza | Self::V12Review => 600,
             Self::V12Transfer => 12,
@@ -164,6 +176,58 @@ fn stage(
         TacticalRegiment | TacticalAdvance => return Ok(FormationId::new(112)),
         V12Vacant => return Ok(FormationId::new(112)),
         V12Defended | V12Broad | V12Penetrate => return Ok(FIRST),
+        TransportComparison => {
+            // Both Battalions start seven steps from the same friendly hex.
+            // Leave the second order entirely to the player.
+            individual(game, actor, 1008, ANCHOR)?;
+        }
+        TransportInterception => {
+            let target = MicroHexCoord::new(0, 2);
+            let opponent = game
+                .unique_country_for_faction(SIDE.opposite())
+                .ok_or("Missing Country B")?;
+            let result = issue(
+                game,
+                opponent,
+                GameCommand::PlayerOrder {
+                    unit_ids: vec![UnitId::new(2004)],
+                    target,
+                    append: false,
+                },
+            )?;
+            if !matches!(&result, CommandResult::GroupAreaAdvance(group)
+                if group.assigned.iter().any(|a| a.destination == target))
+            {
+                return Err(format!("Interception order failed {result:?}"));
+            }
+        }
+        TransportGroup => {
+            let preview = game
+                .preview_battle_group(&crate::BattleGroupRequest {
+                    issuing_faction: SIDE,
+                    action: crate::BattleGroupAction::Create {
+                        host: FIRST,
+                        name: "1st Division detachment".into(),
+                        loan_units: vec![UnitId::new(1020)],
+                        duration_ticks: None,
+                    },
+                })
+                .map_err(|e| format!("Cannot stage the loan {e:?}"))?;
+            let result = issue(
+                game,
+                actor,
+                GameCommand::ApplyBattleGroup {
+                    approved_handoffs: preview.required_handoffs.clone(),
+                    preview: Box::new(preview),
+                },
+            )?;
+            if !matches!(
+                result,
+                CommandResult::BattleGroup(crate::BattleGroupCommandResult::Created { .. })
+            ) {
+                return Err(format!("Cannot create the review battle group {result:?}"));
+            }
+        }
         V12Loan => {
             let hq = |id| {
                 game.oob()

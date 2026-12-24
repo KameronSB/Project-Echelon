@@ -1316,6 +1316,9 @@ fn focus_march_review(
         if matches!(
             review,
             Opening::DirectDivision
+                | Opening::TransportComparison
+                | Opening::TransportInterception
+                | Opening::TransportGroup
                 | Opening::DirectRegiment
                 | Opening::DirectBrigade
                 | Opening::OrganicRegiment
@@ -1403,6 +1406,10 @@ fn focus_march_review(
                 Some(ech_core::MicroHexCoord::new(0, -2))
             }
             Opening::V12Vacant => Some(ech_core::MicroHexCoord::new(1, 0)),
+            Opening::TransportInterception => Some(ech_core::MicroHexCoord::new(0, 2)),
+            Opening::TransportComparison | Opening::TransportGroup => {
+                Some(ech_core::MicroHexCoord::new(-7, 6))
+            }
             Opening::V12Defended => Some(ech_core::MicroHexCoord::new(1, 2)),
             Opening::V12Piacenza => Some(ech_core::MicroHexCoord::new(1, 1)),
             Opening::V12Broad => Some(ech_core::MicroHexCoord::new(2, 5)),
@@ -1464,6 +1471,9 @@ fn focus_march_review(
             | Opening::TacticalLive
             | Opening::TacticalBorder
             | Opening::TacticalGroup
+            | Opening::TransportComparison
+            | Opening::TransportInterception
+            | Opening::TransportGroup
             | Opening::V12Vacant
             | Opening::V12Defended
             | Opening::V12Piacenza
