@@ -1,0 +1,248 @@
+Project Echelon | Windows native input observations | selected log lines
+
+base-A-assigned
+Project Echelon help audit covered 128 button entities
+Project Echelon contact at MicroHexCoord { q: 1, r: 2 } tick=46
+Project Echelon capture tick=86 holder=1004 control=SideA
+Project Echelon hold tick=134 holder=Some(UnitId(1004)) control=SideA
+Project Echelon gate PASS
+
+base-B-stacked
+Project Echelon help audit covered 128 button entities
+Project Echelon contact at MicroHexCoord { q: -1, r: -2 } tick=44
+Project Echelon capture tick=84 holder=2001 control=SideB
+Project Echelon hold tick=132 holder=Some(UnitId(2001)) control=SideB
+Project Echelon gate PASS
+
+base-guide-march-direct
+Project Echelon help audit covered 128 button entities
+Project Echelon guided march-direct initial fronts=[]
+Project Echelon guided box selection UnitSelection { selected: [UnitId(1002), UnitId(1003), UnitId(1008)], primary: Some(UnitId(1008)), faction: Some(SideA) }
+Project Echelon guided march-direct tick=77 occupants=[UnitId(1006)]
+Project Echelon guided smoke PASS
+
+base-guide-v12-loan
+Project Echelon help audit covered 128 button entities
+Project Echelon guided 10 Regiment recipients=[UnitId(1020), UnitId(1021), UnitId(1022), UnitId(1023), UnitId(1024), UnitId(1025), UnitId(1026), UnitId(1027), UnitId(1028), UnitId(1490)]
+Project Echelon guided 11 Division recipients=[UnitId(1020), UnitId(1021), UnitId(1022), UnitId(1023), UnitId(1024), UnitId(1025), UnitId(1026), UnitId(1027), UnitId(1028), UnitId(1490)]
+Project Echelon guided 12 Corps recipients=[UnitId(1020), UnitId(1021), UnitId(1022), UnitId(1023), UnitId(1024), UnitId(1025), UnitId(1026), UnitId(1027), UnitId(1028), UnitId(1490)]
+Project Echelon guided 13 Regional recipients=[UnitId(1020), UnitId(1021), UnitId(1022), UnitId(1023), UnitId(1024), UnitId(1025), UnitId(1026), UnitId(1027), UnitId(1028), UnitId(1490)]
+Project Echelon guided 14 Corps recipients=[UnitId(1020), UnitId(1021), UnitId(1022), UnitId(1023), UnitId(1024), UnitId(1025), UnitId(1026), UnitId(1027), UnitId(1028), UnitId(1490)]
+Project Echelon guided 15 Division recipients=[UnitId(1020), UnitId(1021), UnitId(1022), UnitId(1023), UnitId(1024), UnitId(1025), UnitId(1026), UnitId(1027), UnitId(1028), UnitId(1490)]
+Project Echelon guided 16 Regiment recipients=[UnitId(1020), UnitId(1021), UnitId(1022), UnitId(1023), UnitId(1024), UnitId(1025), UnitId(1026), UnitId(1027), UnitId(1028), UnitId(1490)]
+Project Echelon guided 17 Tactical recipients=[UnitId(1020), UnitId(1021), UnitId(1022), UnitId(1023), UnitId(1024), UnitId(1025), UnitId(1026), UnitId(1027), UnitId(1028), UnitId(1490)]
+Project Echelon toolbar: Parent clicked; selected inspector unit=Some(UnitId(1090)); inspector focus=Unit; formation=None
+Project Echelon guided Auto, stack and Parent smoke PASS
+
+base-wheelA
+Project Echelon wheel levels=["Auto - Tactical", "Auto - Regiment", "Auto - Division", "Auto - Corps", "Auto - Regional", "Auto - Corps", "Auto - Division", "Auto - Regiment", "Auto - Tactical"] authority and selection preserved
+
+base-wheelB
+Project Echelon wheel levels=["Auto - Tactical", "Auto - Regiment", "Auto - Division", "Auto - Corps", "Auto - Regional", "Auto - Corps", "Auto - Division", "Auto - Regiment", "Auto - Tactical"] authority and selection preserved
+
+post-A-assigned
+Project Echelon help audit covered 128 button entities
+Project Echelon contact at MicroHexCoord { q: 1, r: 2 } tick=46
+Project Echelon capture tick=86 holder=1004 control=SideA
+Project Echelon hold tick=134 holder=Some(UnitId(1004)) control=SideA
+Project Echelon gate PASS
+
+post-B-stacked
+Project Echelon help audit covered 128 button entities
+Project Echelon contact at MicroHexCoord { q: -1, r: -2 } tick=44
+Project Echelon capture tick=84 holder=2001 control=SideB
+Project Echelon hold tick=132 holder=Some(UnitId(2001)) control=SideB
+Project Echelon gate PASS
+
+post-guide-march-direct
+Project Echelon help audit covered 128 button entities
+Project Echelon guided march-direct initial fronts=[]
+Project Echelon guided box selection UnitSelection { selected: [UnitId(1002), UnitId(1003), UnitId(1008)], primary: Some(UnitId(1008)), faction: Some(SideA) }
+Project Echelon guided march-direct tick=78 occupants=[UnitId(1006)]
+Project Echelon guided smoke PASS
+
+post-guide-v12-loan
+Project Echelon help audit covered 128 button entities
+Project Echelon guided 10 Regiment recipients=[UnitId(1020), UnitId(1021), UnitId(1022), UnitId(1023), UnitId(1024), UnitId(1025), UnitId(1026), UnitId(1027), UnitId(1028), UnitId(1490)]
+Project Echelon guided 11 Division recipients=[UnitId(1020), UnitId(1021), UnitId(1022), UnitId(1023), UnitId(1024), UnitId(1025), UnitId(1026), UnitId(1027), UnitId(1028), UnitId(1490)]
+Project Echelon guided 12 Corps recipients=[UnitId(1020), UnitId(1021), UnitId(1022), UnitId(1023), UnitId(1024), UnitId(1025), UnitId(1026), UnitId(1027), UnitId(1028), UnitId(1490)]
+Project Echelon guided 13 Regional recipients=[UnitId(1020), UnitId(1021), UnitId(1022), UnitId(1023), UnitId(1024), UnitId(1025), UnitId(1026), UnitId(1027), UnitId(1028), UnitId(1490)]
+Project Echelon guided 14 Corps recipients=[UnitId(1020), UnitId(1021), UnitId(1022), UnitId(1023), UnitId(1024), UnitId(1025), UnitId(1026), UnitId(1027), UnitId(1028), UnitId(1490)]
+Project Echelon guided 15 Division recipients=[UnitId(1020), UnitId(1021), UnitId(1022), UnitId(1023), UnitId(1024), UnitId(1025), UnitId(1026), UnitId(1027), UnitId(1028), UnitId(1490)]
+Project Echelon guided 16 Regiment recipients=[UnitId(1020), UnitId(1021), UnitId(1022), UnitId(1023), UnitId(1024), UnitId(1025), UnitId(1026), UnitId(1027), UnitId(1028), UnitId(1490)]
+Project Echelon guided 17 Tactical recipients=[UnitId(1020), UnitId(1021), UnitId(1022), UnitId(1023), UnitId(1024), UnitId(1025), UnitId(1026), UnitId(1027), UnitId(1028), UnitId(1490)]
+Project Echelon toolbar: Parent clicked; selected inspector unit=Some(UnitId(1090)); inspector focus=Unit; formation=None
+Project Echelon guided Auto, stack and Parent smoke PASS
+
+post-italy
+Project Echelon overview capture: 01-close-auto
+Project Echelon overview capture: 02-dense-overview-auto
+Project Echelon overview capture: 03-local-breakdown
+Project Echelon overview capture: 04-terrain-only
+Project Echelon overview capture: 05-close-restored
+Project Echelon overview capture: PASS automatic close/overview/close, idle cache, terrain-only, unchanged authoritative state and empty command queue
+
+post-wheelA
+Project Echelon wheel levels=["Auto - Tactical", "Auto - Regiment", "Auto - Division", "Auto - Corps", "Auto - Regional", "Auto - Corps", "Auto - Division", "Auto - Regiment", "Auto - Tactical"] authority and selection preserved
+
+post-wheelB
+Project Echelon wheel levels=["Auto - Tactical", "Auto - Regiment", "Auto - Division", "Auto - Corps", "Auto - Regional", "Auto - Corps", "Auto - Division", "Auto - Regiment", "Auto - Tactical"] authority and selection preserved
+
+final-guide-rail-division
+Project Echelon help audit covered 128 button entities
+Project Echelon toolbar: Parent clicked; selected inspector unit=Some(UnitId(1090)); inspector focus=Unit; formation=None
+Project Echelon toolbar: Rail clicked; selected inspector unit=None; inspector focus=Formation; formation=Some(FormationId(110))
+Project Echelon guided rail accepted [UnitId(1001), UnitId(1002), UnitId(1003), UnitId(1004), UnitId(1005), UnitId(1006), UnitId(1007), UnitId(1008), UnitId(1009), UnitId(1090)]
+Project Echelon guided passenger 1005 off map at tick 18
+Project Echelon guided rail arrival at tick 83
+Project Echelon guided rail smoke PASS
+
+final-guide-rail-stop
+Project Echelon help audit covered 128 button entities
+Project Echelon toolbar: Rail clicked; selected inspector unit=None; inspector focus=Formation; formation=Some(FormationId(110))
+Project Echelon guided rail accepted [UnitId(1001), UnitId(1002), UnitId(1003), UnitId(1004), UnitId(1005), UnitId(1006), UnitId(1007), UnitId(1008), UnitId(1009), UnitId(1090)]
+Project Echelon toolbar: Stop rail clicked; selected inspector unit=None; inspector focus=Formation; formation=Some(FormationId(110))
+Project Echelon guided rail smoke PASS
+
+Simulation and app test excerpts
+
+gate-simrail
+test state::rail_transport::tests::rail_axial_shortcut_matches_friendly_solver_and_rejects_ties_and_friction ... ok
+test railway::tests::parallel_corridors_search_once_per_station_pair ... ok
+test railway::tests::malformed_custom_railway_cannot_partially_install ... ok
+test railway::tests::rail_snapshot_reconstructs_indexes_and_rejects_bad_geometry ... ok
+test state::rail_transport::tests::rail_cancel_waits_for_unload_and_never_overfills_a_station ... ok
+test state::rail_transport::tests::rail_validation_rejects_corrupt_route_clock_and_lease ... ok
+test railway::tests::interrupted_track_rechecks_interior_and_preserves_direction ... ok
+test state::rail_transport::tests::rail_timetable_preserves_physical_identity_and_manual_hold ... ok
+test state::rail_transport::tests::rail_ground_orders_supersede_only_after_admission_and_resume_works ... ok
+test state::rail_transport::tests::rail_interruptions_do_not_replay_departure_or_cross_a_closed_segment ... ok
+test state::rail_transport::tests::rail_rejected_redirect_preserves_committed_edge_then_turns_at_next_node ... ok
+test state::rail_transport::tests::rail_shared_leases_order_congestion_and_restore_indexes ... ok
+test state::rail_transport::tests::rail_assembly_start_budget_is_shared_reconstructed_and_reusable ... ok
+test railway::tests::railway_v3_membership_and_footprint ... ok
+SideA FormationId(10001) 1 arrived by tick 53
+SideA FormationId(112) 4 arrived by tick 61
+SideA FormationId(115) 5 arrived by tick 82
+SideA FormationId(110) 10 arrived by tick 83
+SideA FormationId(20050) 21 arrived by tick 131
+SideA FormationId(20049) 22 arrived by tick 141
+SideA FormationId(20051) 23 arrived by tick 139
+SideB FormationId(20001) 1 arrived by tick 41
+test state::handoff::tests::rail_orders::rail_assigned_division_holds_duties_and_conserves_passengers_through_reload ... ok
+SideB FormationId(212) 4 arrived by tick 41
+SideB FormationId(215) 5 arrived by tick 57
+test state::handoff::tests::rail_orders::rail_attachments_and_loans_do_not_rewrite_a_dispatched_roster ... ok
+SideB FormationId(210) 10 arrived by tick 63
+SideB FormationId(20050) 21 arrived by tick 136
+SideB FormationId(20049) 22 arrived by tick 135
+SideB FormationId(20051) 23 arrived by tick 134
+test state::handoff::tests::rail_orders::rail_both_sides_from_independent_units_to_army_group ... ok
+test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 1005 filtered out; finished in 1.49s
+
+confirm-railprocess
+test shared_rail_routes_and_paused_reads_preserve_batched_continuation ... ok
+test rail_v3_cross_border_segment_requires_continuous_friendly_control ... ok
+Project Echelon matched 128 continuation ticks in two fresh readers at
+test rail_replay_mid_interruption_in_two_fresh_processes ... ok
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.26s
+
+gate-apprail
+test rail_ui::overlay::tests::sloped_rail_strips_keep_both_heights_and_ignore_degenerate_segments ... ok
+Rail presence=false source visits=1 touched=1
+test rail_ui::tests::roster_separates_a_physical_hq_from_its_command_and_reuses_camera_independent_membership ... ok
+Rail presence=true source visits=1 touched=1
+test session::guided::tests::guided_rail_needs_current_recipients_and_never_simulates_a_skipped_order ... ok
+test macro_units::tests::macro_rail_boarding_and_return_reconcile_with_all_zoom_tiers ... ok
+test selection::tests::rail_gesture_never_replaces_assignments_or_leaks_into_normal_orders ... ok
+test rail_ui::tests::railway_singleton_keeps_its_identity_but_loses_its_selected_hex_while_aboard ... ok
+test rail_ui::tests::railway_readouts_follow_dispatch_and_stop_without_changing_authority ... ok
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 943 filtered out; finished in 0.34s
+
+gate-window
+test selection::tests::windows_coalesced_rectangle_uses_raw_press_and_rejects_ui_and_interruption ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 951 filtered out; finished in 0.06s
+
+gate-tactical
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 1.10s
+SideA fresh-process replay matched 456f1aae8fb59e73df9239975ac8f51e99ee43869c868d8abce8a827899aca03
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 1.01s
+SideA fresh-process replay matched 219d1d4d78e42d04095f4beb89a4fa26a49d33daddc7ecdb15314fa29ca743b3
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.87s
+SideB fresh-process replay matched a013aa9d725b097bfc0f02867096260a7a202a0fe17de5a542677463de5c3e47
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.96s
+SideB fresh-process replay matched c38794e721e3cb9af1e628a043bfef11f844c6e6e63a87b3740a2acd98cc08da
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 13.71s
+
+rerun-appignored
+test rail_ui::tests::railway_readouts_follow_dispatch_and_stop_without_changing_authority ... ok
+test rail_ui::tests::railway_singleton_keeps_its_identity_but_loses_its_selected_hex_while_aboard ... ok
+test save_load::tests::basic_supply_v3_save_load_identity_and_legacy_environment_guard ... ok
+test save_load::tests::free_play_opponent_restores_only_for_the_saved_human_country ... ok
+test save_load::tests::free_play_restores_battalion_loan_national_supply_and_selected_country ... ok
+test scenario_catalogue::reviews::tests::review_browser_model_timing ... ok
+test session::browser_tests::gameplay_review_pauses_every_opening_and_does_not_leak_into_free_play ... ok
+test result: ok. 33 passed; 0 failed; 0 ignored; 0 measured; 919 filtered out; finished in 156.45s
+
+newreplay-optr
+test railway::tests::railway_v3_membership_and_footprint ... ok
+test state::elastic_front_line_state_tests::formation_reserve_piace_legacy_deployment_policy_preserves_v1_positions ... ok
+test state::handoff::tests::rail_orders::rail_assigned_division_holds_duties_and_conserves_passengers_through_reload ... ok
+test state::handoff::tests::rail_orders::rail_attachments_and_loans_do_not_rewrite_a_dispatched_roster ... ok
+test state::handoff::tests::rail_orders::rail_both_sides_from_independent_units_to_army_group ... ok
+test intelligence_legacy_v9_preserves_inactive_factories ... ok
+test intelligence_manual_matches_pre_feature_digest_and_legacy_envelope ... ok
+test legacy_v8_handoff_keeps_original_supply_rules ... ok
+test legacy_march_keeps_subordinate_leases_and_reviewed_replacement_discards_only_their_queue ... ok
+test historical_free_play_checkpoints_replay_in_new_processes ... ok
+test rail_v3_cross_border_segment_requires_continuous_friendly_control ... ok
+test tactical_legacy_active_capture_continuation ... ok
+test tactical_v12_legacy_policy_three ... ok
+test tactical_v11_legacy_policy_two ... ok
+
+Verification totals | raw test summaries, including overlapping filters
+confirm-workspace | 2004 passed | 0 failed | 165 ignored
+newreplay-optr | 139 passed | 0 failed | 0 ignored
+rerun-appignored | 33 passed | 0 failed | 0 ignored
+gate-simrail | 17 passed | 0 failed | 0 ignored
+confirm-railprocess | 3 passed | 0 failed | 0 ignored
+gate-apprail | 9 passed | 0 failed | 0 ignored
+gate-macro | 40 passed | 0 failed | 0 ignored
+gate-overview | 30 passed | 0 failed | 0 ignored
+gate-guided | 10 passed | 0 failed | 0 ignored
+gate-window | 1 passed | 0 failed | 0 ignored
+gate-orders | 16 passed | 0 failed | 0 ignored
+
+confirm | process exit codes
+fmt 0
+include 0
+check 0
+clippy 0
+railprocess 0
+workspace 0
+
+newreplay | process exit codes
+optr 0
+
+rerun | process exit codes
+appignored 0
+
+gate | process exit codes
+fmt 0
+include 0
+check 0
+clippy 0
+simrail 0
+apprail 0
+railprocess 0
+railscript 0
+macro 0
+overview 0
+window 0
+guided 0
+appignored 101
+mapgen 0
+orders 0
+tactical 0
+
+The earlier gate appignored 101 was the 56 vs 54 historical list mismatch. See rerun appignored 0 above.

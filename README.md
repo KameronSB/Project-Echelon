@@ -13,6 +13,13 @@ country. Choose **Human vs human** for the default manual sandbox. Press
 require the validated Northern Italy V3 runtime files. A fresh clone needs a
 local installation. [V3 package setup](docs/northern-italy-v3-package.md)
 
+**[Strategic Transportation V1](docs/strategic-transportation-v1.md)** adds
+an authored railway to new Northern Italy Free Play games. Select a unit or
+formation, choose **Rail** and right-click friendly ground. Hover over a gold
+station for capacity. Try **Send the 1st Division by rail** or **Cancel a
+railway departure** in the guided reviews. Older saves keep their original
+infrastructure.
+
 **[Presentation Scalability V2](docs/presentation-scalability-v2.md)** follows
 the mouse wheel from individual Battalions and HQs through Regiment, Division,
 Corps and Regional views. Click a counted stack to choose the exact units.

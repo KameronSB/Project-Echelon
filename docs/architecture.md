@@ -1,5 +1,22 @@
 # Architecture
 
+## Strategic Transportation V1
+
+[Orders, physical presence and scheduling](strategic-transportation-v1.md)
+describe the optional V16 rail extension. The app starts fresh Free Play
+via `ech_sim::build_free_play_with_railway`. Historical builders and saves
+retain the graph that was present at creation. The simulation owns graph
+access, shared routes, tickets, leases, manual holds and movement. A passenger
+retains the same unit, officers, stock and operational reporting edges while
+temporarily absent from ground occupancy and combat. Ground deployment still
+requires an on-map unit. A departure or landing notifies both ends of the
+presentation cache change through the ordinary changed-unit set.
+
+Rail selection, tool state, receipts, station hover and batched track meshes
+belong to `ech_app`. The camera never calls the routing service. See the
+[fixture audit](railway-fixture-v1.md) and
+[verification record](strategic-transportation-v1-verification.md).
+
 ## Presentation Scalability V2
 
 [Zoom and stack controls](presentation-scalability-v2.md) sit entirely in

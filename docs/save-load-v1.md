@@ -1,5 +1,21 @@
 # Project Echelon Save/Load v1
 
+## Strategic Transportation V1
+
+A nonempty railway selects envelope 16, even when there are no passengers.
+The snapshot includes the versioned graph, operating flags and revision,
+shared itineraries, transport sequence, manual holds and one ticket per
+active passenger. The ticket retains its phase, deadline, reservations,
+physical progress, planned diversion, assembly slot and cancellation state.
+Restore derives presence before rebuilding occupancy and contact, checks
+fixture provenance against Free Play and validates graph geometry against
+the loaded map. It reconstructs the event index and capacity totals without
+calling a planner. Interrupted journeys may be loaded while track is closed.
+
+The previous formats keep their original decoding and canonical bytes.
+An old Free Play save has no railway. Start a fresh game to use rail.
+[Railway controls and limitations](strategic-transportation-v1.md)
+
 ## Tactical Formation AI V1.2
 
 Envelope 14 adds the scoped advance records when present. The extension
