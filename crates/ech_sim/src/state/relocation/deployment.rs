@@ -406,6 +406,9 @@ impl<'a> AssemblyPlanner<'a> {
                 self.routing_work.local_nodes += routes.nodes_visited();
                 routes
             });
+            if routes.is_exhausted() && self.limits.fallback_searches == 0 {
+                return Err(SearchBudgetExhausted);
+            }
             if !routes.is_exhausted()
                 && let Some(route) = Self::best(self.state, unit, preferred, candidates, routes)
             {

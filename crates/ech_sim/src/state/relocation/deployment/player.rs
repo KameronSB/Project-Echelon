@@ -714,7 +714,7 @@ impl GameState {
                     }
                 }
             }
-            if !redeploy && Some(id) == headquarters && exact && candidates.is_empty() {
+            if exact && candidates.is_empty() && (!redeploy || units.len() == 1) {
                 return Err(RelocationRejection::InvalidHeadquartersDestination);
             }
             let route = match route {

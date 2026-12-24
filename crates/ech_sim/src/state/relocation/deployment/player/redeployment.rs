@@ -85,11 +85,17 @@ impl GameState {
             .and_then(FormationRecord::hq_unit)
             .filter(|id| units.contains_key(id));
         // Unrelated roots need a private slot key for the parent footprint.
-        // It cannot alias a real command and never leaves the temporary layout.
+        // It only identifies local recipient lists within this layout. One
+        // more key than those lists guarantees a free slot without scanning
+        // the world's OOB. No synthetic command enters the simulation.
         let Some(formation) = root.or_else(|| {
-            (0..=u32::MAX)
+            let used = units
+                .values()
+                .filter_map(|unit| assembly_group(self, unit))
+                .collect::<BTreeSet<_>>();
+            (0..=u32::try_from(used.len()).ok()?)
                 .map(FormationId::new)
-                .find(|&id| self.oob.formation(id).is_none())
+                .find(|id| !used.contains(id))
         }) else {
             return reject(Failure::GroupSizeLimitExceeded);
         };
@@ -102,8 +108,12 @@ impl GameState {
         let deployment = PlayerLayout::from_tree(self, request, branch, true).and_then(|layout| {
             self.allocate_player_layout(request, headquarters, &units, layout, append)
         });
-        let Ok(deployment) = deployment else {
-            return reject(Failure::InvalidTarget);
+        let deployment = match deployment {
+            Ok(deployment) => deployment,
+            Err(RelocationRejection::InvalidHeadquartersDestination) => {
+                return reject(Failure::NoAvailableStackSlot);
+            }
+            Err(_) => return reject(Failure::InvalidTarget),
         };
         for participant in deployment.participants {
             routes.insert(participant.unit_id, Ok(participant.route));
@@ -112,9 +122,6 @@ impl GameState {
             let reason = match excluded.reason {
                 RelocationExclusionReason::SearchBudgetExhausted => Failure::OutsidePlanningHorizon,
                 _ if origins.get(&excluded.unit_id) == Some(&target) => Failure::CannotMove,
-                _ if origins.len() == 1 && !self.can_enter(excluded.unit_id, target) => {
-                    Failure::NoAvailableStackSlot
-                }
                 _ => Failure::NoRoute,
             };
             routes.insert(excluded.unit_id, Err(reason));
