@@ -1264,7 +1264,8 @@ impl GameState {
         changed_units.extend(self.process_pending_headquarters_positioning());
         #[cfg(test)]
         let timer = self.stage_start();
-        changed_units.extend(self.process_movement());
+        let mut countdowns = Vec::new();
+        changed_units.extend(self.process_movement_steps(&mut countdowns));
         // Captures may invalidate the source before another automatic contact.
         changed_units.extend(self.suspend_blocked_offensives());
         changed_units.extend(self.process_destination_intents());
@@ -1297,9 +1298,13 @@ impl GameState {
         changed_units.extend(self.refresh_formation_relocations());
         changed_units.extend(relocation_changes);
         changed_units.extend(self.process_handoffs());
+        // In-flight edge countdowns are observable order progress, but do
+        // not change strength, position or recovery eligibility. Independent
+        // changes (e.g. replacements in transit) still dirty the unit above.
+        self.note_command_unit_changes(&changed_units);
+        changed_units.extend(countdowns);
         changed_units.sort_unstable();
         changed_units.dedup();
-        self.note_command_unit_changes(&changed_units);
         self.refresh_operational_summaries();
         #[cfg(test)]
         let timer = self.stage_start();
@@ -8817,7 +8822,16 @@ impl GameState {
         changed
     }
 
+    #[cfg(test)]
     fn process_movement(&mut self) -> Vec<UnitId> {
+        let mut countdowns = Vec::new();
+        let mut changed = self.process_movement_steps(&mut countdowns);
+        changed.extend(countdowns);
+        changed.sort_unstable();
+        changed
+    }
+
+    fn process_movement_steps(&mut self, countdowns: &mut Vec<UnitId>) -> Vec<UnitId> {
         let active_ids: Vec<UnitId> = self
             .active_movement_order_ids
             .iter()
@@ -8834,14 +8848,14 @@ impl GameState {
 
         let mut changed = Vec::new();
         for id in active_ids {
-            if self.step_order(id) {
+            if self.step_order(id, countdowns) {
                 changed.push(id);
             }
         }
         changed
     }
 
-    fn step_order(&mut self, unit_id: UnitId) -> bool {
+    fn step_order(&mut self, unit_id: UnitId, countdowns: &mut Vec<UnitId>) -> bool {
         let Some(order) = self.orders.get(&unit_id) else {
             return false;
         };
@@ -8883,7 +8897,13 @@ impl GameState {
                 if leg.ticks_remaining_on_edge() == TravelTicks::ZERO {
                     return self.complete_edge(unit_id);
                 }
-                true
+                // Reserve scheduling consumes order progress too. Keep those
+                // notifications, and all phase/edge transitions, on the full path.
+                if self.command.reserve_by_unit.contains_key(&unit_id) {
+                    return true;
+                }
+                countdowns.push(unit_id);
+                false
             }
             OrderStatus::Blocked => self.try_unblock_order(unit_id),
             OrderStatus::Completed | OrderStatus::Cancelled => false,
