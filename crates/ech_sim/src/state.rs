@@ -7070,6 +7070,14 @@ impl GameState {
             }
         }
         accepted.sort_unstable_by_key(|(unit_id, _, _)| *unit_id);
+        // Freeze the accepted movement cohort. Explicit attacks and their
+        // queued destination intents keep their own approach and contact rules.
+        let pace = if !kind.advance() && accepted.len() > 1 {
+            crate::movement::mixed_pace(accepted.iter().filter_map(|(id, ..)| self.unit(*id)))
+        } else {
+            None
+        };
+        let cause = pace.map_or(UnitEntryCause::GroupMovement, UnitEntryCause::PacedGroup);
         for (unit_id, destination, arrival) in accepted {
             // A shift-click extends the player's queue, never an automatic route.
             let queued_intent = append
@@ -7099,14 +7107,14 @@ impl GameState {
                 self.append_movement_waypoint(
                     unit_id,
                     destination,
-                    UnitEntryCause::GroupMovement,
+                    cause,
                     MovementPlanSource::GroupArea,
                 )
             } else {
                 self.replace_movement_plan(
                     unit_id,
                     destination,
-                    UnitEntryCause::GroupMovement,
+                    cause,
                     MovementPlanSource::GroupArea,
                 )
             };
@@ -7116,11 +7124,20 @@ impl GameState {
                 | CommandResult::DestinationIntentSet { .. }
                 | CommandResult::DestinationIntentAppended { .. }) => {
                     self.note_manual_headquarters_destination(unit_id, destination);
+                    let estimated_arrival = if pace.is_some() && !queued_intent {
+                        // A later waypoint has no retained route until activation.
+                        self.order(unit_id)
+                            .filter(|order| order.waypoint_count() == 1)
+                            .and_then(MovementOrder::active_route)
+                            .map(|leg| leg.route().total_duration())
+                    } else {
+                        Some(arrival)
+                    };
                     result.assigned.push(GroupUnitAssignment {
                         unit_id,
                         destination,
                         result: Box::new(accepted),
-                        estimated_arrival: Some(arrival),
+                        estimated_arrival,
                     })
                 }
                 CommandResult::AttackOrder(rejected) => {
@@ -7303,6 +7320,15 @@ impl GameState {
 
         let plan = if local {
             crate::movement::plan_local_route_from(self, unit_id, origin, destination)
+        } else if let Some(pace) = entry_cause.pace() {
+            crate::movement::plan_column_route(
+                self,
+                unit_id,
+                origin,
+                destination,
+                pace,
+                is_headquarters,
+            )
         } else if is_headquarters {
             crate::movement::plan_friendly_route_from(
                 self,
@@ -7435,7 +7461,16 @@ impl GameState {
         if let Some(result) = self.destination_rejection(unit_id, destination) {
             return result;
         }
-        let route = if is_headquarters {
+        let route = if let Some(pace) = entry_cause.pace() {
+            crate::movement::plan_column_route(
+                self,
+                unit_id,
+                origin,
+                destination,
+                pace,
+                is_headquarters,
+            )
+        } else if is_headquarters {
             crate::movement::plan_friendly_route_from(
                 self,
                 unit_id,
@@ -9046,7 +9081,18 @@ impl GameState {
             self.activate_queued_redeployment(unit_id);
             return;
         }
-        let plan = if is_headquarters {
+        let plan = if let Some(pace) = self.order(unit_id).and_then(MovementOrder::march_pace)
+            && let Some(unit) = self.unit(unit_id)
+        {
+            crate::movement::plan_column_route(
+                self,
+                unit_id,
+                unit.position(),
+                destination,
+                pace,
+                is_headquarters || matches!(source, MovementPlanSource::FormationRelocation { .. }),
+            )
+        } else if is_headquarters {
             crate::movement::plan_front_line_deployment_route(self, unit_id, destination)
         } else {
             match source {
@@ -9120,9 +9166,20 @@ impl GameState {
             return TravelTicks::ZERO;
         };
         if order.front_entry_cause() == Some(UnitEntryCause::Redeployment) {
-            return self.transport_edge_duration(unit_id, leg.current_coordinate(), destination);
+            return self.transport_edge_duration(
+                unit_id,
+                leg.current_coordinate(),
+                destination,
+                order.march_pace(),
+            );
         }
-        crate::movement::edge_duration(self, unit, leg.current_coordinate(), destination)
+        crate::movement::paced_edge_duration(
+            self,
+            unit,
+            leg.current_coordinate(),
+            destination,
+            order.march_pace(),
+        )
     }
 
     /// Validates and applies one successful authoritative adjacent-coordinate entry.

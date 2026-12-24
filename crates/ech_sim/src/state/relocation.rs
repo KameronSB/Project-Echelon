@@ -669,6 +669,16 @@ impl GameState {
         };
         let id = RelocationPlanId(next_id);
         // All fallible work ends above. Install already validated ordinary routes as one command.
+        let cause = crate::movement::mixed_pace(
+            fresh
+                .participants
+                .iter()
+                .filter_map(|p| self.unit(p.unit_id)),
+        )
+        .map_or(
+            UnitEntryCause::FrontlineDeployment,
+            UnitEntryCause::PacedDeployment,
+        );
         let mut participants = Vec::new();
         for assignment in &fresh.participants {
             let unit_id = assignment.unit_id;
@@ -704,11 +714,7 @@ impl GameState {
                 if prior.destination() == Some(assignment.destination) {
                     prior.set_source(source);
                 } else {
-                    prior.append(
-                        assignment.destination,
-                        UnitEntryCause::FrontlineDeployment,
-                        source,
-                    );
+                    prior.append(assignment.destination, cause, source);
                 }
                 prior
             } else {
@@ -718,7 +724,7 @@ impl GameState {
                     assignment.route.clone(),
                     self.clock.elapsed(),
                     revision,
-                    UnitEntryCause::FrontlineDeployment,
+                    cause,
                     source,
                 )
             };
