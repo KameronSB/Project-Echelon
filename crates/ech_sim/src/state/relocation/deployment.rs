@@ -121,6 +121,18 @@ impl AssemblyRoutingLimits {
             shared_detour: MAX_SHARED_DETOUR.max((participants.div_ceil(16)) as u64),
         }
     }
+
+    fn for_redeployment(participants: usize, map_cells: usize) -> Self {
+        // One reverse field covers the finite loaded map. A valid journey
+        // around a mountain range need not resemble the straight-line distance.
+        // Only gateway-local trees may follow it, never individual long searches.
+        Self {
+            shared_nodes: map_cells,
+            route_nodes: map_cells.saturating_add(Self::for_player(participants).route_nodes),
+            fallback_searches: 0,
+            shared_detour: u64::MAX,
+        }
+    }
 }
 
 struct AssemblyPlanner<'a> {
@@ -364,6 +376,15 @@ impl<'a> AssemblyPlanner<'a> {
             .as_ref()
             .and_then(|route| route.path().last().copied())
             .or_else(|| self.layout.cells.contains(&origin).then_some(origin));
+        if self.limits.fallback_searches == 0
+            && gateway == Some(preferred)
+            && candidates.contains(&preferred)
+            && candidates.len() == 1
+            && let Some(route) = approach
+        {
+            self.routing_work.shared_routes += 1;
+            return Ok(route);
+        }
         if let Some(gateway) = gateway.filter(|cell| *cell == origin || !self.closed.contains(cell))
         {
             let key = (class_index, gateway);
@@ -405,6 +426,9 @@ impl<'a> AssemblyPlanner<'a> {
             }
         }
 
+        if self.limits.fallback_searches == 0 && !shared_exhausted {
+            return Err(NoLocalDeployment);
+        }
         if self.routing_work.fallback_searches >= self.limits.fallback_searches {
             return Err(SearchBudgetExhausted);
         }
