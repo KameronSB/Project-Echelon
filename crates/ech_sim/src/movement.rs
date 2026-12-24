@@ -62,14 +62,16 @@ impl fmt::Display for TravelTicks {
     }
 }
 
-/// Small provisional movement profile shared by the demonstration units.
+/// Ground movement capability. The original variant preserves old saves.
 ///
-/// Entry costs are 6 ticks for plains, 9 for hills, and 15 for mountains.
+/// Legacy entry costs are 6 ticks for plains, 9 for hills, and 15 for mountains.
 /// Uphill movement adds one tick for each started 100 authoritative elevation
 /// units; level and downhill movement add no elevation penalty.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 pub enum MovementProfile {
     ProvisionalGround,
+    /// Use the shared, immutable terrain table of this Battalion type.
+    Specialised(crate::BattalionType),
 }
 
 impl MovementProfile {
@@ -79,6 +81,9 @@ impl MovementProfile {
             (Self::ProvisionalGround, TerrainClass::Plains) => TravelTicks::new(6),
             (Self::ProvisionalGround, TerrainClass::Hills) => TravelTicks::new(9),
             (Self::ProvisionalGround, TerrainClass::Mountains) => TravelTicks::new(15),
+            (Self::Specialised(kind), terrain) => {
+                TravelTicks::new(kind.definition().terrain_ticks(terrain))
+            }
         }
     }
 
