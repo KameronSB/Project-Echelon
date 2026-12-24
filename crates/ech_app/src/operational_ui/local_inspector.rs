@@ -312,8 +312,7 @@ fn local_members(
     match request {
         LocalInspection::Micro(key) => micro.members(key),
         LocalInspection::Formation(key) => macros
-            .local_formations
-            .get(&key)
+            .local_presence(&key)
             .map_or_else(Vec::new, |presence| presence.units.clone()),
         LocalInspection::Macro(key) => {
             macros.summaries.get(&key).map_or_else(Vec::new, |summary| {
@@ -339,8 +338,7 @@ fn anchor(
     match request {
         LocalInspection::Macro(key) => macros.geometry.get(&key.macro_id).map(|g| g.center),
         LocalInspection::Formation(key) => macros
-            .local_formations
-            .get(&key)
+            .local_presence(&key)
             .map(|presence| presence.world_anchor),
         LocalInspection::Micro(filter) => state.map().get(filter.coordinate).map(|tile| {
             let point = crate::map_layout::micro_hex_center_xz(filter.coordinate);
@@ -415,7 +413,7 @@ impl Model {
                             first.technical_label()
                         ),
                         LocalInspection::Formation(key) => {
-                            macros.local_formations.get(key)?.label.clone()
+                            macros.local_presence(key)?.label.clone()
                         }
                         LocalInspection::Macro(key) => {
                             format!("Macro {} | {}", key.macro_id, key.faction)
@@ -456,7 +454,7 @@ impl Model {
                 filter.coordinate.r()
             ),
             LocalInspection::Macro(key) => format!("MACRO {} | {}", key.macro_id, key.faction),
-            LocalInspection::Formation(key) => macros.local_formations.get(&key).map_or_else(
+            LocalInspection::Formation(key) => macros.local_presence(&key).map_or_else(
                 || "LOCAL FORMATION".into(),
                 |presence| presence.label.to_uppercase(),
             ),
@@ -466,7 +464,7 @@ impl Model {
             self.members.len() - battalions
         );
         if let LocalInspection::Formation(key) = request
-            && let Some(presence) = macros.local_formations.get(&key)
+            && let Some(presence) = macros.local_presence(&key)
         {
             self.summary = format!(
                 "{} local / {} effective BN\n{}\nFormation selects the represented formation, including distant members.",
@@ -873,12 +871,9 @@ pub(super) fn interact(
                     if let Ok(mut projection) = cameras.single_mut()
                         && let Projection::Orthographic(ortho) = &mut *projection
                     {
-                        ortho.scale = input.settings.default_zoom_scale.clamp(
-                            input.settings.minimum_zoom_scale,
-                            input.settings.maximum_zoom_scale,
-                        );
+                        ortho.scale = input.settings.minimum_zoom_scale;
                     }
-                    input.overview.force_micro();
+                    input.overview.zoom_micro();
                 }
             }
             Action::None => {}

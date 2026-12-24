@@ -948,7 +948,7 @@ impl ToolbarAction {
     }
 }
 
-#[derive(Clone, Debug, Component)]
+#[derive(Clone, Debug, Component, Eq, PartialEq)]
 struct ToolbarButtonState {
     enabled: bool,
     selected: bool,
@@ -974,6 +974,7 @@ struct ToolbarTooltip;
 #[derive(Default, Resource)]
 struct ToolbarTooltipDelay {
     hovered: Option<ToolbarAction>,
+    shown: Option<(ToolbarAction, ToolbarButtonState)>,
     elapsed: std::time::Duration,
 }
 
@@ -1904,8 +1905,14 @@ fn update_toolbar_nodes(
                 toolbar.context,
                 ToolbarContext::UnitSelection | ToolbarContext::FormationSelection
             ) {
+                // The same promotion gesture applies to HQs in local lists and
+                // on the map. Keep the legacy action for the standalone panel.
+                if *action == ToolbarAction::SelectCommandedFormation
+                    && manual::parents(simulation.state(), &units, &formations).is_some()
+                {
+                    shown = false;
+                }
                 if *action == ToolbarAction::SelectParent
-                    && commanded_formation(&simulation, &units).is_none()
                     && let Some(parents) = manual::parents(simulation.state(), &units, &formations)
                 {
                     shown = true;
@@ -2898,6 +2905,7 @@ fn update_button_visuals(
     focus: Option<Res<crate::ui_theme::UiInputCapture>>,
 ) {
     let mut hovered_action = None;
+    let focused = focus.as_deref().and_then(|c| c.focused_button());
     // Typed action order resolves simultaneous headless/pointer interactions.
     for (entity, interaction, action, state, visibility, mut colour, mut border, mut enabled) in
         &mut buttons
@@ -2916,13 +2924,12 @@ fn update_button_visuals(
             theme.border
         }));
         if *visibility == Visibility::Visible
-            && (*interaction != Interaction::None
-                || focus.as_deref().and_then(|c| c.focused_button()) == Some(entity))
+            && focused.map_or(*interaction != Interaction::None, |id| id == entity)
             && hovered_action
                 .as_ref()
                 .is_none_or(|(previous, _)| action < previous)
         {
-            hovered_action = Some((*action, action.tooltip_message(state)));
+            hovered_action = Some((*action, entity));
         }
     }
     for (parent, mark, mut visibility) in &mut marks {
@@ -2964,10 +2971,17 @@ fn update_button_visuals(
         } else if delay.hovered.is_some() {
             delay.elapsed = delay.elapsed.saturating_add(time.delta());
         }
-        if let Some((_, message)) = hovered_action.filter(|_| delay.elapsed >= theme.tooltip_delay)
+        if let Some((action, entity)) =
+            hovered_action.filter(|_| focused.is_some() || delay.elapsed >= theme.tooltip_delay)
+            && let Ok((_, _, _, state, ..)) = buttons.get(entity)
         {
-            if text.as_str() != message {
-                **text = message;
+            if delay
+                .shown
+                .as_ref()
+                .is_none_or(|(previous, cached)| *previous != action || cached != state)
+            {
+                **text = action.tooltip_message(state);
+                delay.shown = Some((action, state.clone()));
             }
             visibility.set_if_neq(Visibility::Visible);
         } else {

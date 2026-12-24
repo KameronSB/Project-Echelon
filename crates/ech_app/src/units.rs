@@ -534,7 +534,7 @@ fn spawn_unit_presentation(
     if !unit.is_on_map() {
         return None;
     }
-    let Some(position) = unit_world_position(unit, state) else {
+    if state.map().get(unit.position()).is_none() {
         error!(
             "authoritative unit {} has no matching map tile; marker was not spawned",
             unit.id()
@@ -549,12 +549,9 @@ fn spawn_unit_presentation(
         return None;
     };
     let marker = commands.spawn((
-        Name::new(format!("Provisional unit {}", unit.technical_label())),
-        Transform::from_translation(position).with_scale(MAP_ANCHOR_SCALE),
-        Visibility::Hidden,
+        // Keep physical identity and semantic marks. A dormant pin needs
+        // neither a transform hierarchy nor a visibility propagation pass.
         UnitMarker(unit.id()),
-        // A single pin retains physical identity and semantic marks. Readable
-        // symbols and stack information belong to the pooled screen face.
         CounterRoleMark(role),
         CounterEchelonMark(echelon),
     ));
@@ -851,7 +848,7 @@ fn sync_unit_marker_visibility(
     index: Res<UnitPresentationIndex>,
     highlight: Option<Res<FormationHighlight>>,
     mut cache: ResMut<UnitMarkerSyncCache>,
-    mut markers: Query<(&UnitMarker, &mut Visibility)>,
+    markers: Query<(&UnitMarker, Has<Mesh3d>)>,
 ) {
     let selected_formation_hqs =
         selected_formation_hq_ids(simulation.state(), &formation_selection);
@@ -885,49 +882,51 @@ fn sync_unit_marker_visibility(
         let Some(entities) = index.0.get(&unit_id) else {
             continue;
         };
-        let Ok((marker, mut visibility)) = markers.get_mut(entities.marker) else {
+        let Ok((marker, active)) = markers.get(entities.marker) else {
             continue;
         };
         debug_assert_eq!(marker.0, unit_id);
-        let Some(unit) = simulation.unit(unit_id) else {
-            if *visibility != Visibility::Hidden {
-                *visibility = Visibility::Hidden;
-                commands
-                    .entity(entities.marker)
-                    .remove::<(Mesh3d, MeshMaterial3d<StandardMaterial>)>();
-            }
+        let visible = simulation.unit(unit_id).filter(|unit| {
+            unit.is_on_map()
+                && policy.permits(unit.faction())
+                && (selection.units().contains(unit_id)
+                    || selected_formation_hqs.contains(&unit_id)
+                    || highlighted.is_some_and(|h| h.contains(&unit_id)))
+                && is_stack_representative(
+                    unit,
+                    simulation.state(),
+                    &selection,
+                    &selected_formation_hqs,
+                )
+        });
+        if active == visible.is_some() {
+            continue;
+        }
+        let Some(unit) = visible else {
+            // Keep the indexed semantic marker, but return it to its original
+            // dormant state. No previously browsed formation should remain in
+            // transform or visibility propagation after its pins disappear.
+            commands.entity(entities.marker).remove_with_requires::<(
+                Mesh3d,
+                MeshMaterial3d<StandardMaterial>,
+                Transform,
+                Visibility,
+            )>();
             continue;
         };
-        let desired_visibility = if unit.is_on_map()
-            && policy.permits(unit.faction())
-            && (selection.units().contains(unit_id)
-                || selected_formation_hqs.contains(&unit_id)
-                || highlighted.is_some_and(|h| h.contains(&unit_id)))
-            && is_stack_representative(
-                unit,
-                simulation.state(),
-                &selection,
-                &selected_formation_hqs,
-            ) {
-            Visibility::Visible
-        } else {
-            Visibility::Hidden
+        let Some(position) = unit_world_position(unit, simulation.state()) else {
+            continue;
         };
-        if *visibility != desired_visibility {
-            *visibility = desired_visibility;
-            // Hidden locations retain their stable ID but do not participate
-            // in Bevy mesh extraction or culling. Only selected pins draw.
-            if desired_visibility == Visibility::Visible {
-                commands.entity(entities.marker).insert((
-                    Mesh3d(symbol_meshes.marker(unit.role())),
-                    MeshMaterial3d(unit_materials.for_unit(unit.faction(), unit.role())),
-                ));
-            } else {
-                commands
-                    .entity(entities.marker)
-                    .remove::<(Mesh3d, MeshMaterial3d<StandardMaterial>)>();
-            }
-        }
+        // Selection resolves after transform propagation. Seed the root's
+        // global transform as well so it draws at the correct hex now.
+        let transform = Transform::from_translation(position).with_scale(MAP_ANCHOR_SCALE);
+        commands.entity(entities.marker).insert((
+            transform,
+            GlobalTransform::from(transform),
+            Visibility::Visible,
+            Mesh3d(symbol_meshes.marker(unit.role())),
+            MeshMaterial3d(unit_materials.for_unit(unit.faction(), unit.role())),
+        ));
     }
 }
 
@@ -1753,10 +1752,12 @@ mod tests {
             .unwrap()
             .marker;
         assert_eq!(indexed_marker, marker);
-        assert_eq!(
-            app.world().entity(marker).get::<Visibility>(),
-            Some(&Visibility::Hidden)
-        );
+        let pin = app.world().entity(marker);
+        assert_eq!(pin.get::<super::UnitMarker>().unwrap().0, defender_id);
+        assert!(!pin.contains::<Mesh3d>());
+        assert!(!pin.contains::<Visibility>());
+        assert!(!pin.contains::<Transform>());
+        assert!(!pin.contains::<GlobalTransform>());
         assert!(
             app.world()
                 .resource::<SimulationResource>()
@@ -1856,17 +1857,14 @@ mod tests {
             symbols.marker(UnitRole::Battalion),
             symbols.marker(UnitRole::Headquarters)
         );
-        let raised_marks = app
-            .world_mut()
-            .query_filtered::<&Transform, Or<(
-                With<super::CounterRoleMark>,
-                With<super::CounterEchelonMark>,
-            )>>()
-            .iter(app.world())
-            .all(|transform| {
-                transform.translation.y >= UNIT_MARKER_HEIGHT * 0.5 + UNIT_MARKER_CLEARANCE
-            });
-        assert!(raised_marks);
+        assert_eq!(
+            app.world_mut()
+                .query_filtered::<&Transform, With<super::UnitMarker>>()
+                .iter(app.world())
+                .count(),
+            0,
+            "inactive markers must not participate in transform propagation"
+        );
     }
 
     #[test]
@@ -2163,6 +2161,17 @@ mod tests {
         };
         let close_ids = visible_ids(&mut app);
         assert_eq!(close_ids, BTreeSet::from([selected]));
+        let (transform, global) = app
+            .world_mut()
+            .query_filtered::<(&Transform, &GlobalTransform), With<super::UnitMarker>>()
+            .single(app.world())
+            .unwrap();
+        assert!(transform.translation.y >= UNIT_MARKER_HEIGHT * 0.5 + UNIT_MARKER_CLEARANCE);
+        assert_eq!(transform.translation, global.translation());
+        assert_eq!(
+            Some(transform.translation),
+            unit_world_position(before.unit(selected).unwrap(), &before)
+        );
         // Selected location pins use shared symbol meshes only. There is no
         // hidden digit mesh per physical unit.
         let mesh_count = app.world().resource::<Assets<Mesh>>().len();
@@ -2208,6 +2217,25 @@ mod tests {
             .enabled = false;
         app.update();
         assert_eq!(visible_ids(&mut app), close_ids);
+        let hq_marker = app.world().resource::<super::UnitPresentationIndex>().0[&hq].marker;
+        let dormant = app.world().entity(hq_marker);
+        assert!(!dormant.contains::<Transform>());
+        assert!(!dormant.contains::<GlobalTransform>());
+        assert!(!dormant.contains::<Visibility>());
+        assert!(!dormant.contains::<InheritedVisibility>());
+        assert!(!dormant.contains::<Mesh3d>());
+        assert!(dormant.contains::<super::CounterRoleMark>());
+        assert!(dormant.contains::<super::CounterEchelonMark>());
+        app.world_mut()
+            .resource_mut::<crate::operational_ui::FormationSelection>()
+            .select(formation);
+        app.update();
+        let active = app.world().entity(hq_marker);
+        assert!(active.contains::<Mesh3d>());
+        assert_eq!(
+            active.get::<GlobalTransform>().unwrap().translation(),
+            unit_world_position(before.unit(hq).unwrap(), &before).unwrap()
+        );
 
         app.insert_resource(crate::combat::CombatVisibilityPolicy::for_factions(
             true, false,

@@ -23,6 +23,40 @@ mod probe;
 pub(crate) struct ObjectivePointerResolved;
 
 pub(crate) struct FrontLineObjectivePlugin;
+pub(crate) fn control_help(
+    target: &bevy::ecs::world::EntityRef,
+) -> Option<crate::context_help::Help> {
+    use crate::context_help::tip;
+    use ObjectiveAction::*;
+    let action = target.get::<ObjectiveAction>()?;
+    Some(tip(
+        match action {
+            Hold => "Prepare a hold objective on a friendly position. Confirm to assign it.",
+            Capture => {
+                "Propose taking and holding this position. Control requires physical occupation."
+            }
+            Holders => {
+                "Cycle the required number of holders. More holders leave fewer units elsewhere."
+            }
+            SecureTime => "Change how long the objective must remain secured.",
+            Handoff => "Review the change of responsibility needed for this objective.",
+            Refresh => "Recheck the proposed objective against the current frontage.",
+            Confirm => "Commit the displayed objective and approved handoff after revalidation.",
+            CancelDraft => "Discard the proposal and retain the current objective.",
+            Edit => "Adjust the existing objective. Changes take effect on confirmation.",
+            Clear => "Remove the selected objective from this line.",
+            Close => "Close objective details and keep the existing assignment.",
+        },
+        match action {
+            Clear | Edit => "Select a friendly line with a current objective.",
+            Confirm | Handoff => {
+                "Choose a reachable target within the responsible sector and review any required handoff."
+            }
+            _ => "Select the responsible formation and a resolved frontline.",
+        },
+    ))
+}
+
 impl Plugin for FrontLineObjectivePlugin {
     fn build(&self, app: &mut App) {
         #[cfg(debug_assertions)]

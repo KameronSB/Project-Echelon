@@ -1,5 +1,39 @@
 # Architecture
 
+## Presentation Scalability V2
+
+[Zoom and stack controls](presentation-scalability-v2.md) sit entirely in
+`ech_app`. `Overview` maps five automatic tiers onto three rendering paths.
+The camera projects a microhex in UI pixels. The density term uses the
+target region's cached occupation, independent of rendered counts. Each
+boundary has separate enter and exit thresholds. The wheel passes through
+map counters while panels, modals and captured gestures keep input priority.
+
+`MacroUnitCache` indexes current physical membership by stable ID and actual
+loaded region. It keeps distinct, mutually exclusive partitions at each
+command level. Local components use occupied cells and bounded proximity.
+An Army label derives from a real command chain and a regional Battalion
+count covers the whole side in that region. HQs remain separate. Movement,
+removals, visibility, map changes and effective command changes including
+expiry invalidate the relevant caches. Camera projection reads the published
+anchors. A selected parent still addresses its full effective roster.
+
+`MicroStackCache` supplies one face per faction and occupied hex. A viewport
+query feeds both rendering and hit rectangles. Small views use shared
+artwork. Dense tactical views use the UI renderer's textured quads and
+atlas. Formation widgets recycle vacated slots across adjacent tiers for a
+bounded interval. Retired slots immediately lose their pick identity and
+label obstacle. The stack browser binds up to six rows to live stable IDs
+and rechecks membership at release. Raw window edges preserve quick drag
+origins and distinguish completed double clicks. No presentation decision
+can grant authority, advance time, change OOB membership or write a save.
+
+`context_help` dispatches by typed button action, with dedicated providers
+for live values. Keyboard focus takes precedence over pointer hints. The
+overlay passes through input. `ECH_HELP_AUDIT=1` checks visible button
+registrations in opt-in runs. See [verification and measurements](presentation-scalability-v2-verification.md)
+for cache boundaries, the workload and the remaining costs.
+
 ## Player Command Authority V1
 
 The [current controls](player-command-authority-v1.md) distinguish direct

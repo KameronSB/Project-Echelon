@@ -13,7 +13,7 @@ use crate::{
     counter_style::{self, CounterAnchor, CounterContent, CounterSymbol, OPERATIONAL_SIZE},
     macro_units::{LocalFormationKey, LocalFormationPresence, MacroUnitCache},
     operational_ui::{InspectorFocus, InspectorState, LocalInspection},
-    overview::{Overview, RepresentationLevel},
+    overview::{Overview, RepresentationLevel, ZoomTier},
     selection::{
         CounterClick, CounterClickTarget, CounterClickTracker, MapSelection, SelectionContext,
     },
@@ -77,7 +77,38 @@ pub(crate) struct FormationCounterHover {
     pub(crate) summary: String,
 }
 
+/// Includes all variable content except the label stored at the start of
+/// Entry::summary. Movement can change the layout without changing the text.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Caption {
+    local: usize,
+    total: Option<usize>,
+    symbol: CounterSymbol,
+    echelon: Option<&'static str>,
+    label_len: usize,
+}
+impl Caption {
+    fn new(presence: &LocalFormationPresence) -> Self {
+        Self {
+            local: presence.units.len(),
+            total: presence.total_battalions,
+            symbol: if presence.profile_counts.len() == 1
+                && presence
+                    .profile_counts
+                    .contains_key(&CombatProfileId::InfantryBattalion)
+            {
+                CounterSymbol::Infantry
+            } else {
+                CounterSymbol::Mixed
+            },
+            echelon: presence.echelon,
+            label_len: presence.label.len(),
+        }
+    }
+}
+
 struct Entry {
+    caption: Caption,
     entity: Entity,
     slot: usize,
     count: usize,
@@ -88,10 +119,18 @@ struct FormationCounterPool {
     layer: Option<Entity>,
     generation: Option<u64>,
     entries: BTreeMap<LocalFormationKey, Entry>,
-    by_anchor: BTreeMap<ech_core::MicroHexCoord, Vec<LocalFormationKey>>,
+    spare: Vec<Entity>,
+    grace: u8,
+    tier: ZoomTier,
+    revision: u64,
     window: Option<(IVec2, IVec2)>,
     active: bool,
 }
+
+// A single reversal in the 20k wheel trace recreated 1,345 roots. Retain at
+// most one such viewport briefly across neighbouring tiers, never a roster.
+const MAX_SPARE: usize = 1536;
+const TIER_GRACE_FRAMES: u8 = 12;
 
 #[derive(Default)]
 struct FormationSelectedCounters {
@@ -99,30 +138,17 @@ struct FormationSelectedCounters {
     keys: BTreeMap<LocalFormationKey, Option<Color>>,
 }
 
-fn content(key: LocalFormationKey, presence: &LocalFormationPresence) -> CounterContent {
+fn content(key: LocalFormationKey, caption: Caption) -> CounterContent {
     CounterContent {
         faction: key.faction,
-        symbol: if presence.profile_counts.len() == 1
-            && presence
-                .profile_counts
-                .contains_key(&CombatProfileId::InfantryBattalion)
-        {
-            CounterSymbol::Infantry
-        } else {
-            CounterSymbol::Mixed
-        },
-        echelon: presence.echelon,
+        symbol: caption.symbol,
+        echelon: caption.echelon,
         count: format!(
             "{}/{}",
-            presence.units.len(),
-            presence
-                .total_battalions
-                .map_or_else(|| "?".into(), |n| n.to_string())
+            caption.local,
+            caption.total.map_or_else(|| "?".into(), |n| n.to_string())
         ),
-        activity: "",
-        supplement: String::new(),
-        bars: None,
-        selected: false,
+        ..default()
     }
 }
 
@@ -146,16 +172,33 @@ fn reconcile_counters(
             crate::units::micro_stacks::viewport_bounds(camera, transform, simulation.as_deref()?)
         })
         .flatten();
-    let changed = pool.generation != Some(cache.generation);
+    let tier = overview
+        .as_deref()
+        .map_or(ZoomTier::Regiment, Overview::tier);
+    let changed = pool.generation != Some(cache.generation) || pool.tier != tier;
+    if pool.tier != tier {
+        pool.grace = TIER_GRACE_FRAMES;
+    } else if pool.grace > 0 {
+        pool.grace -= 1;
+        if pool.grace == 0 {
+            for entity in pool.spare.drain(..) {
+                commands.entity(entity).despawn();
+            }
+        }
+    }
     if !changed && pool.window == window && pool.active == active {
         return;
     }
-    if changed {
-        pool.by_anchor.clear();
+    pool.tier = tier;
+    pool.revision = pool.revision.wrapping_add(1);
+    if changed && (diagnostics.enabled || overview.is_none()) {
         diagnostics.cached.clear();
-        for (&key, presence) in &cache.local_formations {
-            pool.by_anchor.entry(presence.anchor).or_default().push(key);
-            diagnostics.cached.extend(presence.units.iter().copied());
+        for (&(level, _), keys) in &cache.anchors {
+            if level == tier {
+                for presence in keys.iter().filter_map(|key| cache.local_presence(key)) {
+                    diagnostics.cached.extend(presence.units.iter().copied());
+                }
+            }
         }
     }
     pool.active = active;
@@ -166,7 +209,7 @@ fn reconcile_counters(
         let (min, max) = window.unwrap_or((IVec2::MIN, IVec2::MAX));
         let first = ech_core::MicroHexCoord::new(min.x, min.y);
         let last = ech_core::MicroHexCoord::new(max.x, max.y);
-        for (anchor, keys) in pool.by_anchor.range(first..=last) {
+        for ((_, anchor), keys) in cache.anchors.range((tier, first)..=(tier, last)) {
             if (min.y..=max.y).contains(&anchor.r()) {
                 for (slot, &key) in keys.iter().enumerate() {
                     needed.insert(key, (slot, keys.len()));
@@ -190,7 +233,8 @@ fn reconcile_counters(
             .id()
     });
     // Reuse vacated slots before allocating new children on a camera pan.
-    let mut spare = Vec::new();
+    let mut spare = std::mem::take(&mut pool.spare);
+    let already_hidden = spare.len();
     pool.entries.retain(|key, entry| {
         let keep = needed.contains_key(key);
         if !keep {
@@ -202,10 +246,19 @@ fn reconcile_counters(
         if !changed && pool.entries.contains_key(&key) {
             continue;
         }
-        let Some(presence) = cache.local_formations.get(&key) else {
+        let Some(presence) = cache.local_presence(&key) else {
             continue;
         };
-        let content = content(key, presence);
+        let caption = Caption::new(presence);
+        if let Some(entry) = pool.entries.get_mut(&key) {
+            entry.slot = slot;
+            entry.count = count;
+            if entry.caption == caption && entry.summary.starts_with(&presence.label) {
+                continue;
+            }
+            entry.caption = caption;
+        }
+        let content = content(key, caption);
         // The hover card displays at most three lines of 31 characters.
         let summary = if key.formation.is_some() {
             format!(
@@ -224,8 +277,6 @@ fn reconcile_counters(
             )
         };
         if let Some(entry) = pool.entries.get_mut(&key) {
-            entry.slot = slot;
-            entry.count = count;
             entry.summary = summary;
             if let Ok(mut current) = widgets.get_mut(entry.entity)
                 && !current.same_summary(&content)
@@ -250,6 +301,7 @@ fn reconcile_counters(
             pool.entries.insert(
                 key,
                 Entry {
+                    caption,
                     entity,
                     slot,
                     count,
@@ -258,9 +310,24 @@ fn reconcile_counters(
             );
         }
     }
-    for entity in spare {
-        commands.entity(entity).despawn();
+    let budget = if pool.grace > 0 { MAX_SPARE } else { 0 };
+    while spare.len() > budget {
+        if let Some(entity) = spare.pop() {
+            commands.entity(entity).despawn();
+        }
     }
+    for &entity in spare.iter().skip(already_hidden) {
+        // Remove both identity and obstacle before publishing the new hits.
+        commands
+            .entity(entity)
+            .remove::<(FormationCounter, crate::units::CounterLabelObstacle)>()
+            .insert(Visibility::Hidden);
+        commands
+            .entity(entity)
+            .entry::<Node>()
+            .and_modify(|mut node| node.display = Display::None);
+    }
+    pool.spare = spare;
 }
 
 #[derive(SystemParam)]
@@ -282,6 +349,7 @@ struct View<'w, 's> {
     time: Option<Res<'w, Time>>,
     scroll: Option<Res<'w, bevy::input::mouse::AccumulatedMouseScroll>>,
     motion: Option<Res<'w, crate::selection::CameraGestureMotion>>,
+    rapid: Option<Res<'w, crate::selection::RapidClick>>,
     frontline_capture: Option<Res<'w, crate::frontline::FrontLinePointerCapture>>,
 }
 
@@ -363,24 +431,25 @@ fn project_counters(
         ui.screen_to_ui(viewport.max).unwrap_or(ui.logical_size()),
     );
     if selected_cache.stamp.refresh(
-        view.cache.generation,
+        pool.revision,
         &view.selection,
         view.highlight.as_deref(),
         context.formations.as_deref(),
         &inspector,
     ) {
-        selected_cache.keys = view
-            .cache
-            .local_formations
-            .iter()
-            .filter_map(|(&key, presence)| {
+        selected_cache.keys = pool
+            .entries
+            .keys()
+            .filter_map(|&key| {
+                let presence = view.cache.local_presence(&key)?;
                 let local = inspector.focus() == InspectorFocus::Local
                     && inspector.local_inspection() == Some(LocalInspection::Formation(key));
                 let accent = if local
-                    || presence
-                        .units
-                        .iter()
-                        .any(|id| view.selection.units().contains(*id))
+                    || (!view.selection.units().is_empty()
+                        && presence
+                            .units
+                            .iter()
+                            .any(|id| view.selection.units().contains(*id)))
                 {
                     None
                 } else if let Some(id) = key.formation.filter(|id| {
@@ -391,7 +460,12 @@ fn project_counters(
                 }) {
                     Some(crate::military::accent(id))
                 } else {
-                    Some(view.highlight.as_deref()?.accent_for(&presence.units)?)
+                    Some(
+                        view.highlight
+                            .as_deref()
+                            .filter(|h| !h.units.is_empty())?
+                            .accent_for(&presence.units)?,
+                    )
                 };
                 Some((key, accent))
             })
@@ -411,7 +485,7 @@ fn project_counters(
             })
             .unwrap_or(viewport);
         for (rank, (&key, entry)) in pool.entries.iter().enumerate() {
-            let Some(presence) = view.cache.local_formations.get(&key) else {
+            let Some(presence) = view.cache.local_presence(&key) else {
                 continue;
             };
             let point = camera
@@ -489,6 +563,10 @@ fn project_counters(
         crate::selection::SelectionModifiers::from_keys(Some(&view.keyboard)),
         !context.terrain_drafting()
             && window.focused
+            && !view
+                .rapid
+                .as_deref()
+                .is_some_and(crate::selection::RapidClick::dragged)
             && view.motion.as_deref().is_none_or(|motion| !motion.moving)
             && !crate::selection::selection_cancel_key(&view.keyboard)
             && view
@@ -552,7 +630,7 @@ fn project_counters(
                 hovered == Some(key),
             )));
             if diagnostics.enabled
-                && let Some(presence) = view.cache.local_formations.get(&key)
+                && let Some(presence) = view.cache.local_presence(&key)
             {
                 diagnostics.published.extend(presence.units.iter().copied());
                 diagnostics.counters.push(PublishedFormationCounter {
@@ -608,10 +686,16 @@ mod tests {
             let mut cache = app.world_mut().resource_mut::<MacroUnitCache>();
             for n in 0..300 {
                 let key = LocalFormationKey {
+                    tier: ZoomTier::Regiment,
                     faction: ech_sim::FactionId::SideA,
                     formation: None,
                     component: UnitId::new(n),
                 };
+                cache
+                    .anchors
+                    .entry((key.tier, ech_core::MicroHexCoord::new(n as i32, 0)))
+                    .or_default()
+                    .insert(key);
                 cache.local_formations.insert(
                     key,
                     LocalFormationPresence {
@@ -643,7 +727,26 @@ mod tests {
                 .len(),
             300
         );
+        let (&changed, &entity) = before.first_key_value().unwrap();
+        let stable = *before.last_key_value().unwrap().0;
+        let old_text = app.world().resource::<FormationCounterPool>().entries[&stable]
+            .summary
+            .as_ptr();
+        {
+            let mut cache = app.world_mut().resource_mut::<MacroUnitCache>();
+            let row = cache.local_formations.get_mut(&changed).unwrap();
+            row.label = "Other".into();
+            row.total_battalions = Some(4);
+            cache.generation += 1;
+        }
         app.update();
+        let pool = app.world().resource::<FormationCounterPool>();
+        assert_eq!(old_text, pool.entries[&stable].summary.as_ptr());
+        assert!(pool.entries[&changed].summary.starts_with("Other"));
+        assert_eq!(
+            app.world().get::<CounterContent>(entity).unwrap().count,
+            "1/4"
+        );
         assert!(
             app.world()
                 .resource::<FormationCounterPool>()
@@ -651,5 +754,43 @@ mod tests {
                 .iter()
                 .all(|(k, e)| before.get(k) == Some(&e.entity))
         );
+        app.insert_resource(Overview::default());
+        app.update();
+        assert_eq!(
+            app.world().resource::<FormationCounterPool>().spare.len(),
+            300
+        );
+        assert!(app.world().get::<FormationCounter>(entity).is_none());
+        assert_eq!(
+            app.world().get::<Node>(entity).unwrap().display,
+            Display::None
+        );
+        assert_eq!(
+            app.world().get::<Visibility>(entity),
+            Some(&Visibility::Hidden)
+        );
+        app.world_mut().remove_resource::<Overview>();
+        app.update();
+        let pool = app.world().resource::<FormationCounterPool>();
+        assert!(pool.spare.is_empty());
+        let old: BTreeSet<_> = before.values().copied().collect();
+        assert_eq!(
+            pool.entries
+                .values()
+                .map(|entry| entry.entity)
+                .collect::<BTreeSet<_>>(),
+            old
+        );
+        app.insert_resource(Overview::default());
+        for _ in 0..=TIER_GRACE_FRAMES {
+            app.update();
+        }
+        assert!(
+            app.world()
+                .resource::<FormationCounterPool>()
+                .spare
+                .is_empty()
+        );
+        assert!(app.world().get_entity(entity).is_err());
     }
 }

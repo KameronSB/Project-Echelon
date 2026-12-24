@@ -429,6 +429,13 @@ pub(crate) fn access_point(
     world: &mut World,
     wanted: crate::counter_access::AccessAction,
 ) -> Option<Vec2> {
+    if let crate::counter_access::AccessAction::Open(key) = wanted {
+        return world
+            .resource::<crate::selection::CounterOverlapState>()
+            .published()
+            .find(|(candidate, _)| *candidate == key)
+            .map(|(_, rect)| rect.center());
+    }
     let scale =
         world.query::<&Window>().single(world).ok()?.scale_factor() * world.resource::<UiScale>().0;
     world

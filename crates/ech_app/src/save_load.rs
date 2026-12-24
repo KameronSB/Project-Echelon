@@ -27,6 +27,38 @@ const PAGE_SIZE: usize = 6;
 const MAX_NAME: usize = 48;
 
 pub(crate) struct SaveLoadPlugin;
+pub(crate) fn control_help(
+    target: &bevy::ecs::world::EntityRef,
+) -> Option<crate::context_help::Help> {
+    use crate::context_help::tip;
+    use Action::*;
+    let action = target.get::<Action>()?;
+    Some(tip(
+        match action {
+            Save => "Write a new saved game under the displayed name.",
+            Overwrite => {
+                "Replace the selected saved game. Choose Back to preserve the previous snapshot."
+            }
+            Select(_) => "Inspect the scenario, date and compatibility of this saved game.",
+            Load => {
+                "Load the selected game paused. Save unsaved progress before replacing the current session."
+            }
+            Previous | Next => "Browse another page of saved games.",
+            Back => "Return without confirming the pending file operation.",
+            Close => "Close the saved games panel and keep the current session.",
+        },
+        match action {
+            Previous | Next => {
+                "There are no more saves in this direction. Try the other page control."
+            }
+            Save => {
+                "Start a game and enter a valid save name. Wait for any current write to finish."
+            }
+            _ => "Select a compatible saved game and wait for file operations to finish.",
+        },
+    ))
+}
+
 impl Plugin for SaveLoadPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<SaveLoad>()

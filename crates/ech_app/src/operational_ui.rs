@@ -27,6 +27,144 @@ mod unit_inspector;
 
 pub(crate) struct OperationalUiPlugin;
 
+pub(crate) fn control_help(
+    target: &bevy::ecs::world::EntityRef,
+) -> Option<crate::context_help::Help> {
+    use crate::context_help::tip;
+    use dossier::{Element as E, IntelligenceControl as I, Page};
+    use local_inspector::Action as L;
+    use unit_inspector::Action as U;
+    if let Some(action) = target.get::<U>() {
+        return Some(tip(
+            match action {
+                U::Centre => "Centre the map on this unit. Its current orders continue.",
+                U::Zoom => {
+                    "Locate this unit at tactical zoom. Auto stays active if already selected."
+                }
+                U::Reveal => {
+                    "Reveal this entry in the order of battle, including the reporting chain."
+                }
+                U::Formation | U::Command => {
+                    "Inspect the current command responsible for this unit."
+                }
+                U::Orders => "Review this unit's existing orders, movement and contact status.",
+                U::Details => "Inspect this unit's strength, organisation and current duties.",
+                U::BackLocal => "Return to the local stack containing this physical unit.",
+            },
+            match action {
+                U::BackLocal => "Open a local stack before inspecting one of its members.",
+                U::Formation | U::Command => {
+                    "This unit needs a current reporting command. Check its OOB entry."
+                }
+                _ => "Select a visible unit that is still on the map.",
+            },
+        ));
+    }
+    if let Some(action) = target.get::<L>() {
+        return Some(tip(
+            match action {
+                L::Previous | L::Next => {
+                    "Browse another page without changing the current selection."
+                }
+                L::Members => {
+                    "List the individual units physically present here. HQs count separately."
+                }
+                L::Formations => {
+                    "Group local members by effective command. A fraction shows local versus total on-map Battalions."
+                }
+                L::Overlaps | L::Overlap(_) => {
+                    "Choose among overlapping locations. A location is separate from a command roster."
+                }
+                L::SelectLocal => {
+                    "Select the physical units at this location. Other members of their commands stay unselected."
+                }
+                L::Centre => "Centre the map on this location without moving any unit.",
+                L::Zoom => "Zoom to the local counters and inspect their exact positions.",
+                L::Unit(_) => {
+                    "Select this physical unit. Ctrl-click toggles membership in the selection."
+                }
+                L::Local(_) => "Inspect only the members present at this location.",
+                L::Whole(_) => {
+                    "Select the entire effective command, including members outside this area."
+                }
+                L::None => return None,
+            },
+            match action {
+                L::Previous | L::Next => "At the edge of the list. Use the other page control.",
+                L::Whole(_) => "Select a local group with a known, available command.",
+                _ => "Choose a populated location with visible units.",
+            },
+        ));
+    }
+    if let Some(control) = target.get::<I>() {
+        return Some(tip(
+            match control {
+                I::Open => "Review this commander's decisions, permissions and pending proposals.",
+                I::Up | I::Down => "Scroll through the inspection panel.",
+                I::Mode(_) => {
+                    "Set this command's policy. Assisted needs approval. Delegated also needs the appropriate permissions."
+                }
+                I::Permissions => "Review what this commander may do without requesting approval.",
+                I::Manage => "Manage this commander's decision policy and permissions.",
+                I::Suspend => {
+                    "Suspend local delegation while keeping the current command hierarchy."
+                }
+                I::Resume => {
+                    "Restore the commander's suspended policy. Manual unit holds remain in effect."
+                }
+                I::Reserves => "Inspect the operational reserve and who can commit it.",
+                I::Requests => "See proposed decisions awaiting a response.",
+                I::Approve => {
+                    "Authorise the specific displayed request. It will be checked again before execution."
+                }
+                I::Dismiss => "Dismiss this proposal without approving its suggested action.",
+                I::Staff => "Inspect the commander's retained assessment of this command.",
+            },
+            match control {
+                I::Up | I::Down => {
+                    "The panel has reached its limit. Scroll in the opposite direction."
+                }
+                I::Approve | I::Dismiss => "Select a current request awaiting your decision.",
+                _ => {
+                    "Select a command you control with an eligible commander and an assigned operation."
+                }
+            },
+        ));
+    }
+    Some(tip(
+        match target.get::<E>()? {
+            E::Tab(page) => match page {
+                Page::Overview => {
+                    "Summarise the selected command's current strength, readiness and duties."
+                }
+                Page::Operations => "Inspect active operations, assigned sectors and commitments.",
+                Page::Personnel => {
+                    "Inspect establishment, shortages and personnel in this command."
+                }
+                Page::Logistics => "Review current stock and supply access for this command.",
+                Page::Command => {
+                    "Inspect effective reporting lines and delegated responsibilities."
+                }
+                Page::Advanced => "Read additional command and readiness diagnostics.",
+                Page::Intelligence => "Inspect this commander's permissions and pending decisions.",
+            },
+            E::OperationLink(_) => "Follow this operation to its responsible command or objective.",
+            E::Directive(_) => {
+                "Review the displayed directive and its effect on the assigned subordinates."
+            }
+            E::ResponsibilityPage(_) => "Browse the command's other responsibilities.",
+            E::Focus(_) => "Focus this assigned sector on the map without changing its orders.",
+            E::InspectCorps(_) => "Inspect the Corps responsible for this sector.",
+            E::ReviewMission(_) => {
+                "Review this formation's mission and proposed change before confirming."
+            }
+            E::Primary => "Open the selection's indicated command or operation for review.",
+            _ => return None,
+        },
+        "Select a friendly command with a current assignment for this panel.",
+    ))
+}
+
 impl Plugin for OperationalUiPlugin {
     fn build(&self, app: &mut App) {
         app.init_session_resource::<FormationSelection>()

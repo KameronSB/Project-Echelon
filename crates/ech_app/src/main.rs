@@ -6,6 +6,7 @@ mod combat;
 mod command_cards;
 mod command_lines;
 mod command_tray;
+mod context_help;
 mod control_presentation;
 mod counter_access;
 mod counter_style;
@@ -36,6 +37,10 @@ mod personnel_ui;
 mod picking;
 mod playable_encounter;
 mod playable_encounter_probe;
+#[cfg(debug_assertions)]
+mod presentation_probe;
+#[cfg(test)]
+mod presentation_regression;
 mod product;
 mod reachability;
 mod readiness;
@@ -90,7 +95,12 @@ fn main() {
         .add_plugins(supply_probe::SupplyProbePlugin)
         .add_plugins(supply_view::SupplyViewPlugin)
         .add_plugins(supply_view::SupplyViewProbePlugin)
-        .add_plugins(ui_button::UiButtonAccessibilityPlugin)
+        .add_plugins((
+            ui_button::UiButtonAccessibilityPlugin,
+            context_help::HelpPlugin,
+            #[cfg(debug_assertions)]
+            presentation_probe::ZoomProbe,
+        ))
         .add_plugins((
             simulation::SimulationPlugin,
             ui_theme::OperationalUiThemePlugin,

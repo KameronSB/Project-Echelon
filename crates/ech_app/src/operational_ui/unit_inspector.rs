@@ -1038,15 +1038,13 @@ pub(super) fn interact(
                 });
                 if *action == Action::Zoom && camera.0.is_some() {
                     if let Some(overview) = overview.as_deref_mut() {
-                        overview.force_micro();
+                        overview.zoom_micro();
                     }
                     if let Some(settings) = settings.as_deref()
                         && let Ok(mut projection) = cameras.single_mut()
                         && let Projection::Orthographic(ortho) = &mut *projection
                     {
-                        ortho.scale = settings
-                            .default_zoom_scale
-                            .clamp(settings.minimum_zoom_scale, settings.maximum_zoom_scale);
+                        ortho.scale = settings.minimum_zoom_scale;
                     }
                 }
             }
@@ -1434,7 +1432,7 @@ mod tests {
             app.world()
                 .resource::<crate::overview::Overview>()
                 .view_override,
-            crate::overview::ViewOverride::Micro
+            crate::overview::ViewOverride::Auto
         );
         assert!(
             app.world()

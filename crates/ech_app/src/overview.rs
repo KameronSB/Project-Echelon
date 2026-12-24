@@ -24,10 +24,42 @@ pub(crate) enum ViewOverride {
     Micro,
 }
 
-const ENTER_OVERVIEW_PIXELS: f32 = 36.0;
-const EXIT_OVERVIEW_PIXELS: f32 = 44.0;
-const ENTER_FORMATIONS_PIXELS: f32 = 72.0;
-const EXIT_FORMATIONS_PIXELS: f32 = 88.0;
+/// Effective command grouping, independent of the three drawing layers.
+#[derive(Clone, Copy, Debug, Default, Eq, Ord, PartialEq, PartialOrd)]
+pub(crate) enum ZoomTier {
+    #[default]
+    Tactical,
+    Regiment,
+    Division,
+    Corps,
+    Regional,
+}
+
+impl ZoomTier {
+    /// Each boundary is wider than the density adjustment. A pan or one
+    /// extra stack cannot repeatedly flip between levels at a fixed scale.
+    fn auto(self, pixels: f32) -> Self {
+        use ZoomTier::*;
+        const BANDS: [(ZoomTier, ZoomTier, f32, f32); 4] = [
+            (Tactical, Regiment, 72., 84.),
+            (Regiment, Division, 53., 60.),
+            (Division, Corps, 36., 41.),
+            (Corps, Regional, 23., 27.),
+        ];
+        let mut tier = self;
+        for (near, far, enter, _) in BANDS {
+            if tier == near && pixels <= enter {
+                tier = far;
+            }
+        }
+        for (near, far, _, exit) in BANDS.into_iter().rev() {
+            if tier == far && pixels >= exit {
+                tier = near;
+            }
+        }
+        tier
+    }
+}
 
 #[derive(Resource, Default)]
 pub(crate) struct Overview {
@@ -35,6 +67,7 @@ pub(crate) struct Overview {
     pub(crate) enabled: bool,
     pub(crate) level: RepresentationLevel,
     pub(crate) terrain_only: bool,
+    pub(crate) zoom_tier: ZoomTier,
     pub(crate) view_override: ViewOverride,
 }
 impl Overview {
@@ -57,11 +90,36 @@ impl Overview {
         self.level == RepresentationLevel::Formations
     }
 
+    pub(crate) fn tier(&self) -> ZoomTier {
+        self.zoom_tier
+    }
+
+    pub(crate) fn shows_physical_hqs(&self) -> bool {
+        !self.enabled
+    }
+
+    /// At higher operational tiers keep occupied HQ-only locations discoverable
+    /// without adding a second face for every mixed Battalion/HQ location.
+    pub(crate) fn only_isolated_hqs(&self) -> bool {
+        matches!(self.tier(), ZoomTier::Division | ZoomTier::Corps)
+    }
+
+    /// An explicit zoom request must leave automatic wheel transitions available.
+    pub(crate) fn zoom_micro(&mut self) {
+        if self.view_override == ViewOverride::Auto {
+            self.resolve(Some(f32::MAX));
+        } else {
+            self.force_micro();
+        }
+    }
+
     pub(crate) fn label(&self) -> &'static str {
-        match (self.view_override, self.level) {
-            (ViewOverride::Auto, RepresentationLevel::Tactical) => "Auto - Tactical",
-            (ViewOverride::Auto, RepresentationLevel::Formations) => "Auto - Formations",
-            (ViewOverride::Auto, RepresentationLevel::Macro) => "Auto - Macro totals",
+        match (self.view_override, self.tier()) {
+            (ViewOverride::Auto, ZoomTier::Tactical) => "Auto - Tactical",
+            (ViewOverride::Auto, ZoomTier::Regiment) => "Auto - Regiment",
+            (ViewOverride::Auto, ZoomTier::Division) => "Auto - Division",
+            (ViewOverride::Auto, ZoomTier::Corps) => "Auto - Corps",
+            (ViewOverride::Auto, ZoomTier::Regional) => "Auto - Regional",
             (ViewOverride::Macro, _) => "Macro totals",
             (ViewOverride::Formations, _) => "Formations",
             (ViewOverride::Micro, _) => "Tactical",
@@ -69,35 +127,20 @@ impl Overview {
     }
 
     fn resolve(&mut self, projected_hex_size: Option<f32>) {
-        self.level = match self.view_override {
-            ViewOverride::Macro => RepresentationLevel::Macro,
-            ViewOverride::Formations => RepresentationLevel::Formations,
-            ViewOverride::Micro => RepresentationLevel::Tactical,
+        self.zoom_tier = match self.view_override {
+            ViewOverride::Macro => ZoomTier::Regional,
+            ViewOverride::Formations => ZoomTier::Regiment,
+            ViewOverride::Micro => ZoomTier::Tactical,
             ViewOverride::Auto => projected_hex_size
                 .filter(|size| size.is_finite() && *size > 0.0)
-                .map_or(self.level, |size| match self.level {
-                    RepresentationLevel::Tactical if size <= ENTER_OVERVIEW_PIXELS => {
-                        RepresentationLevel::Macro
-                    }
-                    RepresentationLevel::Tactical if size <= ENTER_FORMATIONS_PIXELS => {
-                        RepresentationLevel::Formations
-                    }
-                    RepresentationLevel::Tactical => RepresentationLevel::Tactical,
-                    RepresentationLevel::Formations if size <= ENTER_OVERVIEW_PIXELS => {
-                        RepresentationLevel::Macro
-                    }
-                    RepresentationLevel::Formations if size >= EXIT_FORMATIONS_PIXELS => {
-                        RepresentationLevel::Tactical
-                    }
-                    RepresentationLevel::Formations => RepresentationLevel::Formations,
-                    RepresentationLevel::Macro if size >= EXIT_FORMATIONS_PIXELS => {
-                        RepresentationLevel::Tactical
-                    }
-                    RepresentationLevel::Macro if size >= EXIT_OVERVIEW_PIXELS => {
-                        RepresentationLevel::Formations
-                    }
-                    RepresentationLevel::Macro => RepresentationLevel::Macro,
-                }),
+                .map_or(self.zoom_tier, |pixels| self.zoom_tier.auto(pixels)),
+        };
+        self.level = match self.zoom_tier {
+            ZoomTier::Tactical => RepresentationLevel::Tactical,
+            ZoomTier::Regiment | ZoomTier::Division | ZoomTier::Corps => {
+                RepresentationLevel::Formations
+            }
+            ZoomTier::Regional => RepresentationLevel::Macro,
         };
         self.enabled = self.level == RepresentationLevel::Macro;
     }
@@ -292,29 +335,51 @@ fn setup(
 fn update(
     mut overview: ResMut<Overview>,
     mut boundaries: Query<&mut Visibility, With<MacroBoundary>>,
-    cameras: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
+    cameras: Query<
+        (
+            &Camera,
+            &GlobalTransform,
+            Option<&crate::camera::OperationalCamera>,
+        ),
+        With<Camera3d>,
+    >,
+    cache: Option<Res<crate::macro_units::MacroUnitCache>>,
     ui_scale: Option<Res<bevy::ui::UiScale>>,
 ) {
-    let size = cameras.single().ok().and_then(|(camera, transform)| {
-        // A camera-relative anchor stays inside the clip range after long pans.
-        // Orthographic projected size is independent of this sample position.
-        let anchor = transform.translation() + transform.forward() * 10.0;
-        let origin = camera.world_to_viewport(transform, anchor).ok()?;
-        let diameter = [Vec3::X, Vec3::Z]
-            .into_iter()
-            .filter_map(|axis| {
-                camera
-                    .world_to_viewport(transform, anchor + axis * crate::map_layout::HEX_SIDE * 2.0)
-                    .ok()
-                    .map(|edge| edge.distance(origin))
-            })
-            .fold(0.0_f32, f32::max);
-        Some(diameter / ui_scale.as_deref().map_or(1.0, |scale| scale.0))
-    });
-    let before = overview.level;
+    let size = cameras
+        .single()
+        .ok()
+        .and_then(|(camera, transform, controller)| {
+            // A camera-relative anchor stays inside the clip range after long pans.
+            // Orthographic projected size is independent of this sample position.
+            let anchor = transform.translation() + transform.forward() * 10.0;
+            let origin = camera.world_to_viewport(transform, anchor).ok()?;
+            let diameter = [Vec3::X, Vec3::Z]
+                .into_iter()
+                .filter_map(|axis| {
+                    camera
+                        .world_to_viewport(
+                            transform,
+                            anchor + axis * crate::map_layout::HEX_SIDE * 2.0,
+                        )
+                        .ok()
+                        .map(|edge| edge.distance(origin))
+                })
+                .fold(0.0_f32, f32::max);
+            // Cached regional density near the camera is independent of the
+            // chosen tier. Never feed rendered face counts back into the policy.
+            let pressure = controller
+                .zip(cache.as_deref())
+                .map_or(0., |(camera, cache)| cache.density_at(camera.target_xz()));
+            Some(
+                diameter * (1. - 0.08 * pressure)
+                    / ui_scale.as_deref().map_or(1.0, |scale| scale.0),
+            )
+        });
+    let before = overview.tier();
     // Do not mark this resource changed every idle frame.
     overview.bypass_change_detection().resolve(size);
-    if before != overview.level {
+    if before != overview.tier() {
         overview.set_changed();
     }
     for mut v in &mut boundaries {
@@ -351,21 +416,34 @@ mod tests {
     use super::*;
 
     #[test]
-    fn overview_two_transition_hysteresis_and_manual_overrides() {
+    fn overview_hierarchical_zoom_hysteresis_and_manual_overrides() {
+        use ZoomTier::*;
         let mut view = Overview::default();
         for (size, expected) in [
-            (100., RepresentationLevel::Tactical),
-            (72., RepresentationLevel::Formations),
-            (80., RepresentationLevel::Formations),
-            (36., RepresentationLevel::Macro),
-            (43.99, RepresentationLevel::Macro),
-            (44., RepresentationLevel::Formations),
-            (73., RepresentationLevel::Formations),
-            (88., RepresentationLevel::Tactical),
+            (100., Tactical),
+            (72., Regiment),
+            (80., Regiment),
+            (53., Division),
+            (59., Division),
+            (36., Corps),
+            (40., Corps),
+            (23., Regional),
+            (26., Regional),
+            (27., Corps),
+            (41., Division),
+            (60., Regiment),
+            (84., Tactical),
+            (5., Regional),
+            (150., Tactical),
         ] {
             view.resolve(Some(size));
-            assert_eq!(view.level, expected);
-            assert_eq!(view.enabled, expected == RepresentationLevel::Macro);
+            assert_eq!(view.tier(), expected);
+            assert_eq!(view.shows_physical_hqs(), expected != Regional);
+            assert_eq!(
+                view.only_isolated_hqs(),
+                matches!(expected, Division | Corps)
+            );
+            assert_eq!(view.enabled, expected == Regional);
         }
         view.toggle();
         view.resolve(Some(100.));
@@ -382,6 +460,51 @@ mod tests {
         assert_eq!(view.view_override, ViewOverride::Auto);
         view.force_micro();
         assert_eq!(view.level, RepresentationLevel::Tactical);
+    }
+
+    #[test]
+    fn overview_wheel_detents_reach_every_tier_in_both_directions() {
+        use ZoomTier::*;
+        let settings = crate::camera::OperationalCameraSettings::default();
+        for (height, ui) in [(720., 1.25), (1080., 1.), (1440., 1.25), (2160., 1.)] {
+            for density in [1., 0.92] {
+                let mut view = Overview::default();
+                let mut scale = settings.minimum_zoom_scale;
+                let mut visited = Vec::new();
+                for direction in [1., -1.] {
+                    for _ in 0..40 {
+                        let diameter = height * 2. / (settings.viewport_height * scale * ui);
+                        view.resolve(Some(diameter * density));
+                        if visited.last() != Some(&view.tier()) {
+                            visited.push(view.tier());
+                        }
+                        scale = (scale * (direction * settings.mouse_wheel_line_sensitivity).exp())
+                            .clamp(settings.minimum_zoom_scale, 5.);
+                    }
+                }
+                assert_eq!(
+                    visited,
+                    [
+                        Tactical, Regiment, Division, Corps, Regional, Corps, Division, Regiment,
+                        Tactical
+                    ]
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn overview_zoom_micro_preserves_auto_and_explicit_overrides() {
+        let mut view = Overview::default();
+        view.resolve(Some(10.));
+        view.zoom_micro();
+        assert_eq!(view.view_override, ViewOverride::Auto);
+        assert_eq!(view.tier(), ZoomTier::Tactical);
+        view.resolve(Some(10.));
+        assert_eq!(view.tier(), ZoomTier::Regional);
+        view.toggle();
+        view.zoom_micro();
+        assert_eq!(view.view_override, ViewOverride::Micro);
     }
 
     #[test]
@@ -403,9 +526,9 @@ mod tests {
             view.resolve(Some(100.));
             assert_eq!(view.label(), "Auto - Tactical");
             view.resolve(Some(40.));
-            assert_eq!(view.label(), "Auto - Formations");
+            assert_eq!(view.label(), "Auto - Division");
             view.resolve(Some(10.));
-            assert_eq!(view.label(), "Auto - Macro totals");
+            assert_eq!(view.label(), "Auto - Regional");
         }
         view.toggle();
         assert_eq!(view.label(), "Macro totals");

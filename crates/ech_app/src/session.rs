@@ -930,7 +930,8 @@ fn clear_battle(world: &mut World) {
             Without<Window>,
             Without<Persistent>,
             Without<ChildOf>,
-            Or<(With<Node>, With<Transform>)>,
+            // Dormant pin identities have no transform until first selection.
+            Or<(With<Node>, With<Transform>, With<crate::units::UnitMarker>)>,
         )>()
         .iter(world)
         .collect::<Vec<_>>();
@@ -1362,7 +1363,6 @@ fn focus_march_review(
             | Opening::V12Broad
             | Opening::V12Penetrate
             | Opening::V12Review
-            | Opening::V12Loan
             | Opening::V12Transfer
             | Opening::TacticalRegiment
             | Opening::TacticalBrigade
@@ -1456,6 +1456,7 @@ fn focus_march_review(
         && let Projection::Orthographic(projection) = &mut *camera
     {
         projection.scale = match review {
+            Opening::V12Loan => 0.4,
             ech_sim::MarchReview::Headquarters => 0.91,
             ech_sim::MarchReview::Obstacle
             | Opening::HoldFront
@@ -1469,7 +1470,6 @@ fn focus_march_review(
             | Opening::V12Broad
             | Opening::V12Penetrate
             | Opening::V12Review
-            | Opening::V12Loan
             | Opening::V12Transfer
             | Opening::TacticalPiacenza => 0.76,
             _ => 0.54,
@@ -3523,8 +3523,13 @@ mod tests {
                 .resource_mut::<SimulationResource>()
                 .advance_one_tick();
             let entity = app.world_mut().spawn(Transform::default()).id();
+            let dormant = app
+                .world_mut()
+                .spawn(crate::units::UnitMarker(ech_sim::UnitId::new(1001)))
+                .id();
             clear_battle(app.world_mut());
             assert!(app.world().get_entity(entity).is_err());
+            assert!(app.world().get_entity(dormant).is_err());
             assert_eq!(app.world().resource::<Sentinel>().0, 0);
             assert!(
                 app.world()

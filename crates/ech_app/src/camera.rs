@@ -52,6 +52,7 @@ impl CameraPointerBlockers<'_> {
         ui: crate::ui_theme::UiScaleContext,
         camera: &Camera,
         camera_transform: &GlobalTransform,
+        wheel_only: bool,
     ) -> bool {
         let current_stack = self
             .selection
@@ -90,7 +91,7 @@ impl CameraPointerBlockers<'_> {
                 });
         self.shared
             .as_deref()
-            .is_some_and(crate::ui_theme::UiInputCapture::blocks_map_pointer)
+            .is_some_and(|capture| if wheel_only {capture.blocks_wheel()} else {capture.blocks_map_pointer()})
             || current_stack
             || current_combat
             || self.hud.as_deref().map_or_else(
@@ -198,7 +199,7 @@ impl Default for OperationalCameraSettings {
             minimum_pitch: 25.0_f32.to_radians(),
             maximum_pitch: 75.0_f32.to_radians(),
             default_zoom_scale: 1.0,
-            minimum_zoom_scale: 0.3,
+            minimum_zoom_scale: 0.16,
             maximum_zoom_scale: 2.5,
             keyboard_pan_speed: 14.0,
             keyboard_pan_response: 12.0,
@@ -287,6 +288,10 @@ pub(crate) struct OperationalCamera {
 }
 
 impl OperationalCamera {
+    pub(crate) fn target_xz(&self) -> Vec2 {
+        self.target.xz()
+    }
+
     pub(crate) fn diagnostic_pitch_degrees(&self) -> i32 {
         camera_pitch_degrees(self.pitch)
     }
@@ -498,6 +503,7 @@ fn update_operational_camera(
                     ),
                     camera,
                     &GlobalTransform::from(*transform),
+                    !mouse_buttons.pressed(MouseButton::Middle),
                 )
             });
 
@@ -1516,6 +1522,97 @@ mod tests {
                 .resource::<crate::simulation::CommandQueue>()
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn overview_wheel_over_a_counter_zooms_but_a_panel_above_it_blocks() {
+        use crate::ui_theme::{UiInputCapture, UiPointerSurface, route_ui_input};
+        let settings = OperationalCameraSettings::default();
+        let initial = settings.initial_state();
+        let mut app = App::new();
+        app.insert_resource(settings.clone())
+            .init_resource::<Time>()
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<ButtonInput<MouseButton>>()
+            .init_resource::<AccumulatedMouseMotion>()
+            .init_resource::<AccumulatedMouseScroll>()
+            .init_resource::<UiInputCapture>()
+            .add_systems(PreUpdate, route_ui_input)
+            .add_systems(Update, update_operational_camera);
+        let mut window = Window::default();
+        window.resolution.set(1920., 1080.);
+        window.set_cursor_position(Some(Vec2::new(600., 500.)));
+        app.world_mut().spawn((window, bevy::window::PrimaryWindow));
+        let camera = app
+            .world_mut()
+            .spawn((
+                Camera3d::default(),
+                Projection::from(OrthographicProjection::default_3d()),
+                camera_transform(initial, &settings),
+                initial,
+            ))
+            .id();
+        let face = || {
+            (
+                Node::default(),
+                ComputedNode {
+                    size: Vec2::new(70., 50.),
+                    ..default()
+                },
+                UiGlobalTransform::from_xy(600., 500.),
+                InheritedVisibility::VISIBLE,
+                Visibility::Visible,
+                UiPointerSurface,
+            )
+        };
+        app.world_mut()
+            .spawn((face(), crate::units::CounterIdentityLabel(0)));
+        let read_scale = |world: &World| {
+            let Projection::Orthographic(projection) = world.get::<Projection>(camera).unwrap()
+            else {
+                panic!("orthographic controller");
+            };
+            projection.scale
+        };
+        app.world_mut()
+            .resource_mut::<AccumulatedMouseScroll>()
+            .delta
+            .y = -1.;
+        let before = read_scale(app.world());
+        app.update();
+        let after = read_scale(app.world());
+        assert!(after > before);
+        assert!(
+            app.world()
+                .resource::<UiInputCapture>()
+                .blocks_map_pointer()
+        );
+        app.world_mut()
+            .resource_mut::<AccumulatedMouseScroll>()
+            .delta
+            .y = 0.;
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .press(MouseButton::Middle);
+        app.world_mut()
+            .resource_mut::<AccumulatedMouseMotion>()
+            .delta = Vec2::new(4., 2.);
+        let position = app.world().get::<OperationalCamera>(camera).unwrap().target;
+        app.update();
+        assert_ne!(
+            app.world().get::<OperationalCamera>(camera).unwrap().target,
+            position
+        );
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .reset_all();
+        app.world_mut()
+            .resource_mut::<AccumulatedMouseScroll>()
+            .delta
+            .y = 1.;
+        app.world_mut().spawn(face());
+        app.update();
+        assert_eq!(read_scale(app.world()), after);
     }
 
     #[test]

@@ -16,8 +16,9 @@ use responsibility::{Focus, FocusButton, InspectCorps};
 pub(crate) use responsibility::{Target, component_name, priority};
 #[cfg(test)]
 mod tests;
+pub(crate) use intelligence::Control as IntelligenceControl;
 #[cfg(debug_assertions)]
-pub(crate) use intelligence::{Control as IntelligenceControl, intelligence_button};
+pub(crate) use intelligence::intelligence_button;
 use model::Sheet;
 pub(super) use model::Stocks;
 pub(super) use model::delegated_rows;

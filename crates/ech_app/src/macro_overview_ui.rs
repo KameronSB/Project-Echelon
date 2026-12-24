@@ -25,13 +25,12 @@ impl Plugin for MacroOverviewUiPlugin {
             .init_session_resource::<MacroCounterDiagnostics>()
             .add_session_systems(
                 Update,
-                (crate::macro_units::update_macro_cache, reconcile_counters)
-                    .chain()
-                    .after(crate::clock::AuthoritativeTick),
+                crate::macro_units::update_macro_cache.after(crate::clock::AuthoritativeTick),
             )
             .add_session_systems(
                 PostUpdate,
-                project_counters
+                (reconcile_counters, project_counters)
+                    .chain()
                     .after(bevy::camera::CameraUpdateSystems)
                     .after(bevy::transform::TransformSystems::Propagate)
                     .after(crate::overview::OverviewResolved)
@@ -72,7 +71,34 @@ pub(crate) struct MacroCounterHover {
     pub(crate) summary: String,
 }
 
+/// Only the facts printed on a badge and its hover card. Moving within a
+/// region or exchanging two equivalent occupants does not change its text.
+struct Caption {
+    battalions: usize,
+    headquarters: usize,
+    profiles: BTreeMap<ech_sim::CombatProfileId, usize>,
+    command: Option<(ech_sim::FormationId, RegionalCommand)>,
+}
+impl Caption {
+    fn new(summary: &MacroSummary) -> Self {
+        Self {
+            battalions: summary.battalions,
+            headquarters: summary.headquarters,
+            profiles: summary.profile_counts.clone(),
+            command: leading_command(summary).map(|(id, c)| (id, c.clone())),
+        }
+    }
+
+    fn matches(&self, summary: &MacroSummary) -> bool {
+        self.battalions == summary.battalions
+            && self.headquarters == summary.headquarters
+            && self.profiles == summary.profile_counts
+            && self.command.as_ref().map(|(id, c)| (*id, c)) == leading_command(summary)
+    }
+}
+
 struct RetainedCounter {
+    caption: Caption,
     entity: Entity,
     summary: String,
     slot: FactionSlot,
@@ -93,6 +119,46 @@ pub(crate) struct MacroCounterDiagnostics {
     projection: Vec<(MacroKey, Region, bool)>,
     pub(crate) overlapping_pairs: usize,
     pub(crate) completely_covered: Vec<MacroKey>,
+    by_top: Vec<(usize, f32)>,
+    covering: Vec<Region>,
+}
+
+impl MacroCounterDiagnostics {
+    /// Sweep in screen Y. The prefix maximum bottom edge bounds the earliest
+    /// possible overlap even for shifted or variable-height counters. Retain
+    /// the original paint order when breaking ties and publishing results.
+    fn update_overlap(&mut self) {
+        self.visible = self.projection.len();
+        self.overlapping_pairs = 0;
+        self.completely_covered.clear();
+        self.by_top.clear();
+        self.by_top.extend((0..self.visible).map(|i| (i, 0.)));
+        let faces = &self.projection;
+        self.by_top
+            .sort_unstable_by(|a, b| faces[a.0].1.min.y.total_cmp(&faces[b.0].1.min.y));
+        let mut bottom = f32::NEG_INFINITY;
+        for (i, prefix) in &mut self.by_top {
+            bottom = bottom.max(faces[*i].1.max.y);
+            *prefix = bottom;
+        }
+        for (i, &(key, rect, selected)) in faces.iter().enumerate() {
+            let first = self.by_top.partition_point(|&(_, max)| max <= rect.min.y);
+            self.covering.clear();
+            for &(j, _) in &self.by_top[first..] {
+                let (_, other, above) = faces[j];
+                if other.min.y >= rect.max.y {
+                    break;
+                }
+                if (above, j) > (selected, i) && rect.overlaps(other) {
+                    self.covering.push(other);
+                }
+            }
+            self.overlapping_pairs += self.covering.len();
+            if !self.covering.is_empty() && completely_covered(rect, &self.covering) {
+                self.completely_covered.push(key);
+            }
+        }
+    }
 }
 
 /// Source changes reconcile keys. Camera movement only projects these widgets.
@@ -177,11 +243,12 @@ fn total_summary(key: MacroKey, summary: &MacroSummary) -> String {
             format!("Other forces · {others} BN · Inspect")
         };
         return format!(
-            "{} · {} BN · {} HQ\n{} BN · {}\n{suffix}",
+            "{} · {} BN · {} HQ\n{}/{} BN · {}\n{suffix}",
             key.faction,
             summary.battalions,
             summary.headquarters,
             command.battalions,
+            command.total_battalions,
             command_label(key, command),
         );
     }
@@ -209,10 +276,16 @@ fn selected_total(
     (inspector.focus() == InspectorFocus::Local
         && inspector.local_inspection() == Some(LocalInspection::Macro(key)))
         || summary.is_some_and(|summary| {
-            selection
-                .units()
-                .iter()
-                .any(|id| summary.units.binary_search(&id).is_ok())
+            // Both lists use stable sorted IDs. A large box selection should
+            // not be traversed in full once per region.
+            let selected = selection.units();
+            if selected.len() <= summary.units.len() {
+                selected
+                    .iter()
+                    .any(|id| summary.units.binary_search(&id).is_ok())
+            } else {
+                summary.units.iter().any(|&id| selected.contains(id))
+            }
         })
 }
 
@@ -269,8 +342,11 @@ fn reconcile_counters(
     cache: Res<MacroUnitCache>,
     mut pool: ResMut<MacroCounterPool>,
     mut contents: Query<&mut CounterContent, With<MacroCounter>>,
+    overview: Option<Res<Overview>>,
 ) {
-    if pool.generation == Some(cache.generation) {
+    // The source cache stays current for the inspector. A hidden layer
+    // needs neither its first allocation nor repeated text reconciliation.
+    if overview.is_some_and(|view| !view.enabled) || pool.generation == Some(cache.generation) {
         return;
     }
     let layer = *pool.layer.get_or_insert_with(|| {
@@ -299,20 +375,23 @@ fn reconcile_counters(
             commands.entity(old.entity).despawn();
         }
     }
-    let mut faction_keys = BTreeMap::<_, Vec<_>>::new();
-    for key in cache.summaries.keys() {
-        faction_keys.entry(key.macro_id).or_default().push(*key);
-    }
     for (&key, summary) in &cache.summaries {
-        let keys = &faction_keys[&key.macro_id];
+        let paired = cache.summaries.contains_key(&MacroKey {
+            faction: key.faction.opposite(),
+            ..key
+        });
         let slot = FactionSlot {
-            rank: keys.binary_search(&key).unwrap_or(0),
-            count: keys.len(),
+            rank: usize::from(paired && key.faction > key.faction.opposite()),
+            count: 1 + usize::from(paired),
         };
-        let content = total_content(key, summary);
-        let text = total_summary(key, summary);
         if let Some(entry) = pool.entries.get_mut(&key) {
             entry.slot = slot;
+            if entry.caption.matches(summary) {
+                continue;
+            }
+            entry.caption = Caption::new(summary);
+            let content = total_content(key, summary);
+            let text = total_summary(key, summary);
             if let Ok(mut current) = contents.get_mut(entry.entity)
                 && !current.same_summary(&content)
             {
@@ -324,6 +403,8 @@ fn reconcile_counters(
                 entry.summary = text;
             }
         } else {
+            let content = total_content(key, summary);
+            let text = total_summary(key, summary);
             let entity = counter_style::spawn_counter(&mut commands, FORCE_TOTAL_SIZE);
             commands.entity(entity).insert((
                 Name::new(format!(
@@ -339,6 +420,7 @@ fn reconcile_counters(
             pool.entries.insert(
                 key,
                 RetainedCounter {
+                    caption: Caption::new(summary),
                     entity,
                     summary: text,
                     slot,
@@ -509,6 +591,12 @@ fn project_counters(
         context.activate_inspection();
         inspector.focus_macro(key);
     }
+    // A transition out hides the last projected rows once. On subsequent
+    // frames there is no hidden regional geometry to lay out or hit-test.
+    if !view.overview.enabled && diagnostics.projection.is_empty() {
+        gesture.cancel();
+        return;
+    }
     let Some((window, (camera, transform))) =
         view.windows.single().ok().zip(view.cameras.single().ok())
     else {
@@ -530,13 +618,15 @@ fn project_counters(
         .as_deref()
         .and_then(|hud| crate::playable_encounter::usable_map(view_rect, |role| hud.rect(role)))
         .unwrap_or(view_rect);
-    if selected_cache.stamp.refresh(
-        view.cache.generation,
-        &view.selection,
-        view.highlight.as_deref(),
-        context.formations.as_deref(),
-        &inspector,
-    ) {
+    if view.overview.enabled
+        && selected_cache.stamp.refresh(
+            view.cache.generation,
+            &view.selection,
+            view.highlight.as_deref(),
+            context.formations.as_deref(),
+            &inspector,
+        )
+    {
         selected_cache.keys = view
             .cache
             .summaries
@@ -545,7 +635,12 @@ fn project_counters(
                 let accent = if selected_total(key, &inspector, &view.selection, Some(summary)) {
                     None
                 } else {
-                    Some(view.highlight.as_deref()?.accent_for(&summary.units)?)
+                    Some(
+                        view.highlight
+                            .as_deref()
+                            .filter(|h| !h.units.is_empty())?
+                            .accent_for(&summary.units)?,
+                    )
                 };
                 Some((key, accent))
             })
@@ -596,25 +691,7 @@ fn project_counters(
     if !diagnostics.projection.iter().copied().eq(geometry.clone()) {
         diagnostics.projection.clear();
         diagnostics.projection.extend(geometry);
-        diagnostics.visible = projected.len();
-        diagnostics.overlapping_pairs = 0;
-        diagnostics.completely_covered.clear();
-        for (index, (key, _, _, region, selected, rank)) in projected.iter().enumerate() {
-            diagnostics.overlapping_pairs += projected[index + 1..]
-                .iter()
-                .filter(|(_, _, _, other, _, _)| region.overlaps(*other))
-                .count();
-            let higher = projected
-                .iter()
-                .filter(|(_, _, _, other, next_selected, next_rank)| {
-                    (*next_selected, *next_rank) > (*selected, *rank) && region.overlaps(*other)
-                })
-                .map(|(_, _, _, region, _, _)| *region)
-                .collect::<Vec<_>>();
-            if !higher.is_empty() && completely_covered(*region, &higher) {
-                diagnostics.completely_covered.push(*key);
-            }
-        }
+        diagnostics.update_overlap();
     }
     let pointer_blocked = capture.blocks_counter_click()
         || window.physical_cursor_position().is_some_and(|point| {
@@ -849,6 +926,7 @@ mod tests {
                     label: format!("{} Corps {id}", region.faction.technical_label()),
                     kind: ech_sim::FormationKind::ArmyCorps,
                     battalions: 5,
+                    total_battalions: 12,
                 },
             );
         }
@@ -857,7 +935,7 @@ mod tests {
         assert_eq!(face.supplement, "Corps 2 +");
         assert_eq!(face.echelon, None);
         let hint = total_summary(region, &summary);
-        assert!(hint.contains("5 BN · Corps 2"));
+        assert!(hint.contains("5/12 BN · Corps 2"));
         assert!(hint.contains("Other forces · 8 BN"));
     }
 
@@ -922,6 +1000,52 @@ mod tests {
     }
 
     #[test]
+    fn macro_overlap_sweep_matches_all_pairs_including_selected_and_edge_touches() {
+        let mut d = MacroCounterDiagnostics::default();
+        for i in 0u32..240 {
+            let min = Vec2::new(
+                ((i * 37) % 12) as f32 * 45. - 80.,
+                ((i * 17) % 25) as f32 * 12. - 45.,
+            );
+            let rect = Region {
+                min,
+                max: min + Vec2::new(112., if i.is_multiple_of(7) { 80. } else { 36. }),
+            };
+            d.projection
+                .push((key(i, FactionId::SideA), rect, i.is_multiple_of(6)));
+        }
+        d.projection
+            .push((key(240, FactionId::SideA), d.projection[0].1, true));
+        d.update_overlap();
+        let mut pairs = 0;
+        let mut covered = Vec::new();
+        for (i, &(key, target, selected)) in d.projection.iter().enumerate() {
+            pairs += d.projection[i + 1..]
+                .iter()
+                .filter(|(_, other, _)| target.overlaps(*other))
+                .count();
+            let above = d
+                .projection
+                .iter()
+                .enumerate()
+                .filter_map(|(j, &(_, other, chosen))| {
+                    ((chosen, j) > (selected, i) && target.overlaps(other)).then_some(other)
+                })
+                .collect::<Vec<_>>();
+            if completely_covered(target, &above) {
+                covered.push(key);
+            }
+        }
+        assert!(pairs > 0 && !covered.is_empty());
+        assert_eq!(d.overlapping_pairs, pairs);
+        assert_eq!(d.completely_covered, covered);
+        d.projection.clear();
+        d.update_overlap();
+        assert!(d.completely_covered.is_empty());
+        assert_eq!(d.overlapping_pairs, 0);
+    }
+
+    #[test]
     fn macro_force_diagnostics_detect_union_occlusion_without_culling_the_source() {
         let target = Region {
             min: Vec2::ZERO,
@@ -944,6 +1068,48 @@ mod tests {
             ..right
         };
         assert!(!completely_covered(target, &[left, gap]));
+    }
+
+    #[test]
+    fn macro_hidden_layer_delays_allocation_and_text_updates_until_visible() {
+        let mut app = App::new();
+        app.init_resource::<MacroUnitCache>()
+            .init_resource::<MacroCounterPool>()
+            .init_resource::<Overview>()
+            .add_systems(Update, reconcile_counters);
+        let region = key(7, FactionId::SideA);
+        app.world_mut()
+            .resource_mut::<MacroUnitCache>()
+            .summaries
+            .insert(region, MacroSummary::default());
+        app.update();
+        assert!(
+            app.world()
+                .resource::<MacroCounterPool>()
+                .entries
+                .is_empty()
+        );
+        app.world_mut().resource_mut::<Overview>().toggle();
+        app.update();
+        let entity = app.world().resource::<MacroCounterPool>().entries[&region].entity;
+        app.world_mut().resource_mut::<Overview>().force_micro();
+        {
+            let mut cache = app.world_mut().resource_mut::<MacroUnitCache>();
+            cache.summaries.get_mut(&region).unwrap().battalions = 4;
+            cache.generation += 1;
+        }
+        app.update();
+        assert_eq!(
+            app.world().get::<CounterContent>(entity).unwrap().count,
+            "HQ only"
+        );
+        app.world_mut().resource_mut::<Overview>().toggle();
+        app.world_mut().resource_mut::<Overview>().toggle();
+        app.update();
+        assert_eq!(
+            app.world().get::<CounterContent>(entity).unwrap().count,
+            "4 BN"
+        );
     }
 
     #[test]

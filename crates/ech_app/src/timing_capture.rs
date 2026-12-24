@@ -17,6 +17,8 @@ use bevy::{
 
 use crate::{clock::SpeedLevel, simulation::SimulationResource};
 
+mod scale;
+
 const MAX_FRAMES: usize = 20_000;
 const MAX_DURATION: Duration = Duration::from_secs(60);
 // A large roster can exceed one minute before the 600th scripted frame.
@@ -58,6 +60,11 @@ impl Plugin for TimingCapturePlugin {
         let Some(directory) = std::env::var_os("ECH_TIMING_CAPTURE") else {
             return;
         };
+        if std::env::var_os("ECH_SCALABILITY").is_some()
+            && std::env::var_os("ECH_SCALE_VIEWS").is_some()
+        {
+            scale::install(app);
+        }
         app.insert_resource(TimingCapture {
             directory: directory.into(),
             first_playing_frame: None,
@@ -173,6 +180,9 @@ fn room_benchmark(world: &mut World) {
 /// hysteresis except for the deliberately crowded tactical override at max zoom.
 fn scale_benchmark(world: &mut World, next: usize) {
     use crate::clock::{ClockButtonAction as Action, ClockControl, apply_clock_button};
+    if next >= 600 && world.contains_resource::<scale::Probe>() {
+        return scale::exercise(world, next);
+    }
     if next >= 600 {
         world.write_message(bevy::app::AppExit::Success);
         return;
@@ -325,6 +335,7 @@ fn after_measured_post_update(mut capture: ResMut<TimingCapture>) {
 
 #[derive(Default)]
 struct Frame {
+    scale: scale::Sample,
     level: &'static str,
     visible_counters: usize,
     entities: usize,
@@ -512,14 +523,21 @@ fn end_frame(world: &mut World) {
                 frame.level = match world.resource::<crate::overview::Overview>().level {
                     Level::Macro => "strategic",
                     Level::Formations => "operational",
-                    Level::Tactical if capture.frames.len() >= 450 => "crowded",
+                    Level::Tactical if (450..600).contains(&capture.frames.len()) => "crowded",
                     Level::Tactical => "tactical",
                 };
                 frame.visible_counters = world
                     .resource::<crate::selection::CounterOverlapState>()
                     .published()
                     .count();
+                // Keep V1's allocated index slots for continuity. Summing
+                // archetype lengths counts live entities without traversing
+                // every slot as Bevy 0.20's World::entity_count would.
                 frame.entities = world.entities().len() as usize;
+                if world.contains_resource::<scale::Probe>() {
+                    frame.scale.live_entities =
+                        world.archetypes().iter().map(|a| a.len() as usize).sum();
+                }
                 frame.unix_ms = SystemTime::now()
                     .duration_since(UNIX_EPOCH)
                     .unwrap_or_default()
@@ -614,6 +632,7 @@ fn metadata(world: &mut World, boundary: &str, fixed_room: bool) -> String {
         "ECH_SCENARIO_PROBE",
         "ECH_TIMING_AUTOSTART",
         "ECH_ROOM_FIXED_BENCH",
+        "ECH_SCALABILITY",
         "ECH_TIMING_RENDER_DIAGNOSTICS",
         "ECH_FRONTAGE_REVIEW",
         "PROCESSOR_IDENTIFIER",
@@ -761,6 +780,13 @@ fn write_capture(capture: &TimingCapture) -> io::Result<PathBuf> {
         )?;
     }
     output.flush()?;
+    if capture
+        .frames
+        .first()
+        .is_some_and(|frame| !frame.scale.label.is_empty())
+    {
+        scale::write(&path, &capture.frames)?;
+    }
     if capture.render_diagnostics {
         let mut render_output = BufWriter::new(
             OpenOptions::new()

@@ -20,6 +20,52 @@ const HEIGHT: f32 = 624.0;
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) struct DefensivePointerResolved;
 pub(crate) struct DefensivePresentationPlugin;
+pub(crate) fn control_help(
+    target: &bevy::ecs::world::EntityRef,
+) -> Option<crate::context_help::Help> {
+    use crate::context_help::tip;
+    use Action::*;
+    let action = target.get::<Action>()?;
+    Some(tip(
+        match action {
+            Toggle => "Show defensive orders and current coverage for this formation.",
+            Hold => "Prioritise holding the assigned positions when defending.",
+            Preserve => "Prioritise preserving the force when defence becomes costly.",
+            AllowWithdrawal => "Permit controlled withdrawal under the displayed defensive policy.",
+            Conservative | Balanced | Active => {
+                "Set the response posture for this defensive order. Review the policy before execution."
+            }
+            NoReserve | Auto | Small | Standard | Strong => {
+                "Adjust the defensive reserve. Setting aside more units reduces immediate line coverage."
+            }
+            Counter => "Change permission for local counterattacks under this defensive order.",
+            Draw => "Draw a fallback route on friendly ground. Confirm the proposal to use it.",
+            CurrentFallback => "Inspect the fallback positions for this command.",
+            Coverage => "Inspect current coverage and gaps without moving any units.",
+            Reconsider => "Ask the defence planner to reassess the current situation.",
+            NextGap => "Inspect the next gap in the current defensive sector.",
+            Confirm => {
+                "Commit the proposed fallback after checking the line and controlled territory."
+            }
+            StopDrawing => "Discard the current stroke without issuing a defensive order.",
+            Execute => "Start the reviewed defensive plan using available assigned members.",
+            Resume => {
+                "Resume the suspended defence. Units under manual control stay with the player."
+            }
+            Edit => "Revise the selected defensive order before committing changes.",
+            Cancel => "Cancel this defensive order and release the participating formation.",
+            Segment => "Inspect the next segment of the defensive line.",
+            SelectUnits => "Select the indicated participants for inspection or a direct order.",
+        },
+        match action {
+            NextGap => "This line has no reported gap. Review Coverage for current staffing.",
+            Confirm | StopDrawing => "Draw a connected fallback on friendly ground first.",
+            Resume => "Choose an existing paused defensive order.",
+            _ => "Select a friendly command with a resolved sector and available participants.",
+        },
+    ))
+}
+
 impl Plugin for DefensivePresentationPlugin {
     fn build(&self, app: &mut App) {
         #[cfg(debug_assertions)]

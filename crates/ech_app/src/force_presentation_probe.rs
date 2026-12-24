@@ -466,6 +466,14 @@ fn access_button_point(
     world: &mut World,
     requested: crate::counter_access::AccessAction,
 ) -> Option<Vec2> {
+    if let crate::counter_access::AccessAction::Open(key) = requested {
+        return world
+            .resource::<Probe>()
+            .access_overlap
+            .as_ref()
+            .filter(|scenario| scenario.origin == key)
+            .map(|scenario| scenario.hover_point);
+    }
     let scale =
         world.query::<&Window>().single(world).ok()?.scale_factor() * world.resource::<UiScale>().0;
     world
@@ -566,22 +574,10 @@ fn find_access_overlap(world: &mut World) -> Option<AccessOverlapProbe> {
         let LocalInspection::Formation(origin_key) = origin else {
             continue;
         };
-        // Keep both the '+' and its 266px browser clear of persistent panels.
-        let browser_min = Vec2::new(
-            (rect.max.x + 7.).min((viewport.x - 270.).max(0.)).max(0.),
-            rect.min.y.min((viewport.y - 270.).max(0.)).max(0.),
-        );
-        let browser = Rect::from_corners(browser_min, browser_min + Vec2::new(266., 270.));
-        let marker = Rect::from_corners(
-            Vec2::new(rect.max.x + 2., rect.min.y - 9.),
-            Vec2::new(rect.max.x + 29., rect.min.y + 11.),
-        );
-        if marker.min.min_element() < 0.
-            || marker.max.x > viewport.x
-            || marker.max.y > viewport.y
+        if !Rect::from_corners(Vec2::ZERO, viewport).contains(rect.center())
             || blockers
                 .iter()
-                .any(|blocker| overlap_rects(*blocker, browser) || overlap_rects(*blocker, marker))
+                .any(|blocker| blocker.contains(rect.center()))
         {
             continue;
         }
@@ -595,10 +591,7 @@ fn find_access_overlap(world: &mut World) -> Option<AccessOverlapProbe> {
             let LocalInspection::Formation(key) = key else {
                 return None;
             };
-            let presence = world
-                .resource::<MacroUnitCache>()
-                .local_formations
-                .get(key)?;
+            let presence = world.resource::<MacroUnitCache>().local_presence(key)?;
             (key.faction == FactionId::SideA && (1..=6).contains(&presence.units.len()))
                 .then_some((*key, presence.units.iter().copied().collect()))
         });
@@ -728,7 +721,7 @@ fn access_overlap_route(world: &mut World) {
                     .origin;
                 assert!(access_button_point(world, AccessAction::Open(origin)).is_some());
                 assert_access_sources(world);
-                screenshot(world, "09a-separate-formations-on-map-plus");
+                screenshot(world, "09a-separate-formations-on-map-face");
             }
             1043 => {
                 let scenario = world
@@ -791,7 +784,10 @@ fn access_overlap_route(world: &mut World) {
                     "every visible access row reconciles to the exact separate local presence"
                 );
                 assert_eq!(
-                    world.resource::<MacroUnitCache>().local_formations[&scenario.target]
+                    world
+                        .resource::<MacroUnitCache>()
+                        .local_presence(&scenario.target)
+                        .expect("published presence")
                         .units
                         .iter()
                         .copied()
@@ -800,7 +796,7 @@ fn access_overlap_route(world: &mut World) {
                 );
                 assert_access_sources(world);
                 let evidence = format!(
-                    "PASS: native framework cursor/ButtonInput opened the on-map overlap '+' and browsed a separate local presence.\n\
+                    "PASS: native framework cursor/ButtonInput opened the overlapping face and browsed a separate local presence.\n\
                      Origin: {:?}\nSeparate presence: {:?}\nExact displayed local UnitIds: {:?}\n\
                      Preserved physical sources: {:?}\nPreserved explicit formation sources: {:?}\n\
                      Paused GameState unchanged; command queue empty. No Interaction assignment in supplemental route.\n",
@@ -1173,6 +1169,27 @@ fn audit_membership(world: &mut World) {
             eligible.extend(formations.eligible.iter().copied());
             published.extend(formations.published.iter().copied());
             offscreen.extend(formations.offscreen.iter().copied());
+        }
+        let mut expected = expected;
+        if level == RepresentationLevel::Formations
+            && world.resource::<Overview>().only_isolated_hqs()
+        {
+            let sim = world.resource::<SimulationResource>();
+            expected.retain(|id| {
+                sim.unit(*id).is_some_and(|unit| {
+                    unit.role() != ech_sim::UnitRole::Headquarters
+                        || !sim
+                            .state()
+                            .occupants_at(unit.position())
+                            .iter()
+                            .any(|&other| {
+                                sim.unit(other).is_some_and(|candidate| {
+                                    candidate.faction() == unit.faction()
+                                        && candidate.role() == ech_sim::UnitRole::Battalion
+                                })
+                            })
+                })
+            });
         }
         assert_eq!(
             eligible, expected,

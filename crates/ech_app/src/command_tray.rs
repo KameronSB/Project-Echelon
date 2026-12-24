@@ -133,11 +133,130 @@ pub(crate) struct CommandTray {
     focus: bool,
     typing: bool,
     hover: Option<Part>,
+    help: Option<(Rect, &'static str)>,
+    keyboard_help: bool,
+    last_pointer: Option<Vec2>,
+    painted: Option<TrayPaint>,
     press: Option<(Part, Vec2, SelectionModifiers)>,
     last_click: Option<(FormationId, f64)>,
 }
 
+/// Visible row and control changes only. Assignment sources and duty revisions
+/// invalidate separately, including when a closed tray is reopened.
+#[derive(PartialEq)]
+struct TrayPaint {
+    area: Rect,
+    offset: usize,
+    hover: Option<Part>,
+    cursor: Option<usize>,
+    focus: bool,
+    typing: bool,
+    marks: [bool; POOL],
+    actions: ActionAvailability,
+}
+
 impl CommandTray {
+    pub(crate) fn contextual_help(&self) -> Option<(Rect, &'static str)> {
+        self.help
+    }
+
+    fn help_at(&self, layout: Layout, actions: ActionAvailability) -> Option<(Rect, &'static str)> {
+        let part = if self.keyboard_help && self.focus {
+            if self.typing {
+                Part::Search
+            } else {
+                Part::Row(
+                    self.cursor
+                        .unwrap_or(self.offset)
+                        .checked_sub(self.offset)?,
+                )
+            }
+        } else {
+            self.hover?
+        };
+        let rect = layout.bounds(part)?;
+        let anchor = Rect::from_corners(layout.area.min + rect.min, layout.area.min + rect.max);
+        if let Some(reason) = actions.reason(part) {
+            let help = match part {
+                Part::CreateCorps => {
+                    "Select at least two lower commands on the same side. Use Ctrl to add commands, then review forming a Corps."
+                }
+                Part::FormArmy => {
+                    "Select Corps or lower commands with manoeuvre Battalions. Select Armies alone to review an Army Group."
+                }
+                Part::Assign
+                    if actions.assign == Some("No available superior for this selection") =>
+                {
+                    "No suitable superior is available. Select lower commands or open Organise to review the hierarchy."
+                }
+                Part::Assign => "Select commands or a single Battalion, then choose a superior.",
+                Part::Locate => {
+                    "Select an on-map unit or a command with an available HQ or member."
+                }
+                _ => reason,
+            };
+            return Some((anchor, help));
+        }
+        let help = match part {
+            Part::Title => {
+                "This roster lists the filtered reports. Scrolling changes the visible rows and keeps the selection."
+            }
+            Part::Previous if self.offset == 0 => {
+                "Already on the first page. Use the next arrow or Page Down to browse."
+            }
+            Part::Previous => "Show the previous page. Page Up moves keyboard focus up a page.",
+            Part::Next if self.offset + layout.n >= self.filtered.len() => {
+                "End of the roster. Click to return to the first page."
+            }
+            Part::Next => "Show the next page. Page Down moves keyboard focus down a page.",
+            Part::Close => "Close the roster and keep the selection. Esc exits search first.",
+            Part::Search => {
+                "Click or press Ctrl+F in the roster to filter by name or ID. Backspace edits the search. Arrows move through matches and Enter selects."
+            }
+            Part::All if self.filtered.is_empty() => {
+                "No matches. Broaden the filters or remove search text to select entries."
+            }
+            Part::All => {
+                "Select eligible commands across all filtered pages. If none qualify, select the listed physical units."
+            }
+            Part::Clear => "Clear both unit and formation selections. Existing orders continue.",
+            Part::Manage => {
+                "Open Organise to review reporting relationships and assignment choices."
+            }
+            Part::Echelon => {
+                "Cycle the available echelons or show all. This filters the roster without changing the selection."
+            }
+            Part::Eligibility => {
+                "Cycle all, direct assignment or review required. Existing duties may need review before a transfer."
+            }
+            Part::CreateCorps => {
+                "Review forming a Corps from at least two selected lower commands. Confirm the proposal to change their reporting command."
+            }
+            Part::FormArmy if actions.army_group => {
+                "Review forming an Army Group from selected Armies. Confirm to change their reporting command."
+            }
+            Part::FormArmy => {
+                "Review forming an Army from selected Corps and lower commands. The proposal can create missing Corps."
+            }
+            Part::Assign => {
+                "Choose a superior for the selected commands or one Battalion. Review the assignment before confirming."
+            }
+            Part::Locate => {
+                "Centre the map on the selection. A command can use its HQ or an on-map member."
+            }
+            Part::Row(i) => match self.row(self.offset + i) {
+                None => "No matches. Clear search text or broaden the filters.",
+                Some(row) if row.unit.is_some() => {
+                    "Click or Enter selects this physical unit. Ctrl toggles and Shift selects a range. Double-click to locate."
+                }
+                Some(_) => {
+                    "Click or Enter selects this command. Ctrl toggles and Shift selects a range. Double-click to locate. Shift+Enter proposes assignment to the focused command."
+                }
+            },
+        };
+        Some((anchor, help))
+    }
+
     pub(crate) fn active(&self) -> Option<Option<FormationId>> {
         self.view
     }
@@ -148,6 +267,7 @@ impl CommandTray {
         self.rows.get(*self.filtered.get(i)?)
     }
     fn filter(&mut self) {
+        self.painted = None;
         let query = self.search.trim().to_lowercase();
         self.filtered.clear();
         self.filtered
@@ -480,7 +600,7 @@ enum Part {
 }
 /// Presentation-only selection checks. Authority, protected duties and
 /// placements remain part of the explicit command review after a valid click.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, Eq, PartialEq)]
 struct ActionAvailability {
     corps: Option<&'static str>,
     army: Option<&'static str>,
@@ -1023,6 +1143,7 @@ fn input(
     save: Option<Res<crate::save_load::SaveLoad>>,
     group: Option<Res<crate::battle_groups::BattleGroupUi>>,
 ) {
+    t.help = None;
     if t.view.is_none() {
         text.clear();
         return;
@@ -1060,6 +1181,15 @@ fn input(
         return;
     }
     let l = Layout::new(area, t.view == Some(None));
+    if t.last_pointer != cursor
+        || mouse.get_just_pressed().next().is_some()
+        || scroll.delta != Vec2::ZERO
+    {
+        t.keyboard_help = false;
+        t.last_pointer = cursor;
+    } else if t.focus && keys.get_just_pressed().next().is_some() {
+        t.keyboard_help = true;
+    }
     let hover = cursor.and_then(|point| l.at(point));
     t.hover = hover;
     t.scroll(0, l.n);
@@ -1464,12 +1594,37 @@ fn paint(
     let l = Layout::new(area, t.view == Some(None));
     t.scroll(0, l.n);
     let state = sim.state();
-    sources.refresh(&formations, &units, &sim, roster.as_deref());
+    let sources_changed = sources.refresh(&formations, &units, &sim, roster.as_deref());
     let actions = if l.independent {
         t.actions(&sim, *policy, &formations, &units)
     } else {
         ActionAvailability::default()
     };
+    t.help = t.help_at(l, actions);
+    let paint = TrayPaint {
+        area,
+        offset: t.offset,
+        hover: t.hover,
+        cursor: t.cursor,
+        focus: t.focus,
+        typing: t.typing,
+        actions,
+        marks: std::array::from_fn(|i| {
+            i < l.n
+                && t.row(t.offset + i).is_some_and(|row| {
+                    formations.contains(row.id)
+                        || row.unit.is_some_and(|u| units.units().contains(u))
+                })
+        }),
+    };
+    if !sources_changed
+        && !sim.is_changed()
+        && !theme.is_changed()
+        && t.painted.as_ref() == Some(&paint)
+    {
+        return;
+    }
+    t.painted = Some(paint);
     duties.retain(|(id, independent), _| {
         *independent == l.independent
             && (0..l.n).any(|i| t.row(t.offset + i).is_some_and(|row| row.id == *id))
@@ -1630,6 +1785,42 @@ fn paint(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn contextual_help_covers_each_tray_control_and_keyboard_target() {
+        let mut tray = CommandTray::default();
+        let actions = ActionAvailability {
+            corps: Some("Select at least two lower commands"),
+            ..default()
+        };
+        for independent in [true, false] {
+            let layout = Layout::new(Rect::new(60., 80., 510., 440.), independent);
+            for part in CONTROLS.into_iter().chain([Part::Row(0)]) {
+                let Some(point) = layout.centre(part) else {
+                    continue;
+                };
+                tray.hover = Some(part);
+                let (bounds, help) = tray.help_at(layout, actions).unwrap();
+                assert!(bounds.contains(point) && !help.is_empty());
+                if part == Part::CreateCorps {
+                    assert!(help.contains("at least two"));
+                }
+            }
+            tray.keyboard_help = true;
+            tray.focus = true;
+            tray.typing = true;
+            assert!(tray.help_at(layout, actions).unwrap().1.contains("Ctrl+F"));
+            tray.typing = false;
+            tray.cursor = Some(1);
+            assert!(
+                tray.help_at(layout, actions)
+                    .unwrap()
+                    .0
+                    .contains(layout.centre(Part::Row(1)).unwrap())
+            );
+            tray.focus = false;
+        }
+    }
 
     #[test]
     fn roster_double_click_only_locates_after_two_unmodified_releases() {
