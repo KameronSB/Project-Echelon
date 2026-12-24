@@ -104,13 +104,26 @@ def load(prefix, count):
     return Capture(root, meta, digests, frames, rows(source.parent / "memory-timeline.csv"), render)
 
 
+def same_camera(left, right):
+    """Require matching rotation and scale, allowing subpixel f32 translation noise."""
+    pattern = r"Transform \{ translation: Vec3\(([^,]+), ([^,]+), ([^)]+)\)(, rotation: .+)"
+    a, b = re.fullmatch(pattern, left), re.fullmatch(pattern, right)
+    if not a or not b or a[4] != b[4]:
+        return False
+    return all(abs(float(a[i]) - float(b[i])) <= 1e-6 for i in (1, 2, 3))
+
+
 def compare(a, b):
     for key in ("physicalUnits", "mapSha256", "processor", "logicalProcessors", "renderDiagnostics",
-                "camera", "projection", "resolution", "present_mode", "clock", "view_override"):
+                "projection", "resolution", "present_mode", "clock", "view_override"):
         if a.meta[key] != b.meta[key]:
             raise ValueError(f"{b.root}: {key} differs from {a.root}")
     if a.digests != b.digests:
         raise ValueError(f"{b.root}: authority digests differ from {a.root}")
+    for left, right in zip(a.meta["camera"], b.meta["camera"], strict=True):
+        if not same_camera(left, right):
+            raise ValueError(f"{b.root}: camera differs from {a.root}")
+    repeat = a.meta["executableSha256"] == b.meta["executableSha256"]
     for left, right in zip(a.frames, b.frames):
         for key in ("tick_start", "tick_end", "backlog_ticks", "accumulator_discard_ns",
                     "real_delta_ns", "virtual_delta_ns", "paused", "speed", "accumulator_ns",
@@ -119,6 +132,9 @@ def compare(a, b):
                 raise ValueError(f"{b.root}: {key} differs at frame {left['frame']}")
         if not math.isclose(float(left["zoom"]), float(right["zoom"]), rel_tol=1e-5):
             raise ValueError(f"{b.root}: camera changed at frame {left['frame']}")
+        if repeat or 450 <= int(left["frame"]) < 600:
+            if left["visible_counters"] != right["visible_counters"]:
+                raise ValueError(f"{b.root}: face count changed at frame {left['frame']}")
 
 
 def distribution(values):
@@ -198,6 +214,8 @@ def main():
                     compare(reference, data)
                 if index and trials[side][0].meta["executableSha256"] != data.meta["executableSha256"]:
                     raise ValueError(f"{data.root}: repeated {side} binary changed")
+                if index and side == "candidate":
+                    compare(trials[side][0], data)
                 trials[side].append(data)
                 print(json.dumps({
                     "units": count, "side": side, "repeat": index+1,
