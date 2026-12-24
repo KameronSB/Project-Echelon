@@ -168,7 +168,7 @@ mod tests {
         );
         let valid = encode_save(&metadata(&state), &snapshot).unwrap();
         let mut bytes = valid.clone();
-        let unsupported = crate::REDEPLOYMENT_SAVE_FORMAT_VERSION + 1;
+        let unsupported = crate::BATTALION_SAVE_FORMAT_VERSION + 1;
         bytes[8..12].copy_from_slice(&unsupported.to_le_bytes());
         assert!(matches!(
             decode_save(&bytes),
@@ -567,6 +567,7 @@ impl GameState {
 
     pub(crate) fn validate_persistence(&self) -> Result<(), SaveError> {
         self.validate_countries().map_err(invalid)?;
+        self.validate_lifecycle(&self.oob).map_err(invalid)?;
         self.validate_intelligence().map_err(invalid)?;
         self.validate_opponent().map_err(invalid)?;
         self.validate_force_policy(&self.oob).map_err(invalid)?;

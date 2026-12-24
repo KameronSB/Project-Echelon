@@ -11,6 +11,36 @@ pub(crate) struct CommandLifecycle {
     pub(crate) returned_supply: BTreeMap<CountryId, u64>,
 }
 impl GameState {
+    pub(crate) fn validate_lifecycle(&self, oob: &OrderOfBattle) -> Result<(), String> {
+        let runtime = |f: &FormationRecord| {
+            f.is_runtime_created()
+                && matches!(
+                    f.kind(),
+                    FormationKind::ArmyCorps | FormationKind::Army | FormationKind::ArmyGroup
+                )
+                && f.hq_unit().is_some()
+        };
+        if self.lifecycle.retained.iter().any(|&id| {
+            oob.formation(id)
+                .is_none_or(|f| !f.is_active() || !runtime(f))
+        }) || self
+            .units()
+            .filter(|u| u.disposition() == UnitDisposition::Disbanded)
+            .any(|u| {
+                oob.hq_formation_for_unit(u.id()).is_none_or(|f| {
+                    f.is_active()
+                        || !runtime(f)
+                        || oob
+                            .current_children(f.id(), self.clock.elapsed())
+                            .any(FormationRecord::is_active)
+                })
+            })
+        {
+            return Err("invalid retained command or retired headquarters".into());
+        }
+        Ok(())
+    }
+
     #[must_use]
     pub fn command_retained(&self, formation: FormationId) -> bool {
         self.lifecycle.retained.contains(&formation)
