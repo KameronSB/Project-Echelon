@@ -30,6 +30,7 @@ pub(crate) enum Activity {
     Withdrawing,
     Attacking,
     Defending,
+    Redeploying,
     Moving,
     Blocked,
     Holding,
@@ -42,6 +43,7 @@ impl Activity {
             Self::Withdrawing => "< Withdrawing",
             Self::Attacking => "> Attacking",
             Self::Defending => "= Defending",
+            Self::Redeploying => "» Redeploying",
             Self::Moving => "> Moving",
             Self::Blocked => "! Blocked",
             Self::Holding => "- Holding",
@@ -54,6 +56,7 @@ impl Activity {
             Self::Withdrawing => "<",
             Self::Attacking => "A",
             Self::Defending => "D",
+            Self::Redeploying => "»",
             Self::Moving => ">",
             Self::Blocked => "!",
             Self::Holding => "-",
@@ -677,7 +680,7 @@ pub(crate) fn activity(unit: &Unit, state: &GameState) -> Activity {
         .engagement_for_unit(id)
         .and_then(|id| state.combat(id));
     let participant = combat.and_then(|combat| combat.participants().find(|p| p.unit_id() == id));
-    primary_activity(
+    let primary = primary_activity(
         unit.disposition(),
         state
             .order(id)
@@ -686,7 +689,17 @@ pub(crate) fn activity(unit: &Unit, state: &GameState) -> Activity {
         participant
             .filter(|p| p.state() == ParticipantState::Active)
             .map(|_| combat.is_some_and(|combat| combat.attacking_faction() == unit.faction())),
-    )
+    );
+    if matches!(primary, Activity::Moving | Activity::Holding)
+        && let Some(transport) = state.redeployment(id)
+    {
+        return match transport.phase {
+            ech_sim::RedeploymentPhase::Interrupted => Activity::Blocked,
+            ech_sim::RedeploymentPhase::Arrived => primary,
+            _ => Activity::Redeploying,
+        };
+    }
+    primary
 }
 
 /// One physical Battalion receives exactly one primary activity. Actual fallback
@@ -893,6 +906,16 @@ fn collapse_tactical_block(rows: &mut [LocalEntry], state: &GameState) {
     }
     let hq_count = first.hq_count;
     let battalions = members.len() - hq_count;
+    let transporting = members.iter().any(|&id| {
+        state.redeployment(id).is_some_and(|s| {
+            matches!(
+                s.phase,
+                ech_sim::RedeploymentPhase::Preparing
+                    | ech_sim::RedeploymentPhase::Travelling
+                    | ech_sim::RedeploymentPhase::Reassembling
+            )
+        })
+    });
     let readiness = crate::readiness::derive_readiness(state, members.iter().copied());
     let bars = (readiness.combat_unit_count > 0).then_some((
         f32::from(readiness.personnel_strength_bps) / 10_000.,
@@ -908,7 +931,13 @@ fn collapse_tactical_block(rows: &mut [LocalEntry], state: &GameState) {
                 CounterSymbol::Infantry
             },
             count: members.len().to_string(),
-            activity: if hq_count > 0 { "H" } else { "*" },
+            activity: if transporting {
+                "»"
+            } else if hq_count > 0 {
+                "H"
+            } else {
+                "*"
+            },
             bars,
             ..default()
         },
@@ -1284,7 +1313,14 @@ fn local_entries(groups: &[(GroupKey, &Group)]) -> Vec<LocalEntry> {
             };
             entry.content.echelon = None;
             entry.content.count = format!("{} HQ", hqs.len());
-            entry.content.activity = "";
+            entry.content.activity = if hqs
+                .iter()
+                .any(|(key, _)| key.activity == Activity::Redeploying)
+            {
+                "»"
+            } else {
+                ""
+            };
             entry.description = format!(
                 "{} physical HQs at ({}, {}).\nOpen the on-map list to select each HQ individually.",
                 hqs.len(),

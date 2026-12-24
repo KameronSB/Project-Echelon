@@ -487,13 +487,24 @@ pub(crate) fn member_label(state: &ech_sim::GameState, unit: &ech_sim::Unit) -> 
             },
         );
     let duty = state.unit_duty(unit.id());
-    let duty = duty.as_ref().map_or("Unknown", |d| {
-        if d.manual_protected {
-            "Manual"
-        } else {
-            d.role.label()
+    let duty = if let Some(journey) = state.redeployment(unit.id()) {
+        use ech_sim::RedeploymentPhase::*;
+        match journey.phase {
+            Preparing => "Preparing",
+            Travelling => "Transport",
+            Reassembling => "Reassembling",
+            Interrupted => "Interrupted",
+            Arrived => "Arrived",
         }
-    });
+    } else {
+        duty.as_ref().map_or("Unknown", |d| {
+            if d.manual_protected {
+                "Manual"
+            } else {
+                d.role.label()
+            }
+        })
+    };
     let position = unit.position();
     let strength = u32::from(unit.strength().value()) * 100
         / u32::from(unit.maximum_strength().value()).max(1);

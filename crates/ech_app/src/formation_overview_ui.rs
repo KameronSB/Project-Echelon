@@ -82,15 +82,17 @@ pub(crate) struct FormationCounterHover {
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Caption {
     local: usize,
+    transporting: usize,
     total: Option<usize>,
     symbol: CounterSymbol,
     echelon: Option<&'static str>,
     label_len: usize,
 }
 impl Caption {
-    fn new(presence: &LocalFormationPresence) -> Self {
+    fn new(presence: &LocalFormationPresence, transporting: usize) -> Self {
         Self {
             local: presence.units.len(),
+            transporting,
             total: presence.total_battalions,
             symbol: if presence.profile_counts.len() == 1
                 && presence
@@ -143,6 +145,7 @@ fn content(key: LocalFormationKey, caption: Caption) -> CounterContent {
         faction: key.faction,
         symbol: caption.symbol,
         echelon: caption.echelon,
+        activity: if caption.transporting == 0 { "" } else { "»" },
         count: format!(
             "{}/{}",
             caption.local,
@@ -249,7 +252,7 @@ fn reconcile_counters(
         let Some(presence) = cache.local_presence(&key) else {
             continue;
         };
-        let caption = Caption::new(presence);
+        let caption = Caption::new(presence, cache.transport_count(&presence.units));
         if let Some(entry) = pool.entries.get_mut(&key) {
             entry.slot = slot;
             entry.count = count;
@@ -260,7 +263,12 @@ fn reconcile_counters(
         }
         let content = content(key, caption);
         // The hover card displays at most three lines of 31 characters.
-        let summary = if key.formation.is_some() {
+        let summary = if caption.transporting > 0 {
+            format!(
+                "{}\n{} of {} local BN redeploying\nClick to inspect members",
+                presence.label, caption.transporting, caption.local
+            )
+        } else if key.formation.is_some() {
             format!(
                 "{}\nClick for {} of {} BN here\n2× for command · Ctrl toggles",
                 presence.label,

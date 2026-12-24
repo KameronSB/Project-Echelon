@@ -185,6 +185,7 @@ pub(crate) struct RouteArrowConfig {
     pub(crate) preview_colour: Color,
     pub(crate) waiting_colour: Color,
     pub(crate) moving_colour: Color,
+    pub(crate) transport_colour: Color,
     pub(crate) blocked_colour: Color,
     pub(crate) queued_colour: Color,
     pub(crate) destination_colour: Color,
@@ -205,6 +206,7 @@ impl Default for RouteArrowConfig {
             preview_colour: Color::srgb(0.90, 0.84, 0.64),
             waiting_colour: Color::srgb(0.85, 0.74, 0.47),
             moving_colour: Color::srgb(0.85, 0.88, 0.73),
+            transport_colour: Color::srgb(0.1, 0.97, 0.97),
             blocked_colour: Color::srgb(1.0, 0.18, 0.12),
             queued_colour: Color::srgb(0.74, 0.69, 0.56),
             destination_colour: Color::srgb(1.0, 0.9, 0.42),
@@ -329,6 +331,7 @@ enum RouteLayerKind {
     SelectedIntentWaypoints,
     SelectedDestination,
     SelectedBlocked,
+    Transport,
     FormationActive,
     LocalActive,
     LocalBlocked,
@@ -346,6 +349,7 @@ struct RouteArrowMaterials {
     preview: Handle<StandardMaterial>,
     waiting: Handle<StandardMaterial>,
     moving: Handle<StandardMaterial>,
+    transport: Handle<StandardMaterial>,
     blocked: Handle<StandardMaterial>,
     queued: Handle<StandardMaterial>,
     destination: Handle<StandardMaterial>,
@@ -474,6 +478,7 @@ fn setup_movement_presentation(
         preview: route_material(&mut materials, config.preview_colour),
         waiting: route_material(&mut materials, config.waiting_colour),
         moving: route_material(&mut materials, config.moving_colour),
+        transport: route_material(&mut materials, config.transport_colour),
         blocked: route_material(&mut materials, config.blocked_colour),
         queued: route_material(&mut materials, config.queued_colour),
         destination: route_material(&mut materials, config.destination_colour),
@@ -857,7 +862,7 @@ fn update_route_arrows(
         );
         let candidate = (rank, (id, plan.revision(), unit.position(), plan.status()));
         let entry = representatives
-            .entry(group.representative(plan.status()))
+            .entry((group.representative(plan.status()), transport_leg(plan)))
             .or_insert(candidate);
         if candidate.0 < entry.0 {
             *entry = candidate;
@@ -913,6 +918,8 @@ fn update_route_arrows(
     let mut selected_destinations_geometry = RouteMeshData::default();
     let mut selected_blocked = RouteMeshData::default();
     let mut formation_active = RouteMeshData::default();
+    let mut transport = RouteMeshData::default();
+    let mut transport_paths = BTreeSet::new();
     let local_active = RouteMeshData::default();
     let mut local_blocked = RouteMeshData::default();
     let mut selected_status = None;
@@ -953,7 +960,10 @@ fn update_route_arrows(
     let mut paths = BTreeSet::new();
     let mut arrowheads = BTreeSet::new();
     let mut obstructions = BTreeSet::new();
-    if let Some(plan) = selected.and_then(|id| state.order(id)) {
+    if let Some(plan) = selected
+        .and_then(|id| state.order(id))
+        .filter(|p| !transport_leg(p))
+    {
         paths.insert(plan.remaining_path());
         arrowheads.extend(plan.remaining_path().last().copied());
     }
@@ -970,6 +980,33 @@ fn update_route_arrows(
         ) else {
             continue;
         };
+        if transport_leg(plan) {
+            let style = if emphasis == RouteEmphasis::Selected {
+                &config
+            } else {
+                &context_config
+            };
+            let path = plan.remaining_path();
+            if path.len() >= 2 && transport_paths.insert(path) {
+                append_transport_route(state, path, style, &mut transport);
+            }
+            if let Some(cell) = state.redeployment(unit_id).and_then(|s| s.blocked_at)
+                && obstructions.insert(cell)
+            {
+                append_blocked_marker(state, cell, style, &mut selected_blocked);
+            }
+            if emphasis == RouteEmphasis::Selected {
+                for waypoint in plan.waypoints() {
+                    let layer = if waypoint.entry_cause() == ech_sim::UnitEntryCause::Redeployment {
+                        &mut transport
+                    } else {
+                        &mut selected_waypoints
+                    };
+                    append_waypoint_markers(state, &[waypoint.coordinate()], style, layer);
+                }
+            }
+            continue;
+        }
         if emphasis == RouteEmphasis::Selected {
             selected_status = Some(status);
             let display = cached_display_plan(&mut cache.display_plans, state, unit_id, plan);
@@ -1067,6 +1104,11 @@ fn update_route_arrows(
             RouteLayerKind::SelectedBlocked,
             selected_blocked,
             route_materials.blocked.clone(),
+        ),
+        (
+            RouteLayerKind::Transport,
+            transport,
+            route_materials.transport.clone(),
         ),
         (
             RouteLayerKind::FormationActive,
@@ -1175,7 +1217,13 @@ fn build_display_movement_plan(
         }
         queued_start = usize::from(!waypoints.is_empty());
     }
-    for &destination in waypoints.iter().skip(queued_start) {
+    for waypoint in plan.waypoints().skip(queued_start) {
+        // Transport legs can only use friendly territory. Keep the actual queued
+        // markers and never project a speculative ordinary route through contact.
+        if waypoint.entry_cause() == ech_sim::UnitEntryCause::Redeployment {
+            break;
+        }
+        let destination = waypoint.coordinate();
         match plan_route_from(
             state,
             plan.unit_id(),
@@ -1267,6 +1315,34 @@ fn update_route_layer(
             if let Some(layer) = layers.layers.get_mut(&kind) {
                 layer.set_entity(entity);
             }
+        }
+    }
+}
+
+fn transport_leg(plan: &ech_sim::MovementPlan) -> bool {
+    plan.waypoints()
+        .next()
+        .is_some_and(|w| w.entry_cause() == ech_sim::UnitEntryCause::Redeployment)
+}
+
+/// Paired chevrons use only the retained leg and share one selected route mesh.
+fn append_transport_route(
+    state: &GameState,
+    path: &[MicroHexCoord],
+    config: &RouteArrowConfig,
+    geometry: &mut RouteMeshData,
+) {
+    let points = terrain_clear_route_points(state, path, config);
+    for edge in points.windows(2) {
+        let [from, to] = edge else { continue };
+        let direction = horizontal_direction(*from, *to);
+        let width = config.ribbon_width;
+        let back = direction * config.arrowhead_size;
+        let side = perpendicular(direction) * config.arrowhead_size;
+        let center = from.lerp(*to, 0.62);
+        for tip in [center, center + back * 1.5] {
+            append_stroke(geometry, tip - back + side, tip, width);
+            append_stroke(geometry, tip - back - side, tip, width);
         }
     }
 }
@@ -1560,7 +1636,7 @@ fn movement_readout(destination: Option<MicroHexCoord>, route: &RoutePreview) ->
     }
 }
 
-fn format_travel_time(duration: TravelTicks) -> String {
+pub(crate) fn format_travel_time(duration: TravelTicks) -> String {
     let total_minutes = u128::from(duration.value()) * u128::from(MINUTES_PER_SIMULATION_TICK);
     let hours = total_minutes / 60;
     let minutes = total_minutes % 60;
@@ -1818,6 +1894,26 @@ mod tests {
             ))
             .unwrap();
         state
+    }
+
+    #[test]
+    fn redeployment_chevrons_only_cover_the_retained_selected_path() {
+        let state = state();
+        let before = state.clone();
+        let style = RouteArrowConfig::default();
+        let path = [
+            MicroHexCoord::new(-2, 1),
+            MicroHexCoord::new(-1, 1),
+            MicroHexCoord::new(0, 1),
+        ];
+        let mut markers = RouteMeshData::default();
+        super::append_transport_route(&state, &path[..1], &style, &mut markers);
+        assert!(markers.positions.is_empty());
+        super::append_transport_route(&state, &path, &style, &mut markers);
+        assert!(markers.is_valid());
+        assert_eq!(markers.positions.len(), 2 * 4 * 4);
+        assert_ne!(style.transport_colour, style.moving_colour);
+        assert_eq!(state, before);
     }
 
     #[test]

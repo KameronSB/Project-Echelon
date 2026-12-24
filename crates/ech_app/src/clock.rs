@@ -797,7 +797,11 @@ pub(crate) fn apply_queued_commands(
                 | ech_sim::GameCommand::KeepFormationIndependent { .. }
         );
         let admission = simulation.apply_player_command(&command);
-        if let ech_sim::GameCommand::PlayerOrder { target, .. } = &command {
+        if let ech_sim::GameCommand::PlayerOrder { target, .. }
+        | ech_sim::GameCommand::Redeploy { target, .. } = &command
+        {
+            outcome.player_order_redeploy =
+                matches!(command, ech_sim::GameCommand::Redeploy { .. });
             outcome.player_order_revision = outcome.player_order_revision.saturating_add(1);
             outcome.player_order_target = Some(*target);
             outcome.player_order = match &admission {

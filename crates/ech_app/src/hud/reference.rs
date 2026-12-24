@@ -70,6 +70,14 @@ const GROUPS: &[(&str, &[(&str, &str)])] = &[
             ),
             ("Shift + right", "Queue a leg. A plain order redirects."),
             (
+                "Redeploy [B]",
+                "Toggle fast transport. Right-click connected friendly ground. Cyan routes show the selected journey. Allow time to prepare, reassemble and recover Organisation. Press B again for ordinary orders.",
+            ),
+            (
+                "Halt [H]",
+                "Stop travel and clear waypoints. Resume plan releases the manual hold.",
+            ),
+            (
                 "Move only",
                 "Preview movement and right-click to move without initiating an attack. Click the tool again to restore contextual orders.",
             ),

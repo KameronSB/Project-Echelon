@@ -3,6 +3,167 @@
 use super::*;
 use ech_sim::{FormationId, FormationKind, GameState, UnitId};
 
+pub(super) fn can_redeploy(
+    sim: &SimulationResource,
+    units: &MapSelection,
+    formations: &FormationSelection,
+) -> bool {
+    let physical = units.units();
+    if physical
+        .faction()
+        .is_some_and(|f| !sim.can_command_faction(f))
+    {
+        return false;
+    }
+    if physical.is_empty() || units.explicit_mixed(formations) {
+        return !formations.is_empty()
+            && formations.iter().all(|id| {
+                sim.state()
+                    .oob()
+                    .formation(id)
+                    .is_some_and(|f| f.is_active() && sim.can_command_faction(f.faction()))
+            });
+    }
+    true
+}
+
+pub(super) fn toggle_redeploy(mode: &mut ActiveMapTool) {
+    *mode = if *mode == ActiveMapTool::Redeploy {
+        ActiveMapTool::None
+    } else {
+        ActiveMapTool::Redeploy
+    };
+}
+
+pub(super) fn redeploy_shortcut(world: &mut World) {
+    let keys = world.resource::<ButtonInput<KeyCode>>();
+    if !matches!(
+        world.resource::<ToolbarState>().context(),
+        ToolbarContext::UnitSelection | ToolbarContext::FormationSelection
+    ) || keys.any_pressed([
+        KeyCode::ControlLeft,
+        KeyCode::ControlRight,
+        KeyCode::AltLeft,
+        KeyCode::AltRight,
+        KeyCode::SuperLeft,
+        KeyCode::SuperRight,
+        KeyCode::ShiftLeft,
+        KeyCode::ShiftRight,
+    ]) || world
+        .get_resource::<crate::ui_theme::UiInputCapture>()
+        .is_some_and(crate::ui_theme::UiInputCapture::keyboard_focused)
+        || crate::hierarchy_input::gesture::modal(world)
+        || crate::personnel_ui::review_visible(world)
+        || world
+            .get_resource::<crate::relocation::RelocationUi>()
+            .is_some_and(|ui| ui.blocks_map_orders())
+        || world.resource::<FrontLineToolState>().blocks_map_orders()
+        || world
+            .query_filtered::<&Window, With<PrimaryWindow>>()
+            .single(world)
+            .is_ok_and(|w| !w.focused)
+    {
+        return;
+    }
+    let mode = *world.resource::<ActiveMapTool>();
+    if mode == ActiveMapTool::Redeploy
+        || (matches!(
+            mode,
+            ActiveMapTool::None | ActiveMapTool::Move | ActiveMapTool::Attack
+        ) && can_redeploy(world.resource(), world.resource(), world.resource()))
+    {
+        toggle_redeploy(&mut world.resource_mut::<ActiveMapTool>());
+    }
+}
+
+/// Report progress across current legs. A blocked member makes the group ETA unknown.
+pub(super) fn transport_status(
+    state: &GameState,
+    ids: &[UnitId],
+    mode: ActiveMapTool,
+) -> Option<String> {
+    use ech_sim::RedeploymentPhase::*;
+    let armed = mode == ActiveMapTool::Redeploy;
+    let mut count = 0;
+    let mut arrived = 0;
+    let mut moving = 0;
+    let mut preparing = 0;
+    let mut total = 0;
+    let mut done = 0;
+    let mut eta = ech_sim::TravelTicks::ZERO;
+    let mut organisation = None::<u32>;
+    let mut interruption = None;
+    let mut congestion = None;
+    for &id in ids {
+        let Some(status) = state.redeployment(id) else {
+            continue;
+        };
+        count += 1;
+        total += status.total_edges;
+        done += status.completed_edges;
+        eta = eta.max(status.eta);
+        match status.phase {
+            Preparing => preparing += 1,
+            Travelling => {
+                moving += 1;
+                congestion = congestion.or(status.blocked_at);
+            }
+            Reassembling => {}
+            Interrupted => {
+                interruption = interruption
+                    .or(status.blocked_at)
+                    .or(Some(status.destination))
+            }
+            Arrived => arrived += 1,
+        }
+        if let Some(unit) = state.unit(id)
+            && unit.role() != UnitRole::Headquarters
+            && unit.maximum_organisation().value() > 0
+        {
+            let org = u32::from(unit.organisation().value()) * 100
+                / u32::from(unit.maximum_organisation().value());
+            organisation = Some(organisation.map_or(org, |prev| prev.min(org)));
+        }
+    }
+    if count == 0 {
+        return armed.then(|| format!(
+            "Redeploy ON [B] · Right-click friendly ground · Shift queues · {}% Battalion ORG cap",
+            state.redeployment_rules().organisation_cap_percent
+        ));
+    }
+    let title = if armed {
+        "Redeploy ON [B]"
+    } else {
+        "Transport"
+    };
+    let progress = if let Some(cell) = interruption {
+        format!(
+            "Interrupted at ({}, {}) · redirect on friendly ground",
+            cell.q(),
+            cell.r()
+        )
+    } else if let Some(cell) = congestion {
+        format!("Blocked at ({}, {}) · wait or redirect", cell.q(), cell.r())
+    } else if arrived == count {
+        format!("{arrived} arrived · holding")
+    } else {
+        let phase = if preparing > 0 {
+            "Preparing"
+        } else if moving > 0 {
+            "Travelling"
+        } else {
+            "Reassembling"
+        };
+        let percent = (done * 100usize).checked_div(total).unwrap_or(0);
+        format!(
+            "{phase} {percent}% · ETA ~{} · {arrived}/{count} arrived",
+            crate::movement::format_travel_time(eta)
+        )
+    };
+    let readiness = organisation.map_or_else(String::new, |org| format!(" · min ORG {org}%"));
+    Some(format!("{title} · {progress}{readiness}"))
+}
+
 pub(super) fn parents(
     state: &GameState,
     units: &MapSelection,
