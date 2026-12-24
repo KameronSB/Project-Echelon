@@ -177,12 +177,26 @@ fn faster_than_marching_even_with_staging_and_reassembly_and_recovers_under_hold
     assert_eq!(group.assigned[0].destination, target);
     send_one(&mut game, -2);
     assert_eq!(game.unit(UNIT).unwrap().position(), cell(-32));
+    assert_eq!(
+        &checkpoint(&march, SideA)[8..12],
+        &PLAYER_ORDER_SAVE_FORMAT_VERSION.to_le_bytes()
+    );
+    assert_eq!(
+        &checkpoint(&game, SideA)[8..12],
+        &REDEPLOYMENT_SAVE_FORMAT_VERSION.to_le_bytes()
+    );
+    let scheduled = game.redeployment(UNIT).unwrap().eta.value();
     let mut replay = restart(&game, SideA);
-    let mut phases = Vec::new();
+    assert_eq!(game.redeployment(UNIT).unwrap().phase, Preparing);
+    let mut phases = vec![Preparing];
     let mut progress = 0;
     for _ in 0..400 {
         let status = game.redeployment(UNIT).unwrap();
         assert_eq!(status.destination, target);
+        assert_eq!(
+            game.clock().elapsed().value() + status.eta.value(),
+            scheduled
+        );
         assert!(status.completed_edges >= progress && status.completed_edges <= status.total_edges);
         progress = status.completed_edges;
         if phases.last() != Some(&status.phase) {
@@ -546,21 +560,25 @@ fn deploy(game: &mut GameState, side: FactionId, root: FormationId) -> Vec<UnitI
         .collect::<BTreeSet<_>>();
     assert!(destinations.contains(&target));
     assert_eq!(destinations.len(), ids.len());
-    // Members assemble close to the clicked anchor, with an actual adjacent
-    // chain for each occupied cell, including the subordinate HQs.
+    // Connected assembly areas include empty hexes between Regiments.
+    // Check each assigned cell is locally reachable on friendly terrain.
     let mut reached = BTreeSet::from([target]);
-    while reached.len() < destinations.len() {
-        let previous = reached.len();
-        for &p in &destinations {
-            if reached.iter().any(|&q| q.distance_to(p) == 1) {
-                reached.insert(p);
-            }
-        }
-        assert!(
-            reached.len() > previous,
-            "disconnected assembly {destinations:?}"
-        );
+    let range = if ids.len() <= 10 { 4 } else { 7 };
+    for _ in 0..range {
+        let adjacent: Vec<_> = reached
+            .iter()
+            .flat_map(|p| p.checked_neighbours().unwrap())
+            .filter(|&p| {
+                game.map().get(p).is_some_and(|t| t.is_traversable())
+                    && game.control_at(p) == Some(TerritorialControl::Controlled(side))
+            })
+            .collect();
+        reached.extend(adjacent);
     }
+    assert!(
+        destinations.is_subset(&reached),
+        "scattered assembly {destinations:?}"
+    );
     let mut replay = restart(game, side);
     for _ in 0..450 {
         step(game, &ids);
