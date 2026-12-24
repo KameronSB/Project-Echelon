@@ -32,6 +32,7 @@ enum Step {
     Rectangle,
     Clear,
     Hq,
+    Redeploy,
     Target,
     Speed,
     Resume,
@@ -49,6 +50,7 @@ struct Gate {
     passive: bool,
     assigned: bool,
     stacked: bool,
+    redeploy: bool,
     point: Option<Vec2>,
     before: Option<GameState>,
     contact: bool,
@@ -60,8 +62,9 @@ pub(super) fn install(app: &mut App, directory: PathBuf, mode: &str) {
     use Step::*;
     assert!(matches!(
         mode,
-        "assigned" | "unassigned" | "stacked" | "selection"
+        "assigned" | "unassigned" | "stacked" | "selection" | "redeploy"
     ));
+    let redeploy = mode == "redeploy";
     let stacked = mode == "stacked";
     let assigned = mode == "assigned" || stacked;
     let passive = std::env::var_os("ECH_AUTHORITY_PASSIVE").is_some();
@@ -87,8 +90,11 @@ pub(super) fn install(app: &mut App, directory: PathBuf, mode: &str) {
         }
         steps.push_back(Hq);
     }
+    if redeploy {
+        steps.push_back(Redeploy);
+    }
     steps.extend([Target, Speed, Resume, Observe]);
-    if mode == "selection" {
+    if mode == "selection" || redeploy {
         steps.push_back(HandBack);
     }
     steps.push_back(Finish);
@@ -101,6 +107,7 @@ pub(super) fn install(app: &mut App, directory: PathBuf, mode: &str) {
         passive,
         assigned,
         stacked,
+        redeploy,
         point: None,
         before: None,
         contact: false,
@@ -139,6 +146,13 @@ fn subjects(world: &World) -> (FormationId, UnitId, Cell) {
         .unwrap()
         .hq_unit()
         .unwrap();
+    if world.resource::<Gate>().redeploy {
+        let target = match side {
+            FactionId::SideA => Cell::new(-13, 7),
+            FactionId::SideB => Cell::new(13, -7),
+        };
+        return (owner, hq, target);
+    }
     let target = world
         .resource::<Gate>()
         .before
@@ -190,7 +204,11 @@ fn setup(world: &mut World, mut first: Local<bool>) {
         let side = state.unit(hq).unwrap().faction();
         assert_eq!(
             state.control_at(target),
-            Some(TerritorialControl::Controlled(side.opposite()))
+            Some(TerritorialControl::Controlled(if gate.redeploy {
+                side
+            } else {
+                side.opposite()
+            }))
         );
         assert_eq!(
             state.front_line_orders().count(),
@@ -215,7 +233,7 @@ fn setup(world: &mut World, mut first: Local<bool>) {
             );
         }
         eprintln!(
-            "Project Echelon gate assigned={} passive={} side={side:?} owner={owner} hq={hq} defended={target:?}",
+            "Project Echelon gate assigned={} passive={} side={side:?} owner={owner} hq={hq} target={target:?}",
             gate.assigned, gate.passive
         );
         let position = state.unit(hq).unwrap().position();
@@ -291,6 +309,7 @@ fn locate(world: &mut World, step: Step) -> Option<Vec2> {
             .iter()
             .find(|c| c.headquarters == Some(hq))
             .map(|c| c.rect.center()),
+        Redeploy => button_point(world, ToolbarAction::Redeploy),
         Target => map_point(world, target),
         Clear => map_point(world, Cell::new(-3, -6)),
         HandBack => button_point(world, ToolbarAction::ResumePlan),
@@ -402,6 +421,34 @@ fn observe(world: &mut World) -> bool {
             .all(|o| state.front_line_order(o.id()).is_some())
     );
     assert_eq!(state.offensive_plans().count(), 0);
+    if gate.redeploy {
+        assert!(tick < 1000 && !contact);
+        assert!(gate.admitted.iter().all(|&id| state.has_player_order(id)));
+        let assembled = gate.admitted.iter().all(|&id| {
+            state.redeployment(id).is_some_and(|s| {
+                s.phase == ech_sim::RedeploymentPhase::Arrived
+                    && s.completed_edges == s.total_edges
+                    && s.total_edges > 0
+                    && state.occupants_at(s.destination).contains(&id)
+            })
+        });
+        if let Some(arrival) = gate.captured {
+            assert!(assembled && captured);
+            if tick >= arrival + 48 {
+                eprintln!("Project Echelon manual hold tick={tick} HQ={hq} side={faction:?}");
+                snapshot(world, "06-held");
+                return true;
+            }
+        } else if assembled {
+            assert!(state.occupants_at(target).contains(&hq));
+            eprintln!(
+                "Project Echelon reassembled tick={tick} members={}",
+                gate.admitted.len()
+            );
+            world.resource_mut::<Gate>().captured = Some(tick);
+        }
+        return false;
+    }
     assert!(
         tick < 1000,
         "no durable occupied capture at {target:?}, contact={} holder={holder:?}",
@@ -473,7 +520,7 @@ fn verify(world: &mut World) {
         if !observe(world) {
             return;
         }
-    } else if passive && matches!(step, Hq | Target | Speed | Resume) {
+    } else if passive && matches!(step, Hq | Redeploy | Target | Speed | Resume | HandBack) {
         let mouse = world.resource::<ButtonInput<MouseButton>>();
         if mouse.just_released(MouseButton::Left) || mouse.just_released(MouseButton::Right) {
             eprintln!(
@@ -487,7 +534,21 @@ fn verify(world: &mut World) {
             Hq if world.resource::<FormationSelection>().selected() != Some(subjects(world).0) => {
                 return;
             }
+            Redeploy
+                if *world.resource::<crate::toolbar::ActiveMapTool>()
+                    != crate::toolbar::ActiveMapTool::Redeploy =>
+            {
+                return;
+            }
             Target if !mouse.just_released(MouseButton::Right) => return,
+            HandBack
+                if !matches!(
+                    world.resource::<CommandOutcome>().result,
+                    Some(CommandResult::PlanResumed { .. })
+                ) =>
+            {
+                return;
+            }
             Speed if phase < 12 => return,
             Resume if world.resource::<ClockControl>().is_paused() => return,
             _ => {}
@@ -541,6 +602,27 @@ fn verify(world: &mut World) {
             game(world).front_line_orders().count()
         );
         snapshot(world, "03-receipt");
+    } else if step == Speed && world.resource::<Gate>().redeploy {
+        let (owner, hq, target) = subjects(world);
+        let outcome = world.resource::<CommandOutcome>();
+        assert!(outcome.player_order_redeploy && !outcome.player_order_append);
+        assert_eq!(outcome.player_order_target, Some(target));
+        let group = outcome.player_order.as_ref().unwrap();
+        let admitted = group.assigned.iter().map(|a| a.unit_id).collect::<Vec<_>>();
+        assert_eq!(admitted, game(world).player_order_units(owner));
+        assert_eq!(admitted.len(), 10);
+        assert!(group.unassigned.is_empty());
+        assert_eq!(game(world).redeployment(hq).unwrap().destination, target);
+        let before = world.resource::<Gate>().before.as_ref().unwrap();
+        for &id in &admitted {
+            assert!(game(world).has_player_order(id));
+            assert_eq!(
+                before.unit(id).unwrap().position(),
+                game(world).unit(id).unwrap().position()
+            );
+        }
+        eprintln!("Project Echelon transport admission {admitted:?} target={target:?}");
+        world.resource_mut::<Gate>().admitted = admitted;
     } else if step == Speed {
         let (owner, _, target) = subjects(world);
         let members = game(world).effective_operational_manoeuvre_battalion_ids(owner);

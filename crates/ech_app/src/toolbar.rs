@@ -289,9 +289,9 @@ fn clamp_toolbar(
 
 fn toolbar_width(context: ToolbarContext) -> f32 {
     match context {
-        ToolbarContext::FormationSelection | ToolbarContext::GroupingSelection => {
-            COMPACT_TOOLBAR_WIDTH
-        }
+        // Only the formation row adds a Redeploy icon and its inter-button gap.
+        ToolbarContext::FormationSelection => COMPACT_TOOLBAR_WIDTH + ICON_BUTTON_WIDTH + 7.0,
+        ToolbarContext::GroupingSelection => COMPACT_TOOLBAR_WIDTH,
         ToolbarContext::OffensivePlan | ToolbarContext::FrontLineObjective => {
             OFFENSIVE_TOOLBAR_WIDTH
         }
