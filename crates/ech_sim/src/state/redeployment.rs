@@ -760,6 +760,102 @@ mod tests {
             if group.assigned.len() == 1 && group.assigned[0].destination == cell(q))
     }
 
+    #[test]
+    fn specialised_mixed_orders_keep_leg_pace_through_queues_and_replay() {
+        let fast = UnitId::new(2);
+        let mut game = fixture();
+        game.insert_unit(Unit::new_battalion(
+            fast,
+            FactionId::SideA,
+            "Scout",
+            cell(-4),
+            crate::BattalionType::MotorisedRecon,
+        ))
+        .unwrap();
+        let expected = Some([6, 9, 18]);
+        let mut single = game.clone();
+        single.apply_command(&GameCommand::PlayerOrder {
+            unit_ids: vec![fast],
+            target: cell(1),
+            append: false,
+        });
+        single.advance_ticks(3);
+        assert_eq!(single.unit(fast).unwrap().position(), cell(-3));
+        assert_eq!(single.order(fast).unwrap().march_pace(), None);
+        let result = game.apply_command(&GameCommand::PlayerOrder {
+            unit_ids: vec![fast, ID],
+            target: cell(1),
+            append: false,
+        });
+        assert!(
+            matches!(result, CommandResult::GroupAreaMove(ref group) if group.assigned.len()==2),
+            "{result:?}"
+        );
+        game.advance_ticks(3);
+        for id in [ID, fast] {
+            assert_eq!(game.unit(id).unwrap().position(), cell(-4));
+            let order = game.order(id).unwrap();
+            assert_eq!(order.march_pace(), expected);
+            assert_eq!(
+                order.estimated_remaining(&game).value(),
+                order
+                    .active_route()
+                    .unwrap()
+                    .route()
+                    .total_duration()
+                    .value()
+                    - 3
+            );
+        }
+        let result = game.apply_command(&GameCommand::Redeploy {
+            unit_ids: vec![fast, ID],
+            target: cell(7),
+            append: true,
+        });
+        assert!(
+            matches!(result, CommandResult::GroupAreaMove(ref group) if group.assigned.len()==2),
+            "{result:?}"
+        );
+        game.apply_command(&GameCommand::PlayerMove {
+            unit_ids: vec![fast],
+            target: cell(-2),
+            append: true,
+        });
+        let legs = game.order(fast).unwrap().waypoints().collect::<Vec<_>>();
+        assert_eq!(
+            legs.iter().map(|leg| leg.march_pace()).collect::<Vec<_>>(),
+            vec![expected, expected, None]
+        );
+        assert_eq!(legs[1].entry_cause(), UnitEntryCause::Redeployment);
+        assert!(!legs[1].entry_cause().permits_territorial_capture());
+        let mut replay = FrozenSimulation::capture(&game)
+            .unwrap()
+            .restore(game.map.clone())
+            .unwrap();
+        let mut saw_transport = false;
+        for _ in 0..115 {
+            game.advance_one_tick();
+            replay.advance_one_tick();
+            assert_eq!(game, replay);
+            if let Some(status) = game.redeployment(fast)
+                && status.phase == RedeploymentPhase::Preparing
+            {
+                saw_transport = true;
+                let order = game.order(fast).unwrap();
+                assert_eq!(order.march_pace(), expected);
+                let edges = order.active_route().unwrap().route().path().len() - 1;
+                assert_eq!(
+                    game.transport.active[&fast].travel.value(),
+                    2 * edges as u64
+                );
+            }
+        }
+        assert!(saw_transport);
+        assert_eq!(game.unit(fast).unwrap().position(), cell(-2));
+        assert!(game.has_player_order(fast));
+        game.validate_movement_order_index().unwrap();
+    }
+
     fn restart(state: &GameState) -> GameState {
         let frozen = FrozenSimulation::capture(state).unwrap();
         let metadata = SaveMetadata {

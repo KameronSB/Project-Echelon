@@ -62,6 +62,7 @@ struct FriendlyUnit {
     coverage_candidate: bool,
     local: bool,
     supports_current_operation: bool,
+    screen_radius: u8,
     reserve: bool,
     usable_reserve: bool,
     deployed_reserve: bool,
@@ -518,25 +519,13 @@ impl GameState {
                         transferring,
                         false,
                     );
-                    if let Some(radius) = unit
-                        .battalion_definition()
-                        .map(|def| def.observation_radius.min(MAX_SCREEN_RADIUS))
-                        .filter(|&radius| radius != 0)
-                        && sector_unit.local
-                        && sector_unit.ready
-                        && sector_unit.supports_current_operation
-                        && !sector_unit.reserve
-                        && self.engagement_for_unit(unit.id()).is_none()
-                        && self
-                            .order(unit.id())
-                            .is_none_or(|order| !order.status().is_active())
-                    {
+                    if sector_unit.screen_radius != 0 {
                         let screens = &mut scopes[index].screens;
                         if screens.len() < MAX_SCREENS_PER_SECTOR
                             || screens.contains_key(&unit.position())
                         {
                             let reach = screens.entry(unit.position()).or_default();
-                            *reach = (*reach).max(radius);
+                            *reach = (*reach).max(sector_unit.screen_radius);
                         }
                     }
                     scopes[index].roster.include(sector_unit);
@@ -610,12 +599,11 @@ impl GameState {
             self.front_line_unit_component(scope.source, id)
                 .is_some_and(|component| Some(component) != scope.primary)
         });
-        let other_duty = restricted
+        let other_assignment = restricted
             || secondary
             || admitted_duty
             || excluded_attachment
             || (outside_operation && !held)
-            || self.defensive_manual(id)
             || self.mission_for_unit(id).is_some()
             || source_assignment.is_some_and(|assigned| {
                 Some(assigned) != source || self.fallback_holds_unit(assigned, id)
@@ -656,6 +644,15 @@ impl GameState {
                 && !record.manual_units.contains(&id)
         });
         let ready = self.offensive_ready(id, crate::OffensivePosture::Balanced);
+        // A stationary player-held screen observes without releasing the
+        // player's hold or contributing attack to someone else's operation.
+        let screen_radius = if local && ready && !other_assignment && !busy && !reserve {
+            unit.battalion_definition()
+                .map_or(0, |def| def.observation_radius.min(MAX_SCREEN_RADIUS))
+        } else {
+            0
+        };
+        let other_duty = other_assignment || self.defensive_manual(id);
         let supply = self.supply.config.as_ref().and_then(|config| {
             self.supply
                 .stocks
@@ -680,6 +677,7 @@ impl GameState {
                 && local,
             local,
             supports_current_operation: !other_duty,
+            screen_radius,
             reserve,
             usable_reserve: held && coherent && !reserve_movement,
             deployed_reserve,

@@ -1,6 +1,44 @@
 use super::*;
 use ech_core::{Elevation, MicroHexMap, MicroHexTile, TerrainClass};
 
+#[test]
+#[ignore = "requires installed Northern Italy V3 terrain"]
+fn specialised_recon_review_uses_installed_italy_and_real_deployment_orders() {
+    let dir = std::env::var_os("ECH_V3_ASSET_DIR").map_or_else(
+        || {
+            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../../map-generation/output/northern-italy-v3")
+        },
+        std::path::PathBuf::from,
+    );
+    let data = ech_core::imported_map::ImportedMap::load(&dir).unwrap();
+    let rivers = crate::RiverCrossings::from_imported(
+        &data.rivers,
+        &data.map,
+        crate::RiverCrossingRules::v1(),
+    )
+    .unwrap();
+    let mut game = crate::build_mixed_northern_italy_free_play(data.map, rivers).unwrap();
+    game.prepare_role_review(crate::RoleReview::Recon).unwrap();
+    let army = FormationId::new(20049);
+    let report = game.strength_report(army).unwrap();
+    assert_eq!(
+        report.enemy.confidence(),
+        StrengthConfidence::Reconnaissance
+    );
+    assert!(report.enemy.recon_cells > 0);
+    assert_eq!(
+        report.enemy.recon_cells,
+        report
+            .sectors
+            .iter()
+            .map(|s| s.enemy.recon_cells)
+            .sum::<usize>()
+    );
+    assert!(report.enemy.reserve.is_none() && !report.enemy.attack_observed);
+    println!("{army:?} t{} {:?}", report.observed_at, report.enemy);
+}
+
 fn army_fixture() -> (GameState, FormationId) {
     let mut map = MicroHexMap::new();
     for q in -10..=10 {
@@ -63,6 +101,85 @@ fn open_front(game: &mut GameState, army: FormationId) -> FrontLineOrderId {
         panic!("{result:?}");
     };
     order_id
+}
+
+#[test]
+fn specialised_recon_extends_only_live_local_evidence_and_never_creates_targets() {
+    let (mut game, army) = army_fixture();
+    open_front(&mut game, army);
+    game.advance_ticks(96);
+    let (base, cells, work) = game.strength_observation(army).unwrap();
+    let (mut screened, scout, extra) = game
+        .player_order_units(army)
+        .into_iter()
+        .find_map(|id| {
+            let unit = game.unit(id)?;
+            if unit.role() != UnitRole::Battalion {
+                return None;
+            }
+            let mut trial = game.clone();
+            trial.units.insert(
+                id,
+                Unit::new_battalion(
+                    id,
+                    unit.faction(),
+                    "Screen",
+                    unit.position(),
+                    crate::BattalionType::MotorisedRecon,
+                ),
+            );
+            let (_, expanded, _) = trial.strength_observation(army)?;
+            let extra = expanded
+                .difference(&cells)
+                .copied()
+                .find(|&cell| trial.occupants_at(cell).is_empty())?;
+            Some((trial, id, extra))
+        })
+        .expect("contact has an eligible forward Battalion");
+    let (observed, _, extended_work) = screened.strength_observation(army).unwrap();
+    assert_eq!(
+        observed.enemy.confidence(),
+        StrengthConfidence::Reconnaissance
+    );
+    assert_eq!(
+        extended_work.cells_read,
+        work.cells_read + observed.enemy.recon_cells as u64
+    );
+    assert!(observed.enemy.recon_cells <= 61);
+    assert!(extra.distance_to(screened.unit(scout).unwrap().position()) <= 4);
+    let defender = Unit::new_battalion(
+        UnitId::new(90_001),
+        FactionId::SideB,
+        "Distant defence",
+        extra,
+        crate::BattalionType::LightArmour,
+    );
+    game.insert_unit(defender.clone()).unwrap();
+    screened.insert_unit(defender).unwrap();
+    assert_eq!(game.assess_strength(army).unwrap().enemy, base.enemy);
+    let after = screened.assess_strength(army).unwrap();
+    let expected = screened.estimate_enemy_strength(FactionId::SideA, extra);
+    assert!(expected.defence_power > 0);
+    assert_eq!(
+        after.enemy.deployed.unwrap().minimum.defence,
+        observed.enemy.deployed.unwrap().minimum.defence + u64::from(expected.defence_power)
+    );
+    assert_eq!(
+        after.enemy.deployed.unwrap().minimum.defence,
+        after
+            .sectors
+            .iter()
+            .map(|sector| sector.enemy.deployed.unwrap().minimum.defence)
+            .sum::<u64>()
+    );
+    assert!(after.opportunity(extra).is_none());
+    assert!(!after.enemy.attack_observed && after.enemy.reserve.is_none());
+    screened
+        .units
+        .get_mut(&scout)
+        .unwrap()
+        .apply_combat_losses(74, 0);
+    assert_eq!(screened.assess_strength(army).unwrap().enemy, base.enemy);
 }
 
 #[test]
