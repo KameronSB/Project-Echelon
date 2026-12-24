@@ -63,7 +63,7 @@ impl GameState {
             );
         }
         for unit in self.units.values() {
-            let authorised = config.establishment(unit.role());
+            let authorised = config.establishment(unit);
             let ratio = u64::from(unit.strength().value().min(unit.maximum_strength().value()));
             let maximum = u64::from(unit.maximum_strength().value()).max(1);
             let actual = if unit.is_on_map() {
@@ -373,7 +373,7 @@ impl GameState {
         };
         let record = UnitPersonnel::new(
             unit.faction(),
-            config.establishment(unit.role()),
+            config.establishment(unit),
             PersonnelCounts::default(),
         );
         let (_, leadership, combat) = record.factors(config.leadership_floor_basis_points);
@@ -647,11 +647,12 @@ impl GameState {
             }
             return Ok(());
         }
-        self.personnel
+        let config = self
+            .personnel
             .config
             .as_ref()
-            .ok_or("missing personnel configuration")?
-            .validate()?;
+            .ok_or("missing personnel configuration")?;
+        config.validate()?;
         if self.personnel.records.len() != self.units.len()
             || self.personnel.records.len() > crate::personnel::MAX_PERSONNEL_UNITS
         {
@@ -673,6 +674,7 @@ impl GameState {
                 .get(&id)
                 .ok_or("personnel references absent unit")?;
             if record.faction != unit.faction()
+                || record.authorised != config.establishment(unit)
                 || !record.actual.within(record.authorised)
                 || record.authorised.total() == 0
                 || record.authorised.total() > 65_535
@@ -680,14 +682,7 @@ impl GameState {
                 || record.casualty_strength_remainder
                     >= u64::from(unit.maximum_strength().value()).max(1)
                 || record.replacement_credit
-                    > record.authorised.total()
-                        * u64::from(
-                            self.personnel
-                                .config
-                                .as_ref()
-                                .ok_or("missing personnel configuration")?
-                                .hourly_rate_basis_points,
-                        )
+                    > record.authorised.total() * u64::from(config.hourly_rate_basis_points)
                         + CREDIT_DENOMINATOR
                         - 1
                 || record

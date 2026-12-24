@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{CountryId, FactionId, FormationId, UnitId, UnitRole};
+use crate::{BattalionType, CountryId, FactionId, FormationId, Unit, UnitId};
 
 pub(crate) const MAX_PERSONNEL_UNITS: usize = 65_536;
 
@@ -154,7 +154,7 @@ impl PersonnelConfig {
             supply_off_policy,
             hourly_rate_basis_points: 200,
             leadership_floor_basis_points: 5_000,
-            infantry_establishment: PersonnelCounts::new(800, 80, 20),
+            infantry_establishment: BattalionType::Infantry.definition().personnel,
             headquarters_establishment: PersonnelCounts::new(40, 8, 2),
         }
     }
@@ -176,10 +176,11 @@ impl PersonnelConfig {
         }
         Ok(())
     }
-    pub(crate) const fn establishment(&self, role: UnitRole) -> PersonnelCounts {
-        match role {
-            UnitRole::Battalion => self.infantry_establishment,
-            UnitRole::Headquarters => self.headquarters_establishment,
+    pub(crate) const fn establishment(&self, unit: &Unit) -> PersonnelCounts {
+        match unit.battalion_type() {
+            Some(BattalionType::Infantry) => self.infantry_establishment,
+            Some(kind) => kind.definition().personnel,
+            None => self.headquarters_establishment,
         }
     }
 }

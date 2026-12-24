@@ -409,6 +409,11 @@ impl GameState {
             if unit.technical_label().len() > 256 {
                 return Err(invalid("unit label budget exceeded"));
             }
+            if !unit.valid_profiles() {
+                return Err(invalid(
+                    "inconsistent unit role, movement or combat profile",
+                ));
+            }
         }
         for order in self.orders.values() {
             if order.waypoint_count() > MAX_GEOMETRY

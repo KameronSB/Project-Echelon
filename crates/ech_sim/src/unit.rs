@@ -225,23 +225,7 @@ impl Unit {
         movement_profile: MovementProfile,
         role: UnitRole,
     ) -> Self {
-        let (movement_profile, combat_profile) = match (role, movement_profile) {
-            (UnitRole::Headquarters, _) => (
-                MovementProfile::ProvisionalGround,
-                CombatProfileId::Headquarters,
-            ),
-            (
-                _,
-                MovementProfile::ProvisionalGround
-                | MovementProfile::Specialised(BattalionType::Infantry),
-            ) => (
-                MovementProfile::ProvisionalGround,
-                CombatProfileId::InfantryBattalion,
-            ),
-            (_, MovementProfile::Specialised(kind)) => {
-                (movement_profile, CombatProfileId::Specialised(kind))
-            }
-        };
+        let (movement_profile, combat_profile) = Self::canonical_profiles(role, movement_profile);
         let profile = CombatProfile::for_id(combat_profile);
         Self {
             id,
@@ -259,6 +243,38 @@ impl Unit {
             staffing_combat_basis_points: None,
             staffing_recovery_basis_points: None,
         }
+    }
+
+    fn canonical_profiles(
+        role: UnitRole,
+        movement: MovementProfile,
+    ) -> (MovementProfile, CombatProfileId) {
+        match (role, movement) {
+            (UnitRole::Headquarters, _) => (
+                MovementProfile::ProvisionalGround,
+                CombatProfileId::Headquarters,
+            ),
+            (
+                _,
+                MovementProfile::ProvisionalGround
+                | MovementProfile::Specialised(BattalionType::Infantry),
+            ) => (
+                MovementProfile::ProvisionalGround,
+                CombatProfileId::InfantryBattalion,
+            ),
+            (_, MovementProfile::Specialised(kind)) => {
+                (movement, CombatProfileId::for_battalion(kind))
+            }
+        }
+    }
+
+    /// Reject mismatched or noncanonical IDs before exposing restored authority.
+    pub(crate) fn valid_profiles(&self) -> bool {
+        let profile = self.combat_profile();
+        (self.movement_profile, self.combat_profile)
+            == Self::canonical_profiles(self.role, self.movement_profile)
+            && self.maximum_strength == profile.maximum_strength()
+            && self.maximum_organisation == profile.maximum_organisation()
     }
 
     #[must_use]
@@ -459,6 +475,30 @@ mod tests {
     use super::{FactionId, Unit, UnitId};
     use crate::{MovementProfile, Organisation, Strength, UnitDisposition, UnitRole};
     use ech_core::MicroHexCoord;
+
+    #[test]
+    fn battalion_profiles_reject_cross_role_and_noncanonical_save_data() {
+        let mut unit = Unit::new_battalion(
+            UnitId::new(42),
+            FactionId::SideB,
+            "AC",
+            MicroHexCoord::new(-2, 0),
+            crate::BattalionType::ArmouredCarRecon,
+        );
+        assert!(unit.valid_profiles());
+        unit.role = UnitRole::Headquarters;
+        assert!(!unit.valid_profiles());
+        unit.role = UnitRole::Battalion;
+        unit.movement_profile = MovementProfile::Specialised(crate::BattalionType::LightArmour);
+        assert!(!unit.valid_profiles());
+        unit.movement_profile =
+            MovementProfile::Specialised(crate::BattalionType::ArmouredCarRecon);
+        unit.maximum_organisation = Organisation::new(100);
+        assert!(!unit.valid_profiles());
+        unit.combat_profile = crate::CombatProfileId::Specialised(crate::BattalionType::Infantry);
+        unit.movement_profile = MovementProfile::Specialised(crate::BattalionType::Infantry);
+        assert!(!unit.valid_profiles());
+    }
 
     #[test]
     fn unit_id_ordering_and_equality_are_deterministic() {

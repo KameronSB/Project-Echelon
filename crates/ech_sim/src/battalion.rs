@@ -5,6 +5,9 @@ use crate::PersonnelCounts;
 use ech_core::TerrainClass;
 use serde::{Deserialize, Serialize};
 
+#[cfg(test)]
+mod tests;
+
 /// Stable simulation and scenario identity. Wire order is append-only.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
 #[repr(u8)]

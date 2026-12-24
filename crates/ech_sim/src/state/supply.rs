@@ -255,24 +255,7 @@ impl GameState {
         }
         let engaged = self.engagements.contains_key(&unit.id());
         let moving = self.active_movement_order_ids.contains(&unit.id());
-        match unit.role() {
-            UnitRole::Headquarters => {
-                if engaged || moving {
-                    config.headquarters_active_demand
-                } else {
-                    config.headquarters_demand
-                }
-            }
-            UnitRole::Battalion => {
-                if engaged {
-                    config.engaged_demand
-                } else if moving {
-                    config.moving_demand
-                } else {
-                    config.stationary_demand
-                }
-            }
-        }
+        config.demand_for(unit, engaged, moving)
     }
 
     fn supply_connection(&self, unit: &Unit) -> (Option<SupplySourceId>, SupplyAccessReason) {

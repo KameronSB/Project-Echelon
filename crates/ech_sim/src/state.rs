@@ -791,13 +791,23 @@ impl GameState {
         participants: &[UnitId],
         target: MicroHexCoord,
     ) -> u32 {
+        let terrain = self.map.get(target).map(|tile| tile.terrain());
         participants
             .iter()
             .filter_map(|id| self.units.get(id))
             .map(|unit| {
                 let ordinary = self.aggregate_unit_combat_value(&[unit.id()], true);
-                crate::combat::scale_attack_remaining(
+                let terrain_adjusted = terrain.zip(unit.battalion_definition()).map_or(
                     ordinary,
+                    |(terrain, definition)| {
+                        crate::combat::scale_attack_remaining(
+                            ordinary,
+                            definition.terrain_attack_percent(terrain) * 100,
+                        )
+                    },
+                );
+                crate::combat::scale_attack_remaining(
+                    terrain_adjusted,
                     self.river_crossings
                         .attack_remaining_basis_points(unit.position(), target),
                 )
