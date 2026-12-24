@@ -185,23 +185,31 @@ fn trial(
         .map_err(|e| format!("{e:?}"))?;
     let mut arrived = 0;
     let mut interrupted = 0;
+    let mut waiting = 0;
     for (id, destination, passage_row) in destinations {
         let unit = state.unit(id).ok_or("lost physical unit")?;
         if !state.has_player_order(id) {
             return Err(format!("lost manual hold on {id:?}"));
         }
         if case == Case::Interrupted {
-            if unit.position().r() >= passage_row
-                || !state
-                    .redeployment(id)
-                    .is_some_and(|s| s.phase == RedeploymentPhase::Interrupted)
-            {
-                return Err(format!(
-                    "failed to stop {id:?} before lost passage: {:?}",
-                    state.redeployment(id)
-                ));
+            if unit.position().r() >= passage_row {
+                return Err(format!("{id:?} crossed a lost passage"));
             }
-            interrupted += 1;
+            let status = state.redeployment(id).ok_or("lost strategic status")?;
+            let blocked = status.blocked_at.ok_or("missing obstruction")?;
+            // The first ranks halt at the new boundary. Their full stacks
+            // physically block following units, which remain live orders.
+            match status.phase {
+                RedeploymentPhase::Interrupted if blocked.r() == passage_row => interrupted += 1,
+                RedeploymentPhase::Travelling
+                    if state
+                        .remaining_capacity(blocked, unit.faction())
+                        .is_some_and(|free| free.value() == 0) =>
+                {
+                    waiting += 1
+                }
+                _ => return Err(format!("unexplained halt for {id:?}: {status:?}")),
+            }
         } else if unit.position() == destination {
             arrived += 1;
         } else {
@@ -212,13 +220,16 @@ fn trial(
         }
     }
     let backlog = state.active_movement_order_ids().len();
-    if backlog != 0 || state.clock().elapsed().value() != ticks {
+    if backlog != waiting
+        || (case == Case::Interrupted && interrupted == 0)
+        || state.clock().elapsed().value() != ticks
+    {
         return Err(format!(
             "unfinished run: {backlog} active after {ticks} ticks"
         ));
     }
     let outcome = json!({
-        "redeployed":strategic_units, "arrived":arrived, "interrupted":interrupted, "closed_cells":closures,
+        "redeployed":strategic_units, "arrived":arrived, "interrupted":interrupted, "closed_cells":closures, "waiting_for_capacity":waiting,
         "peak_active_orders":peak, "ending_active_orders":backlog, "last_active_tick":last_active,
         "ticks_delivered":state.clock().elapsed().value(), "admission_searches":work.movement_searches,
         "admission_nodes":work.movement_nodes_visited, "tick_searches":tick_work.movement_searches,
