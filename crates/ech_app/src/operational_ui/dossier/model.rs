@@ -1016,7 +1016,7 @@ impl Sheet {
                     );
                     if profile.observation_radius > 0 {
                         result.row("Reconnaissance", format!(
-                            "Screens up to {} hexes away. Check the Corps or Army strength report for observed cells.",
+                            "Halt a ready scout near its Corps front, free of reserve or other duties. It can screen up to {} hexes for Corps and Army reports.",
                             profile.observation_radius
                         ));
                     }

@@ -239,7 +239,7 @@ pub(crate) enum Control {
 }
 
 #[derive(Resource)]
-pub(super) struct Guide {
+pub(crate) struct Guide {
     steps: &'static [Step],
     index: usize,
     observed: Vec<bool>,
@@ -247,7 +247,9 @@ pub(super) struct Guide {
     shown: Option<(usize, bool)>,
     box_revision: u64,
     order_revision: u64,
-    admitted: Vec<UnitId>,
+    admitted: Vec<(UnitId, Cell)>,
+    march_revision: u64,
+    saw_lead: bool,
     journey: redeployment::Evidence,
     owner: Option<FormationId>,
     transfer: Option<(FormationId, ech_sim::RelocationPlanId)>,
@@ -274,6 +276,7 @@ impl Guide {
                 self.observed.fill(false);
                 self.paused = false;
                 self.admitted.clear();
+                self.saw_lead = false;
                 self.journey.reset_progress();
             }
             Control::Pause => self.paused = !self.paused,
@@ -323,7 +326,12 @@ impl Guide {
             if let Goal::Order(..) = goal
                 && let Some(group) = &outcome.player_order
             {
-                self.admitted = group.assigned.iter().map(|a| a.unit_id).collect();
+                self.admitted = group
+                    .assigned
+                    .iter()
+                    .map(|a| (a.unit_id, a.destination))
+                    .collect();
+                self.march_revision = outcome.player_order_revision;
             }
             self.observed[self.index] = true;
             self.index += 1;
@@ -381,6 +389,20 @@ impl Guide {
                     return false;
                 };
                 let members = state.player_order_units(id);
+                if matches!(
+                    self.steps.get(self.index + 1),
+                    Some(Step(Role(roles::Stage::Column), _, _))
+                ) && (outcome.player_order_append
+                    || members.len() != 10
+                    || !group.unassigned.is_empty()
+                    || !group
+                        .assigned
+                        .iter()
+                        .map(|a| a.unit_id)
+                        .eq(members.iter().copied()))
+                {
+                    return false;
+                }
                 formations.iter().eq([id])
                     && group.assigned.len() + group.unassigned.len() == members.len()
                     && group.assigned.iter().all(|a| members.contains(&a.unit_id))
@@ -396,7 +418,7 @@ impl Guide {
             Occupy(id, cell) => {
                 state.control_at(cell) == Some(TerritorialControl::Controlled(FactionId::SideA))
                     && state.occupants_at(cell).iter().any(|u| {
-                        self.admitted.contains(u)
+                        self.admitted.iter().any(|(id, _)| id == u)
                             && state.has_player_order(*u)
                             && state.player_order_units(id).contains(u)
                     })
@@ -593,6 +615,8 @@ pub(super) fn start(world: &mut World, review: Review) {
         box_revision: world.resource::<MapSelection>().box_revision(),
         order_revision: world.resource::<CommandOutcome>().player_order_revision,
         admitted: vec![],
+        march_revision: 0,
+        saw_lead: false,
         journey: redeployment::Evidence::opening(state),
         root,
         heading,
@@ -1383,6 +1407,66 @@ mod tests {
         assert_eq!(world.resource::<MapSelection>().units().len(), 2);
         assert!(world.resource::<CommandQueue>().is_empty());
         assert_eq!(world.resource::<SimulationResource>().state(), &before);
+    }
+
+    #[test]
+    #[ignore = "uses the installed Northern Italy V3 package"]
+    fn guided_column_requires_full_march_and_all_original_destinations() {
+        let review = Review::from_launch("roles-division", FactionId::SideA, false).unwrap();
+        let (mut sim, _) =
+            super::super::load_scenario(super::super::Scenario::ItalyFreePlay).unwrap();
+        sim.set_player_faction(FactionId::SideA);
+        sim.prepare_frontage_review(review).unwrap();
+        sim.advance_one_tick();
+        let mut world = open_lesson(review, sim);
+        world.resource_mut::<FormationSelection>().select(FIRST);
+        let target = Cell::new(-7, 8);
+        let unit_ids = world
+            .resource::<SimulationResource>()
+            .state()
+            .player_order_units(FIRST);
+        let ech_sim::CommandResult::GroupAreaMove(group) = world
+            .resource_mut::<SimulationResource>()
+            .apply_player_command(&GameCommand::PlayerOrder {
+                unit_ids,
+                target,
+                append: false,
+            })
+            .unwrap()
+        else {
+            panic!("expected a march")
+        };
+        for revision in 1..=3 {
+            let mut receipt = world.resource_mut::<CommandOutcome>();
+            receipt.player_order_revision = revision;
+            receipt.player_order_target = Some(target);
+            receipt.player_order_append = revision == 2;
+            let mut result = group.clone();
+            if revision == 1 {
+                result.assigned.pop();
+            }
+            receipt.player_order = Some(result);
+            observe(&mut world);
+            assert_eq!(world.resource::<Guide>().index, usize::from(revision == 3));
+        }
+        for _ in 0..240 {
+            world
+                .resource_mut::<SimulationResource>()
+                .advance_one_tick();
+        }
+        // Even an otherwise complete march cannot prove a different receipt
+        // or a mismatched position in the original assignment.
+        world.resource_mut::<CommandOutcome>().player_order_revision = 4;
+        observe(&mut world);
+        assert_eq!(world.resource::<Guide>().index, 1);
+        world.resource_mut::<CommandOutcome>().player_order_revision = 3;
+        let saved = world.resource::<Guide>().admitted[0].1;
+        world.resource_mut::<Guide>().admitted[0].1 = DEFENDED;
+        observe(&mut world);
+        assert_eq!(world.resource::<Guide>().index, 1);
+        world.resource_mut::<Guide>().admitted[0].1 = saved;
+        observe(&mut world);
+        assert!(world.resource::<Guide>().current().is_none());
     }
 
     #[test]

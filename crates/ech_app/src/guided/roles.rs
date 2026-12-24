@@ -163,6 +163,21 @@ fn race(id: UnitId) -> (Cell, UnitId, u64) {
     }
 }
 
+impl Guide {
+    // Both scouts can arrive within a single rendered frame. Remember the
+    // physical lead at tick resolution without changing clock or order state.
+    pub(crate) fn observe_race_tick(&mut self, state: &ech_sim::GameState) {
+        if !self.paused
+            && !self.saw_lead
+            && let Some(Goal::Role(Stage::Lead(id))) = self.current()
+        {
+            let (cell, other, _) = race(id);
+            let occupants = state.occupants_at(cell);
+            self.saw_lead = occupants.contains(&id) && !occupants.contains(&other);
+        }
+    }
+}
+
 impl Stage {
     pub(super) fn anchor(self) -> Cell {
         match self {
@@ -206,7 +221,7 @@ impl Stage {
                                         .is_some_and(|a| a.unit_id == id && a.destination == cell)
                             })
                     }
-                    Self::Lead(_) => at(id, cell) && !at(other, cell),
+                    Self::Lead(_) => at(id, cell) && (guide.saw_lead || !at(other, cell)),
                     _ => at(id, cell) && at(other, cell),
                 }
             }
@@ -230,12 +245,16 @@ impl Stage {
             }
             Self::Column => {
                 guide.admitted.len() == 10
-                    && guide.admitted.iter().all(|&id| {
-                        state.has_player_order(id)
-                            && state.order(id).is_some_and(|o| {
-                                o.status() == ech_sim::OrderStatus::Completed
-                                    && o.issued_at() == ech_sim::SimTick::ZERO
-                            })
+                    && guide.march_revision
+                        == world.resource::<CommandOutcome>().player_order_revision
+                    && guide.admitted.iter().all(|&(id, cell)| {
+                        at(id, cell)
+                            && state.occupants_at(cell).contains(&id)
+                            && state.has_player_order(id)
+                            && state.redeployment(id).is_none()
+                            && state
+                                .order(id)
+                                .is_some_and(|o| o.status() == ech_sim::OrderStatus::Completed)
                     })
             }
             Self::Transfer => {
