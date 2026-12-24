@@ -19,6 +19,13 @@ and hold after reassembly. Press **B** again for normal marches and attacks.
 [Strategic Redeployment V1](docs/strategic-redeployment-v1.md) includes
 eight guided exercises, from a two-Battalion race to moving an Army.
 
+To try a mixed force, open **Scenarios → Developer / Legacy → Gameplay
+review → Specialised Battalion Roles V1**. Choose **Guided play** to
+compare scouts, armour and infantry or **Free play** to experiment with
+the same roster. The [eight exercises](docs/specialised-battalion-roles-v1.md)
+also show how to lend a scout and transfer the last Corps out of an Army.
+Ordinary Free Play keeps its original roster.
+
 **[Presentation Scalability V2](docs/presentation-scalability-v2.md)** follows
 the mouse wheel from individual Battalions and HQs through Regiment, Division,
 Corps and Regional views. Click a counted stack to choose the exact units.
