@@ -4,7 +4,8 @@ use ech_core::MicroHexCoord;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    CombatProfile, CombatProfileId, MovementProfile, Organisation, Strength, UnitDisposition,
+    BattalionDefinition, BattalionType, CombatProfile, CombatProfileId, MovementProfile,
+    Organisation, Strength, UnitDisposition,
 };
 
 /// Number of stack points a unit occupies. This is deliberately distinct from
@@ -164,6 +165,37 @@ pub struct Unit {
 }
 
 impl Unit {
+    /// Creates a full-strength Battalion for scenario placement.
+    #[must_use]
+    pub fn new_battalion(
+        id: UnitId,
+        faction: FactionId,
+        technical_label: impl Into<String>,
+        position: MicroHexCoord,
+        kind: BattalionType,
+    ) -> Self {
+        Self::new(
+            id,
+            faction,
+            technical_label,
+            position,
+            MovementProfile::Specialised(kind),
+        )
+    }
+
+    #[must_use]
+    pub const fn battalion_type(&self) -> Option<BattalionType> {
+        self.combat_profile.battalion_type()
+    }
+
+    #[must_use]
+    pub const fn battalion_definition(&self) -> Option<&'static BattalionDefinition> {
+        match self.battalion_type() {
+            Some(kind) => Some(kind.definition()),
+            None => None,
+        }
+    }
+
     /// Creates a unit with the supplied authoritative movement profile.
     #[must_use]
     pub fn new(
@@ -193,9 +225,22 @@ impl Unit {
         movement_profile: MovementProfile,
         role: UnitRole,
     ) -> Self {
-        let combat_profile = match role {
-            UnitRole::Battalion => CombatProfileId::InfantryBattalion,
-            UnitRole::Headquarters => CombatProfileId::Headquarters,
+        let (movement_profile, combat_profile) = match (role, movement_profile) {
+            (UnitRole::Headquarters, _) => (
+                MovementProfile::ProvisionalGround,
+                CombatProfileId::Headquarters,
+            ),
+            (
+                _,
+                MovementProfile::ProvisionalGround
+                | MovementProfile::Specialised(BattalionType::Infantry),
+            ) => (
+                MovementProfile::ProvisionalGround,
+                CombatProfileId::InfantryBattalion,
+            ),
+            (_, MovementProfile::Specialised(kind)) => {
+                (movement_profile, CombatProfileId::Specialised(kind))
+            }
         };
         let profile = CombatProfile::for_id(combat_profile);
         Self {

@@ -5,6 +5,8 @@
 mod battle_group_supply_demo;
 pub use battle_group_supply_demo::*;
 mod battle_groups;
+mod battalion;
+pub use battalion::{BattalionDefinition, BattalionType};
 mod breakthrough;
 pub use battle_groups::*;
 mod clock;
