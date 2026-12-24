@@ -40,6 +40,11 @@ pub(crate) struct SimulationResource {
 }
 
 impl SimulationResource {
+    /// Only the opt-in native timing fixture installs synthetic infrastructure.
+    pub(crate) fn rail_probe_state_mut(&mut self) -> &mut GameState {
+        &mut self.state
+    }
+
     pub(crate) fn provisional() -> Self {
         let map = generate_synthetic_map(SyntheticMapConfig::demonstration())
             .expect("the fixed radius-10 synthetic map is representable");
@@ -347,6 +352,9 @@ pub(crate) struct CommandOutcome {
     pub(crate) player_order_target: Option<MicroHexCoord>,
     pub(crate) player_order: Option<ech_sim::GroupAreaMoveResult>,
     pub(crate) player_order_revision: u64,
+    pub(crate) rail_receipt: Option<ech_sim::RailReceipt>,
+    pub(crate) rail_revision: u64,
+    pub(crate) rail_target: Option<MicroHexCoord>,
     /// Dedicated outcome survives unrelated commands at the same boundary.
     pub(crate) objective_result: Option<
         Result<ech_sim::FrontLineObjectiveCommandResult, ech_sim::CommandAuthorityRejection>,

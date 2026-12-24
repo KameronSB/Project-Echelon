@@ -139,6 +139,51 @@ pub struct PlannedRoute {
 }
 
 impl PlannedRoute {
+    /// A straight axial approach is the unique shortest path in hex steps.
+    /// Use it only when every edge meets the profile's cost lower bound.
+    /// Non-axial ties, terrain, crossings and contact go through the normal
+    /// friendly solver so this shortcut cannot change its chosen path.
+    pub(crate) fn direct_station_leg(
+        state: &GameState,
+        unit: &Unit,
+        destination: MicroHexCoord,
+        horizon: TravelTicks,
+    ) -> Option<Self> {
+        let start = unit.position();
+        let dq = i64::from(destination.q()) - i64::from(start.q());
+        let dr = i64::from(destination.r()) - i64::from(start.r());
+        if (dq != 0 && dr != 0 && dq != -dr) || start == destination {
+            return None;
+        }
+        let minimum = unit
+            .movement_profile()
+            .terrain_entry_duration(TerrainClass::Plains);
+        let total_duration = TravelTicks::new(
+            start
+                .distance_to(destination)
+                .checked_mul(minimum.value())?,
+        );
+        if total_duration > horizon {
+            return None;
+        }
+        let mut path = vec![start];
+        let mut previous = start;
+        for next in start.line_to(destination).skip(1) {
+            if !state.rail_cell_open(unit.faction(), next)
+                || state.blocking_occupant_for(unit.id(), next).is_some()
+                || edge_duration(state, unit, previous, next) != minimum
+            {
+                return None;
+            }
+            path.push(next);
+            previous = next;
+        }
+        Some(Self {
+            path,
+            total_duration,
+        })
+    }
+
     #[must_use]
     pub fn path(&self) -> &[MicroHexCoord] {
         &self.path

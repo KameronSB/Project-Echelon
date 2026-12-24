@@ -330,6 +330,15 @@ pub enum GameCommand {
         attacker_ids: Vec<UnitId>,
         target: MicroHexCoord,
     },
+    /// Snapshot an explicit player selection for strategic rail transport.
+    RailRedeploy {
+        unit_ids: Vec<UnitId>,
+        target: MicroHexCoord,
+    },
+    /// End the selected journeys at a physically reachable safe stop.
+    CancelRailRedeployment {
+        unit_ids: Vec<UnitId>,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -478,6 +487,7 @@ pub enum CommandResult {
     PlanResumed {
         unit_ids: Vec<UnitId>,
     },
+    RailRedeployment(crate::RailReceipt),
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]

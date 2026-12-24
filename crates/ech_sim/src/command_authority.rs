@@ -53,6 +53,8 @@ impl GameCommand {
                     | Self::PlayerMove { .. }
                     | Self::PlayerAttack { .. }
                     | Self::ResumePlan { .. }
+                    | Self::RailRedeploy { .. }
+                    | Self::CancelRailRedeployment { .. }
                     | Self::MarchFormations { .. }
             )
     }
@@ -145,6 +147,8 @@ impl GameState {
                 attacker_ids: unit_ids,
                 ..
             }
+            | GameCommand::RailRedeploy { unit_ids, .. }
+            | GameCommand::CancelRailRedeployment { unit_ids }
             | GameCommand::ResumePlan { unit_ids } => {
                 return controller == Controller::Human
                     && !unit_ids.is_empty()
@@ -465,6 +469,8 @@ impl GameState {
             PlayerOrder { unit_ids, .. }
             | PlayerMove { unit_ids, .. }
             | ResumePlan { unit_ids }
+            | RailRedeploy { unit_ids, .. }
+            | CancelRailRedeployment { unit_ids }
             | IssueGroupAreaAdvance { unit_ids, .. }
             | IssueGroupAreaMove { unit_ids, .. } => unit_ids.iter().all(|id| owns(*id)),
             IssueAttackOrder { attacker_ids, .. } | PlayerAttack { attacker_ids, .. } => {

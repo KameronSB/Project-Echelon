@@ -1120,7 +1120,7 @@ fn load_scenario_from(
                 )?;
                 let state = if choice == Scenario::ItalyFreePlay {
                     let mut game =
-                        ech_sim::build_northern_italy_free_play(data.map.clone(), crossings)?;
+                        ech_sim::build_free_play_with_railway(data.map.clone(), crossings)?;
                     if intelligence_demo_enabled() {
                         let ids = ech_sim::prepare_intelligence_demo(&mut game)?;
                         eprintln!(
@@ -2730,7 +2730,7 @@ fn review_browser_probe(world: &mut World) {
         run.attempts += 1;
         assert!(
             run.attempts
-                < if run.guided && matches!(run.step, 14 | 29) {
+                < if run.guided && matches!(run.step, 14 | 22 | 29) {
                     2400
                 } else {
                     160

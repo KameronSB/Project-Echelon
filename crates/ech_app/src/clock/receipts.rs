@@ -121,6 +121,20 @@ pub(super) fn record(
                 receipt.first_reason = Some("no recipients".into());
             }
         }
+        Ok(R::RailRedeployment(rail)) => {
+            receipt.batch = true;
+            receipt.accepted = rail.accepted.len();
+            receipt.rejected = rail.excluded.len();
+            receipt.first_reason = rail
+                .excluded
+                .first()
+                .map(|(id, reason)| format!("{reason} (unit {id})"));
+            receipt.progress = if matches!(command, C::CancelRailRedeployment { .. }) {
+                "Units aboard stop at a safe station. Resume plan after unloading."
+            } else {
+                "Open Rail for progress. Units hold on arrival until Resume plan."
+            };
+        }
         Ok(R::PlanResumed { unit_ids }) => {
             receipt.batch = true;
             receipt.accepted = unit_ids.len();
@@ -292,6 +306,8 @@ fn subject(command: &C, state: &ech_sim::GameState) -> String {
             target.r()
         ),
         C::PlayerAttack { target, .. } => format!("Manual attack ({}, {})", target.q(), target.r()),
+        C::RailRedeploy { target, .. } => format!("Rail to ({}, {})", target.q(), target.r()),
+        C::CancelRailRedeployment { .. } => "Cancel rail transport".into(),
         C::ResumePlan { .. } => "Resume plan".into(),
         C::IssueAdvanceTo { unit_id, .. } => format!("Advance unit {unit_id}"),
         C::ReplaceMovementPlan { unit_id, .. } | C::ReplaceLocalMovementPlan { unit_id, .. } => {
@@ -538,6 +554,7 @@ pub(super) fn rejection_reason(result: &R, state: &ech_sim::GameState) -> Option
             crate::personnel_ui::assignment_reason(state, reason)
         }
         R::NoMovementPlan(_)
+        | R::RailRedeployment(_)
         | R::PlanResumed { .. }
         | R::ArmyResponsibility { .. }
         | R::CombatCancelled { .. }

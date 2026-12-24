@@ -168,7 +168,7 @@ mod tests {
         );
         let valid = encode_save(&metadata(&state), &snapshot).unwrap();
         let mut bytes = valid.clone();
-        let unsupported = crate::PLAYER_ORDER_SAVE_FORMAT_VERSION + 1;
+        let unsupported = crate::RAIL_SAVE_FORMAT_VERSION + 1;
         bytes[8..12].copy_from_slice(&unsupported.to_le_bytes());
         assert!(matches!(
             decode_save(&bytes),
@@ -491,6 +491,9 @@ impl GameState {
         definition: OrderOfBattleDefinition,
     ) -> Result<(), SaveError> {
         self.map = map;
+        self.railway
+            .rebuild_after_load(&self.map)
+            .map_err(|e| invalid(e.to_string()))?;
         self.oob = OrderOfBattle::with_independence(
             definition,
             self.units.values(),
@@ -499,11 +502,7 @@ impl GameState {
         .map_err(|e| invalid(e.to_string()))?;
         self.occupancy.clear();
         self.contact = ContactIndex::new();
-        for unit in self
-            .units
-            .values()
-            .filter(|u| u.disposition() != UnitDisposition::Defeated)
-        {
+        for unit in self.units.values().filter(|u| u.is_on_map()) {
             self.occupancy
                 .entry(unit.position())
                 .or_default()
@@ -563,6 +562,7 @@ impl GameState {
     }
 
     pub(crate) fn validate_persistence(&self) -> Result<(), SaveError> {
+        self.validate_rail_transport().map_err(invalid)?;
         self.validate_countries().map_err(invalid)?;
         self.validate_intelligence().map_err(invalid)?;
         self.validate_opponent().map_err(invalid)?;
@@ -632,7 +632,7 @@ impl GameState {
                     "invalid unit identity/readiness/map position {id}"
                 )));
             }
-            if unit.disposition() != UnitDisposition::Defeated {
+            if unit.is_on_map() {
                 occupancy.entry(unit.position()).or_default().push(id);
                 contact.add_influence(unit.position(), unit.faction());
             }
@@ -759,9 +759,7 @@ impl GameState {
                     let Some(unit) = self.units.get(&participant.unit_id()) else {
                         return Err(invalid("active combat participant is absent"));
                     };
-                    if unit.position() != participant.origin()
-                        || unit.disposition() == UnitDisposition::Defeated
-                    {
+                    if unit.position() != participant.origin() || !unit.is_on_map() {
                         return Err(invalid(
                             "active combat participant position/disposition mismatch",
                         ));
@@ -1612,6 +1610,8 @@ impl GameState {
             opponent: self.opponent.clone(),
             force_policy: self.force_policy.clone(),
             player_orders: self.player_orders.clone(),
+            railway: self.railway.clone(),
+            rail_transport: self.rail_transport.clone(),
             tactical_advance_scopes: self.tactical_advance_scopes.clone(),
             strength: Default::default(),
             frontage_missions: self.frontage_missions.clone(),

@@ -156,6 +156,9 @@ pub struct Unit {
     organisation: Organisation,
     maximum_organisation: Organisation,
     disposition: UnitDisposition,
+    // Derived from the transport manifest. Preserve legacy Unit bytes.
+    #[serde(skip)]
+    rail_transit: bool,
     // Derived from the opt-in personnel binding; legacy Unit bytes stay exact.
     #[serde(skip)]
     staffing_combat_basis_points: Option<u16>,
@@ -211,6 +214,7 @@ impl Unit {
             organisation: profile.maximum_organisation(),
             maximum_organisation: profile.maximum_organisation(),
             disposition: UnitDisposition::Active,
+            rail_transit: false,
             staffing_combat_basis_points: None,
             staffing_recovery_basis_points: None,
         }
@@ -272,7 +276,22 @@ impl Unit {
     }
     #[must_use]
     pub const fn is_on_map(&self) -> bool {
+        !self.rail_transit && self.is_surviving()
+    }
+
+    /// Personnel and officer containers survive temporary absence from the map.
+    pub(crate) const fn is_surviving(&self) -> bool {
         !matches!(self.disposition, UnitDisposition::Defeated)
+    }
+
+    /// Aboard rail transport. The retained position is not a ground presence.
+    #[must_use]
+    pub const fn is_in_rail_transit(&self) -> bool {
+        self.rail_transit
+    }
+
+    pub(crate) fn set_rail_transit(&mut self, value: bool) {
+        self.rail_transit = value;
     }
     /// Whether this unit may receive an ordinary manoeuvre order.
     ///
@@ -292,11 +311,12 @@ impl Unit {
     /// responsibility of [`crate::GameState::attack_eligibility`].
     #[must_use]
     pub fn may_initiate_combat(&self) -> bool {
-        self.combat_profile().may_initiate()
+        !self.rail_transit && self.combat_profile().may_initiate()
     }
     #[must_use]
     pub fn is_organised_combat_unit(&self) -> bool {
-        self.disposition == UnitDisposition::Active
+        self.is_on_map()
+            && self.disposition == UnitDisposition::Active
             && self.combat_profile().may_initiate()
             && self.organisation.value() > 0
             && self.strength.value() > 0

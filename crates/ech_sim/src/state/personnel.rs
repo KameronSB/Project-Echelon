@@ -66,7 +66,7 @@ impl GameState {
             let authorised = config.establishment(unit.role());
             let ratio = u64::from(unit.strength().value().min(unit.maximum_strength().value()));
             let maximum = u64::from(unit.maximum_strength().value()).max(1);
-            let actual = if unit.is_on_map() {
+            let actual = if unit.is_surviving() {
                 let target = authorised.total() * ratio / maximum;
                 apportion_categories(authorised, target, &mut [0; 3])
             } else {
@@ -85,7 +85,7 @@ impl GameState {
                 .filter(|n| *n <= u64::from(u32::MAX))
                 .ok_or("initial personnel exceeds the v1 country accounting bound")?;
             let record = UnitPersonnel::new(unit.faction(), authorised, actual);
-            if actual != authorised && unit.is_on_map() {
+            if actual != authorised && unit.is_surviving() {
                 personnel.deficits.insert(unit.id());
             }
             personnel.records.insert(unit.id(), record);
@@ -301,6 +301,9 @@ impl GameState {
         let Some(unit) = self.units.get(&id) else {
             return Some(ReplacementReason::Destroyed);
         };
+        if unit.is_in_rail_transit() {
+            return Some(ReplacementReason::RailTransit);
+        }
         if !unit.is_on_map() {
             return Some(ReplacementReason::Destroyed);
         }
@@ -676,7 +679,7 @@ impl GameState {
                 || !record.actual.within(record.authorised)
                 || record.authorised.total() == 0
                 || record.authorised.total() > 65_535
-                || (!unit.is_on_map() && record.actual.total() != 0)
+                || (!unit.is_surviving() && record.actual.total() != 0)
                 || record.casualty_strength_remainder
                     >= u64::from(unit.maximum_strength().value()).max(1)
                 || record.replacement_credit
@@ -734,7 +737,7 @@ impl GameState {
             .records
             .iter()
             .filter_map(|(&id, r)| {
-                (r.actual != r.authorised && self.units.get(&id).is_some_and(Unit::is_on_map))
+                (r.actual != r.authorised && self.units.get(&id).is_some_and(Unit::is_surviving))
                     .then_some(id)
             })
             .collect();
@@ -799,7 +802,7 @@ impl GameState {
             };
             let mut next = PersonnelSummary::default();
             next.include(record);
-            if self.units.get(&id).is_none_or(|u| !u.is_on_map()) {
+            if self.units.get(&id).is_none_or(|u| !u.is_surviving()) {
                 next.actual = PersonnelCounts::default();
                 next.authorised = PersonnelCounts::default();
                 next.containers = 0;

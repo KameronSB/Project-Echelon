@@ -199,6 +199,7 @@ pub enum ReplacementReason {
     OfficerReserveExhausted,
     FullyStaffed,
     Delivering,
+    RailTransit,
 }
 impl ReplacementReason {
     pub const fn label(self) -> &'static str {
@@ -207,6 +208,7 @@ impl ReplacementReason {
             Self::InCombat => "In combat",
             Self::Routed => "Routed",
             Self::Destroyed => "Destroyed / captured",
+            Self::RailTransit => "Replacements paused aboard transport",
             Self::Isolated => "Isolated",
             Self::ConnectionPending => "Replacement connection pending",
             Self::SupplyOffBlocked => "Supply-off replacements blocked",

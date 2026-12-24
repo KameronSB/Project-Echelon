@@ -35,6 +35,7 @@ mod personnel_command;
 mod physical_frontage;
 mod player_order;
 pub(crate) mod progress;
+pub(crate) mod rail_transport;
 mod relocation;
 pub use relocation::PlayerMarchBatch;
 mod reserve_formations;
@@ -606,6 +607,10 @@ pub struct GameState {
     #[serde(skip)]
     pub(crate) player_orders: BTreeSet<UnitId>,
     #[serde(skip)]
+    pub(crate) railway: crate::Railway,
+    #[serde(skip)]
+    pub(crate) rail_transport: rail_transport::RailTransportState,
+    #[serde(skip)]
     pub(crate) tactical_advance_scopes: BTreeMap<FrontLineOrderId, TacticalAdvanceScope>,
     #[serde(skip)]
     strength: NonAuthoritative<strength::StrengthCache>,
@@ -830,6 +835,8 @@ impl GameState {
             opponent: None,
             force_policy: Default::default(),
             player_orders: Default::default(),
+            railway: Default::default(),
+            rail_transport: Default::default(),
             tactical_advance_scopes: Default::default(),
             strength: Default::default(),
             frontage_missions: Default::default(),
@@ -1261,6 +1268,9 @@ impl GameState {
             changed_units.extend(self.process_destination_intents());
             #[cfg(test)]
             self.stage_end(timer, TickStage::Movement);
+        }
+        if self.rail_transport_active() {
+            changed_units.extend(self.advance_rail_transport());
         }
         for unit_id in changed_units.iter().copied() {
             self.refresh_recovery_candidate(unit_id);
@@ -2000,6 +2010,8 @@ impl GameState {
                 GameCommand::PlayerOrder { .. }
                 | GameCommand::PlayerMove { .. }
                 | GameCommand::PlayerAttack { .. }
+                | GameCommand::RailRedeploy { .. }
+                | GameCommand::CancelRailRedeployment { .. }
                 | GameCommand::ResumePlan { .. } => {
                     return CommandResult::HierarchyRejected(
                         crate::CommandHierarchyRejection::CountryAuthorityRequired,
@@ -2074,11 +2086,14 @@ impl GameState {
         }
         let result = self.apply_local_command(actor, command);
         self.relocation_manual_result(command, &result);
+        self.rail_manual_result(&result);
         let direct = matches!(
             command,
             GameCommand::PlayerOrder { .. }
                 | GameCommand::PlayerMove { .. }
                 | GameCommand::PlayerAttack { .. }
+                | GameCommand::RailRedeploy { .. }
+                | GameCommand::CancelRailRedeployment { .. }
         );
         if direct {
             self.retain_player_orders(&result);
@@ -2479,6 +2494,12 @@ impl GameState {
                 append,
             } => self.player_order(unit_ids, *target, *append),
             GameCommand::ResumePlan { unit_ids } => self.resume_plan(unit_ids),
+            GameCommand::RailRedeploy { unit_ids, target } => {
+                CommandResult::RailRedeployment(self.issue_rail_redeployment(unit_ids, *target))
+            }
+            GameCommand::CancelRailRedeployment { unit_ids } => {
+                CommandResult::RailRedeployment(self.cancel_rail_redeployment(unit_ids))
+            }
             GameCommand::PlayerMove {
                 unit_ids,
                 target,
@@ -2770,6 +2791,7 @@ impl GameState {
             .filter_map(|formation| self.oob.command_node_formation(*formation))
             .filter_map(|record| record.hq_unit())
             .filter_map(|unit_id| self.unit(unit_id))
+            .filter(|unit| unit.is_on_map())
             .map(Unit::position)
             .collect::<Vec<_>>();
         if subordinate_headquarters.is_empty() {
@@ -5494,6 +5516,7 @@ impl GameState {
             let Some(position_index) = self
                 .units
                 .get(&unit_id)
+                .filter(|unit| unit.is_on_map())
                 .and_then(|unit| position_indices.get(&unit.position()).copied())
                 .filter(|position_index| {
                     *position_index >= sector_start && *position_index < sector_end
@@ -5715,6 +5738,7 @@ impl GameState {
             if let Some(current_position_index) = self
                 .units
                 .get(&unit_id)
+                .filter(|unit| unit.is_on_map())
                 .and_then(|unit| position_indices.get(&unit.position()).copied())
                 .filter(|position_index| {
                     *position_index >= sector_start
@@ -6129,6 +6153,7 @@ impl GameState {
                     DestinationIntentCancellationReason::ReplacedByAttack,
                 );
             }
+            self.abandon_ground_rail(unit_id);
             self.engagements.insert(unit_id, combat_id);
             self.recovery_candidates.remove(&unit_id);
             self.mark_assigned_front_line_pending(unit_id);
@@ -6139,6 +6164,7 @@ impl GameState {
                 unit_id,
                 DestinationIntentCancellationReason::ReplacedByAttack,
             );
+            self.abandon_ground_rail(unit_id);
             self.engagements.insert(unit_id, combat_id);
             self.recovery_candidates.remove(&unit_id);
             self.mark_assigned_front_line_pending(unit_id);
@@ -8470,6 +8496,7 @@ impl GameState {
         self.occupancy_revision = self.occupancy_revision.saturating_add(1);
         self.wake_front_lines_waiting_on_occupancy(&[coordinate]);
         self.clear_order_for_engagement(unit_id);
+        self.abandon_ground_rail(unit_id);
         self.player_orders.remove(&unit_id);
         self.fail_destination_intent(unit_id, DestinationIntentFailureReason::UnitDefeated);
         if let Some(unit) = self.units.get_mut(&unit_id) {
@@ -8609,7 +8636,7 @@ impl GameState {
         let Some(unit) = self.units.get(&unit_id) else {
             return false;
         };
-        !matches!(unit.disposition(), UnitDisposition::Defeated)
+        unit.is_on_map()
             && self.map.get(unit.position()).is_some()
             && unit.maximum_organisation().value() > 0
             && unit.organisation() < unit.maximum_organisation()
@@ -8812,6 +8839,16 @@ impl GameState {
             },
             None => return false,
         };
+
+        // Assembly and final distribution must never capture new ground.
+        if self.rail_transport(unit_id).is_some()
+            && !self
+                .unit(unit_id)
+                .is_some_and(|u| self.rail_cell_open(u.faction(), next))
+        {
+            self.clear_order_for_engagement(unit_id);
+            return true;
+        }
 
         if self.offensive_recovery_entry_invalid(unit_id, next) {
             self.complete_offensive_step(unit_id);
@@ -9234,9 +9271,10 @@ fn destination_contact_changed_units(unit_id: UnitId, result: &AttackOrderResult
 }
 
 fn unit_represents_manoeuvre_strength(unit: &Unit) -> bool {
+    // Structural strength survives a temporary absence from ground combat.
     unit.role() == crate::UnitRole::Battalion
-        && unit.may_initiate_combat()
-        && unit.disposition() != UnitDisposition::Defeated
+        && unit.combat_profile().may_initiate()
+        && unit.is_surviving()
         && unit.strength().value() > 0
         && unit.has_fighting_personnel()
 }

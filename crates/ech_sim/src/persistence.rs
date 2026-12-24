@@ -41,6 +41,8 @@ pub const FORCE_POLICY_SAVE_FORMAT_VERSION: u32 = 13;
 pub const TACTICAL_ADVANCE_SAVE_FORMAT_VERSION: u32 = 14;
 /// Non-empty player order ownership, retained across movement completion.
 pub const PLAYER_ORDER_SAVE_FORMAT_VERSION: u32 = 15;
+/// Optional railway definition, edge closures, transport batches and deadlines.
+pub const RAIL_SAVE_FORMAT_VERSION: u32 = 16;
 const MAGIC: &[u8; 8] = b"ECHSAVE1";
 const HEADER_BYTES: usize = 8 + 4 + 8 + 32;
 
@@ -68,6 +70,14 @@ pub struct SaveMetadata {
 
 impl SaveMetadata {
     fn validate_player(&self, snapshot: &FrozenSimulation) -> Result<(), SaveError> {
+        if self.scenario == crate::FREE_PLAY_SCENARIO_ID
+            && !snapshot.state.railway.is_empty()
+            && !snapshot.state.railway.bound_to_free_play()
+        {
+            return Err(SaveError::InvalidState(
+                "unexpected Free Play railway definition".into(),
+            ));
+        }
         if let Some(policy) = snapshot.state.opponent()
             && (self.scenario != crate::FREE_PLAY_SCENARIO_ID
                 || self.player_faction != Some(policy.faction.opposite())
@@ -212,7 +222,12 @@ impl FrozenSimulation {
                 &state.frontage_missions,
                 &state.offensive_recovery,
                 &state.force_policy,
-                (&state.tactical_advance_scopes, &state.player_orders),
+                (
+                    &state.tactical_advance_scopes,
+                    &state.player_orders,
+                    &state.railway,
+                    &state.rail_transport,
+                ),
             ))
             .map_err(codec_error)?
             > MAX_SAVE_BYTES.saturating_sub(2048) as u64
@@ -556,7 +571,21 @@ impl FrozenSimulation {
     /// Deterministic authority-only encoding suitable for continuation evidence.
     pub fn canonical_bytes(&self) -> Result<Vec<u8>, SaveError> {
         let legacy = self.legacy_canonical_bytes()?;
-        if !self.state.player_orders.is_empty() {
+        if !self.state.railway.is_empty() {
+            codec()
+                .serialize(&(
+                    RAIL_SAVE_FORMAT_VERSION,
+                    legacy,
+                    &self.state.frontage_missions,
+                    &self.state.offensive_recovery,
+                    &self.state.force_policy,
+                    &self.state.tactical_advance_scopes,
+                    &self.state.player_orders,
+                    &self.state.railway,
+                    &self.state.rail_transport,
+                ))
+                .map_err(codec_error)
+        } else if !self.state.player_orders.is_empty() {
             codec()
                 .serialize(&(
                     PLAYER_ORDER_SAVE_FORMAT_VERSION,
@@ -741,7 +770,8 @@ pub fn encode_save(
     if metadata.map_fingerprint != snapshot.map_fingerprint {
         return Err(SaveError::MapMismatch);
     }
-    let (version, payload) = if !snapshot.state.player_orders.is_empty()
+    let (version, payload) = if !snapshot.state.railway.is_empty()
+        || !snapshot.state.player_orders.is_empty()
         || !snapshot.state.tactical_advance_scopes.is_empty()
         || snapshot.state.force_policy.present()
         || snapshot.state.frontage_missions.present()
@@ -768,7 +798,21 @@ pub fn encode_save(
             &snapshot.state.frontage_missions,
             &snapshot.state.offensive_recovery,
         );
-        if !snapshot.state.player_orders.is_empty() {
+        if !snapshot.state.railway.is_empty() {
+            (
+                RAIL_SAVE_FORMAT_VERSION,
+                codec()
+                    .serialize(&(
+                        operational,
+                        &snapshot.state.force_policy,
+                        &snapshot.state.tactical_advance_scopes,
+                        &snapshot.state.player_orders,
+                        &snapshot.state.railway,
+                        &snapshot.state.rail_transport,
+                    ))
+                    .map_err(codec_error)?,
+            )
+        } else if !snapshot.state.player_orders.is_empty() {
             (
                 PLAYER_ORDER_SAVE_FORMAT_VERSION,
                 codec()
@@ -993,6 +1037,7 @@ pub fn decode_save(bytes: &[u8]) -> Result<(SaveMetadata, FrozenSimulation), Sav
         FORCE_POLICY_SAVE_FORMAT_VERSION,
         TACTICAL_ADVANCE_SAVE_FORMAT_VERSION,
         PLAYER_ORDER_SAVE_FORMAT_VERSION,
+        RAIL_SAVE_FORMAT_VERSION,
     ]
     .contains(&version)
     {
@@ -1016,11 +1061,29 @@ pub fn decode_save(bytes: &[u8]) -> Result<(SaveMetadata, FrozenSimulation), Sav
             | FORCE_POLICY_SAVE_FORMAT_VERSION
             | TACTICAL_ADVANCE_SAVE_FORMAT_VERSION
             | PLAYER_ORDER_SAVE_FORMAT_VERSION
+            | RAIL_SAVE_FORMAT_VERSION
     ) {
         let mut player_orders = std::collections::BTreeSet::new();
-        let (decoded, force_policy, scopes, canonical) = if version
-            == PLAYER_ORDER_SAVE_FORMAT_VERSION
-        {
+        let mut railway = crate::Railway::default();
+        let mut rail_transport = crate::state::rail_transport::RailTransportState::default();
+        let (decoded, force_policy, scopes, canonical) = if version == RAIL_SAVE_FORMAT_VERSION {
+            let envelope: (
+                FrontageMissionSavePayload,
+                crate::state::intelligence::ForcePolicyState,
+                std::collections::BTreeMap<FrontLineOrderId, crate::state::TacticalAdvanceScope>,
+                std::collections::BTreeSet<crate::UnitId>,
+                crate::Railway,
+                crate::state::rail_transport::RailTransportState,
+            ) = codec().deserialize(payload).map_err(codec_error)?;
+            if envelope.4.is_empty() {
+                return Err(SaveError::InvalidState("empty railway envelope".into()));
+            }
+            let canonical = codec().serialize(&envelope).map_err(codec_error)?;
+            player_orders = envelope.3;
+            railway = envelope.4;
+            rail_transport = envelope.5;
+            (envelope.0, envelope.1, envelope.2, canonical)
+        } else if version == PLAYER_ORDER_SAVE_FORMAT_VERSION {
             let envelope: (
                 FrontageMissionSavePayload,
                 crate::state::intelligence::ForcePolicyState,
@@ -1086,7 +1149,8 @@ pub fn decode_save(bytes: &[u8]) -> Result<(SaveMetadata, FrozenSimulation), Sav
             missions,
             recovery,
         ) = decoded;
-        if (player_orders.is_empty()
+        if (railway.is_empty()
+            && player_orders.is_empty()
             && scopes.is_empty()
             && !force_policy.present()
             && !missions.present()
@@ -1114,6 +1178,12 @@ pub fn decode_save(bytes: &[u8]) -> Result<(SaveMetadata, FrozenSimulation), Sav
         snapshot.state.force_policy = force_policy;
         snapshot.state.tactical_advance_scopes = scopes;
         snapshot.state.player_orders = player_orders;
+        snapshot.state.railway = railway;
+        snapshot.state.rail_transport = rail_transport;
+        snapshot
+            .state
+            .restore_rail_transit()
+            .map_err(SaveError::InvalidState)?;
         (metadata, snapshot, canonical)
     } else if matches!(
         version,

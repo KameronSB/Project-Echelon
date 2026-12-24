@@ -8,6 +8,7 @@ const SIDE: FactionId = FactionId::SideA;
 
 mod direct_orders;
 mod player_orders;
+mod rail_orders;
 
 fn fixture() -> GameState {
     let map = generate_synthetic_map(SyntheticMapConfig::demonstration()).unwrap();

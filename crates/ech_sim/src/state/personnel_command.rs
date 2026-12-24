@@ -142,7 +142,7 @@ impl GameState {
                     self.oob
                         .children(id)
                         .filter_map(|child| representatives.get(&child.id()).copied())
-                        .filter(|unit| self.unit(*unit).is_some_and(Unit::is_on_map))
+                        .filter(|unit| self.unit(*unit).is_some_and(Unit::is_surviving))
                         .min()
                 });
             if let Some(unit) = container {
@@ -225,7 +225,7 @@ impl GameState {
             if record
                 .unit()
                 .and_then(|id| self.unit(id))
-                .is_some_and(|unit| unit.role() == UnitRole::Battalion && unit.is_on_map())
+                .is_some_and(|unit| unit.role() == UnitRole::Battalion && unit.is_surviving())
                 && let Some(root) = self.active_command_root(record.id())
             {
                 *root_counts.entry(root).or_default() += 1;
@@ -366,7 +366,7 @@ impl GameState {
         }
         if old <= new {
             // An already officer-empty container can still host logical billets.
-            if self.unit(unit_id).is_none_or(|unit| !unit.is_on_map()) {
+            if self.unit(unit_id).is_none_or(|unit| !unit.is_surviving()) {
                 self.reconcile_personnel_commanders(&[unit_id]);
             }
             return;
@@ -449,7 +449,7 @@ impl GameState {
             let actual = self
                 .unit_personnel_status(unit_id)
                 .map_or(0, |s| s.actual.officers);
-            let live = self.unit(unit_id).is_some_and(Unit::is_on_map);
+            let live = self.unit(unit_id).is_some_and(Unit::is_surviving);
             let named = self
                 .command_personnel
                 .indexes
@@ -569,7 +569,7 @@ impl GameState {
                 || self
                     .commanders_for_formation(formation)
                     .iter()
-                    .any(|officer| self.unit(officer.container).is_some_and(Unit::is_on_map))
+                    .any(|officer| self.unit(officer.container).is_some_and(Unit::is_surviving))
             {
                 continue;
             }
@@ -587,7 +587,7 @@ impl GameState {
                         .and_then(FormationRecord::hq_unit)
                 });
                 if let Some(unit) = physical {
-                    if self.unit(unit).is_some_and(Unit::is_on_map) {
+                    if self.unit(unit).is_some_and(Unit::is_surviving) {
                         replacement =
                             Some(replacement.map_or(unit, |previous: UnitId| previous.min(unit)));
                     }
@@ -853,15 +853,18 @@ impl GameState {
             record.is_active()
                 && record.capabilities().is_independently_commandable()
                 && record.unit().is_none_or(|id| {
-                    self.unit(id)
-                        .is_some_and(|unit| unit.role() == UnitRole::Battalion && unit.is_on_map())
+                    self.unit(id).is_some_and(|unit| {
+                        unit.role() == UnitRole::Battalion && unit.is_surviving()
+                    })
                 })
                 && self
                     .oob
                     .command_node_formation(formation)
                     .and_then(FormationRecord::hq_unit)
                     .and_then(|id| self.unit(id))
-                    .is_some_and(|unit| unit.role() == UnitRole::Headquarters && unit.is_on_map())
+                    .is_some_and(|unit| {
+                        unit.role() == UnitRole::Headquarters && unit.is_surviving()
+                    })
         })
     }
 
@@ -1236,7 +1239,7 @@ impl GameState {
                 .actual
                 .officers;
             if !record.is_active()
-                || !unit.is_on_map()
+                || !unit.is_surviving()
                 || record.faction() != officer.faction
                 || unit.faction() != officer.faction
                 || !AppointmentRankPolicy::billets(record.kind()).contains(&officer.billet)

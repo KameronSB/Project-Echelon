@@ -63,7 +63,10 @@ impl GameState {
                     .unit()
                     .into_iter()
                     .chain(record.hq_unit())
-                    .filter(|id| self.unit(*id).is_some_and(Unit::is_on_map)),
+                    .filter(|id| {
+                        self.unit(*id)
+                            .is_some_and(|unit| unit.is_on_map() || unit.is_in_rail_transit())
+                    }),
             );
             stack.extend(
                 self.oob
@@ -131,7 +134,7 @@ impl GameState {
         }
     }
 
-    fn retain_player_order(
+    pub(super) fn retain_player_order(
         &mut self,
         id: UnitId,
         replacement: Option<DestinationIntentCancellationReason>,
@@ -156,7 +159,8 @@ impl GameState {
     /// A paused/resumed order cannot own another executor's live work.
     /// Read records directly because load validation precedes index reconstruction.
     pub(super) fn player_control_valid(&self, id: UnitId) -> bool {
-        self.unit(id).is_some_and(Unit::is_on_map)
+        self.unit(id)
+            .is_some_and(|unit| unit.is_on_map() || unit.is_in_rail_transit())
             && self.relocation_owner(id).is_none()
             && self.order(id).is_none_or(|order| {
                 !order.status().is_active()
@@ -177,9 +181,13 @@ impl GameState {
     pub(super) fn resume_plan(&mut self, ids: &[UnitId]) -> CommandResult {
         let mut unit_ids = Vec::new();
         for id in ids.iter().copied().collect::<BTreeSet<_>>() {
-            if !self.has_player_order(id) || !self.player_control_valid(id) {
+            if !self.has_player_order(id)
+                || !self.player_control_valid(id)
+                || self.unit(id).is_some_and(Unit::is_in_rail_transit)
+            {
                 continue;
             }
+            self.abandon_ground_rail(id);
             self.player_orders.remove(&id);
             // Release future waypoints, never withdraw participants from a live battle.
             if self.has_active_destination_intent(id)

@@ -35,6 +35,19 @@ pub fn free_play_legacy_crlf_fingerprint() -> String {
     crate::countries::sandbox_country_fingerprint(b"ech-italy-free-play-v1\0", &setup)
 }
 
+/// Fresh Northern Italy V3 sandbox, including its optional authored railway.
+/// Compatibility fixtures and restored saves keep their own infrastructure.
+pub fn build_free_play_with_railway(
+    map: MicroHexMap,
+    crossings: RiverCrossings,
+) -> Result<GameState, String> {
+    let mut state = build_northern_italy_free_play(map, crossings)?;
+    state
+        .install_free_play_railway()
+        .map_err(|e| e.to_string())?;
+    Ok(state)
+}
+
 /// Fresh country-owned formations on the caller's validated V3 river environment.
 /// Player orders and scripted encounters are both absent at tick zero.
 pub fn build_northern_italy_free_play(

@@ -541,8 +541,18 @@ impl GameState {
             .filter_map(|id| self.oob.command_node_formation(*id))
             .filter_map(|f| f.hq_unit())
             .filter_map(|id| self.unit(id))
+            .filter(|unit| unit.is_on_map())
             .map(Unit::position)
             .collect::<Vec<_>>();
+        if anchors.is_empty()
+            && members
+                .iter()
+                .filter_map(|id| self.oob.command_node_formation(*id))
+                .filter_map(|f| f.hq_unit())
+                .any(|id| self.unit(id).is_some_and(Unit::is_in_rail_transit))
+        {
+            return Err(Rejection::NoHeadquartersPlacement);
+        }
         let position = self
             .control()
             .filter(|(c, control)| {

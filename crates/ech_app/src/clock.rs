@@ -664,6 +664,9 @@ fn mark_command_result_invalidations(
                 mark_attack_result_invalidations(contact, invalidations);
             }
         }
+        ech_sim::CommandResult::RailRedeployment(receipt) => {
+            invalidations.mark_units(&receipt.accepted)
+        }
         ech_sim::CommandResult::PlanResumed { unit_ids } => invalidations.mark_units(unit_ids),
         ech_sim::CommandResult::GroupAreaMove(result)
         | ech_sim::CommandResult::GroupAreaAdvance(result) => {
@@ -797,6 +800,21 @@ pub(crate) fn apply_queued_commands(
                 | ech_sim::GameCommand::KeepFormationIndependent { .. }
         );
         let admission = simulation.apply_player_command(&command);
+        if matches!(
+            command,
+            ech_sim::GameCommand::RailRedeploy { .. }
+                | ech_sim::GameCommand::CancelRailRedeployment { .. }
+        ) {
+            outcome.rail_revision = outcome.rail_revision.saturating_add(1);
+            outcome.rail_target = match &command {
+                ech_sim::GameCommand::RailRedeploy { target, .. } => Some(*target),
+                _ => None,
+            };
+            outcome.rail_receipt = match &admission {
+                Ok(ech_sim::CommandResult::RailRedeployment(receipt)) => Some(receipt.clone()),
+                _ => None,
+            };
+        }
         if let ech_sim::GameCommand::PlayerOrder { target, .. } = &command {
             outcome.player_order_revision = outcome.player_order_revision.saturating_add(1);
             outcome.player_order_target = Some(*target);
