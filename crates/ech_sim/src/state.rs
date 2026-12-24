@@ -611,6 +611,8 @@ pub struct GameState {
     #[serde(skip)]
     pub(crate) tactical_advance_scopes: BTreeMap<FrontLineOrderId, TacticalAdvanceScope>,
     #[serde(skip)]
+    composition: NonAuthoritative<BTreeMap<FormationId, [u32; 6]>>,
+    #[serde(skip)]
     strength: NonAuthoritative<strength::StrengthCache>,
     #[serde(skip)]
     pub(crate) frontage_missions: crate::containment::FrontageMissions,
@@ -834,6 +836,7 @@ impl GameState {
             force_policy: Default::default(),
             player_orders: Default::default(),
             transport: Default::default(),
+            composition: Default::default(),
             tactical_advance_scopes: Default::default(),
             strength: Default::default(),
             frontage_missions: Default::default(),
@@ -8493,6 +8496,7 @@ impl GameState {
         if let Some(unit) = self.units.get_mut(&unit_id) {
             unit.mark_defeated();
         }
+        self.remove_from_composition(unit_id);
         self.remove_defeated_personnel(unit_id);
         if let Some(order_id) = self.front_line_assignment_by_unit.get(&unit_id).copied() {
             self.remove_unit_from_front_line(order_id, unit_id);

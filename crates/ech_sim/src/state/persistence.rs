@@ -498,6 +498,7 @@ impl GameState {
             &self.handoffs.independence,
         )
         .map_err(|e| invalid(e.to_string()))?;
+        self.rebuild_battalion_composition();
         self.occupancy.clear();
         self.contact = ContactIndex::new();
         for unit in self
@@ -1618,6 +1619,7 @@ impl GameState {
             force_policy: self.force_policy.clone(),
             player_orders: self.player_orders.clone(),
             transport: self.transport.clone(),
+            composition: Default::default(),
             tactical_advance_scopes: self.tactical_advance_scopes.clone(),
             strength: Default::default(),
             frontage_missions: self.frontage_missions.clone(),
