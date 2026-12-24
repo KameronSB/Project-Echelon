@@ -518,6 +518,14 @@ fn army(game: &mut GameState, side: FactionId) -> (FormationId, FormationId) {
     } else {
         [210, 230]
     };
+    form_army(game, side, divisions)
+}
+
+fn form_army(
+    game: &mut GameState,
+    side: FactionId,
+    divisions: [u32; 2],
+) -> (FormationId, FormationId) {
     let result = issue(
         game,
         side,
@@ -531,6 +539,130 @@ fn army(game: &mut GameState, side: FactionId) -> (FormationId, FormationId) {
         panic!("Army setup: {result:?}")
     };
     (army, corps[0])
+}
+
+#[test]
+#[ignore = "requires installed Northern Italy V3 assets"]
+fn mixed_roles_side_b_returns_hq_resources_once_and_rejects_stale_orders() {
+    let mut opening = italy(true);
+    let owner = opening.unique_country_for_faction(SideB).unwrap();
+    let foreign = opening.unique_country_for_faction(SideA).unwrap();
+    let (home, corps) = form_army(&mut opening, SideB, [210, 212]);
+    let (receiver, _) = form_army(&mut opening, SideB, [230, 240]);
+    let hq = opening.oob().formation(home).unwrap().hq_unit().unwrap();
+    // Newly formed HQs draw both staff and stock through normal delivery.
+    opening.advance_ticks(128);
+    let location = opening.unit(hq).unwrap().position();
+    let officer = opening.commander_for_formation(home).unwrap().id;
+    let staff = opening.unit_personnel_status(hq).unwrap().actual;
+    let stock = opening.unit_supply_status(hq).unwrap().stock;
+    assert!(stock > 0 && staff.total() > 0);
+    let mut expected = opening.country_personnel_pools(owner).unwrap();
+    expected.regular += u64::from(staff.regular);
+    expected.ncos += u64::from(staff.ncos);
+    expected.officers += u64::from(staff.officers);
+    let expected_supply = opening.country(owner).unwrap().national_supply + u64::from(stock);
+    let losses = opening.country_personnel_losses(owner);
+    let members = opening.player_order_units(corps);
+    let retain = |retain| GameCommand::SetCommandRetention {
+        formation: home,
+        retain,
+    };
+    let disband = GameCommand::DisbandEmptyCommand { formation: home };
+    let mut automatic = None;
+    for manual in [false, true] {
+        let mut game = opening.clone();
+        assert!(game.apply_country_command(foreign, &retain(true)).is_err());
+        assert!(game.apply_country_command(foreign, &disband).is_err());
+        assert!(game == opening);
+        assert!(matches!(
+            issue(&mut game, SideB, disband.clone()),
+            CommandResult::CommandLifecycleRejected(_)
+        ));
+        if manual {
+            issue(&mut game, SideB, retain(true));
+        }
+        let preview = game
+            .preview_handoff(owner, &[corps], HandoffAction::ReportTo(receiver))
+            .unwrap();
+        assert!(matches!(
+            issue(&mut game, SideB, preview.command()),
+            CommandResult::Handoff(HandoffResult::Completed(_))
+        ));
+        if manual {
+            game = restart(&game, SideB);
+            assert!(game.command_retained(home));
+            assert!(game.occupants_at(location).contains(&hq));
+            assert!(matches!(
+                issue(&mut game, SideB, disband.clone()),
+                CommandResult::CommandLifecycleRejected(_)
+            ));
+            issue(&mut game, SideB, retain(false));
+            assert_eq!(
+                issue(&mut game, SideB, disband.clone()),
+                CommandResult::EmptyCommandDisbanded { formation: home }
+            );
+        }
+        assert!(!game.oob().formation(home).unwrap().is_active());
+        assert!(game.player_order_units(home).is_empty());
+        assert!(game.commander_for_formation(home).is_none());
+        assert_eq!(
+            game.command_personnel_state()
+                .officer(officer)
+                .unwrap()
+                .status,
+            OfficerStatus::Reserve
+        );
+        assert_eq!(
+            game.unit(hq).unwrap().disposition(),
+            UnitDisposition::Disbanded
+        );
+        assert!(!game.occupants_at(location).contains(&hq));
+        assert_eq!(game.player_order_units(corps), members);
+        assert_eq!(
+            game.oob()
+                .effective_parent(corps, game.clock().elapsed())
+                .unwrap()
+                .id(),
+            receiver
+        );
+        check_composition(&game, receiver);
+        let mut restored = restart(&game, SideB);
+        let target = rear(&restored, SideB);
+        let command = GameCommand::PlayerOrder {
+            unit_ids: vec![hq],
+            target,
+            append: false,
+        };
+        for order in [command, transport(&[hq], target)] {
+            if let Ok(receipt) = restored.apply_country_command(owner, &order) {
+                let CommandResult::GroupAreaMove(group) = receipt else {
+                    panic!("unexpected receipt for retired HQ: {receipt:?}")
+                };
+                assert!(group.assigned.is_empty());
+                assert_eq!(group.unassigned.len(), 1);
+                assert_eq!(group.unassigned[0].unit_id, hq);
+            }
+        }
+        assert!(!matches!(
+            restored.apply_country_command(owner, &disband),
+            Ok(CommandResult::EmptyCommandDisbanded { .. })
+        ));
+        assert!(!restored.has_player_order(hq));
+        assert!(restored.redeployment(hq).is_none());
+        assert!(restored == game);
+        assert_eq!(restored.country_personnel_pools(owner).unwrap(), expected);
+        assert_eq!(
+            restored.country(owner).unwrap().national_supply,
+            expected_supply
+        );
+        assert_eq!(restored.country_personnel_losses(owner), losses);
+        if let Some(prior) = &automatic {
+            assert_eq!(prior, &restored.player_order_units(receiver));
+        } else {
+            automatic = Some(restored.player_order_units(receiver));
+        }
+    }
 }
 
 fn rear(game: &GameState, side: FactionId) -> Hex {
