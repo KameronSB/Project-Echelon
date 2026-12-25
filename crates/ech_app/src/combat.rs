@@ -798,15 +798,7 @@ fn update_combat_marker_positions_and_input(
         }
         selected.select(combat_id);
         if let Some(combat) = simulation.state().combat(combat_id) {
-            let ids = combat
-                .attackers()
-                .filter(|p| {
-                    simulation
-                        .unit(p.unit_id())
-                        .is_some_and(|unit| unit.is_on_map() && policy.permits(unit.faction()))
-                })
-                .map(CombatParticipant::unit_id)
-                .collect::<Vec<_>>();
+            let ids = marker_attackers(&simulation, combat, *policy);
             units.select_units(&ids, &simulation, false);
             units.set_selected(Some(combat.target()));
         }
@@ -852,6 +844,24 @@ fn update_combat_marker_positions_and_input(
             front_line.selected_order().is_some(),
         )));
     }
+}
+
+fn marker_attackers(
+    simulation: &SimulationResource,
+    combat: &ActiveCombat,
+    policy: CombatVisibilityPolicy,
+) -> Vec<UnitId> {
+    // The report also retains former attackers who may now have unrelated orders.
+    combat
+        .attackers()
+        .map(CombatParticipant::unit_id)
+        .filter(|&id| {
+            simulation.state().engagement_for_unit(id) == Some(combat.id())
+                && simulation
+                    .unit(id)
+                    .is_some_and(|unit| unit.is_on_map() && policy.permits(unit.faction()))
+        })
+        .collect()
 }
 
 fn combat_marker_background(selected: bool, hovered: bool, _inspecting_front: bool) -> Color {
@@ -1651,6 +1661,30 @@ mod tests {
         assert_eq!(before[0].id, after[0].id);
         assert_eq!(after[0].active_attackers, 2);
         assert!(after[0].revision > before[0].revision);
+    }
+
+    #[test]
+    fn reopening_marker_selects_reserves_but_excludes_withdrawn_attackers() {
+        let mut sim = reserve_combat_fixture();
+        let battle = sim.state().combats().next().unwrap();
+        let id = battle.id();
+        let unit_id = battle.active_attackers().next().unwrap().unit_id();
+        let policy = CombatVisibilityPolicy::default();
+        assert_eq!(marker_attackers(&sim, battle, policy).len(), 7);
+        let _ = sim.apply_command(&GameCommand::ClearMovementPlan { unit_id });
+        let battle = sim.state().combat(id).unwrap();
+        assert!(battle.attackers().any(|p| p.unit_id() == unit_id));
+        let selected = marker_attackers(&sim, battle, policy);
+        assert_eq!(selected.len(), 6);
+        assert!(!selected.contains(&unit_id));
+        assert!(
+            marker_attackers(
+                &sim,
+                battle,
+                CombatVisibilityPolicy::for_factions(false, true)
+            )
+            .is_empty()
+        );
     }
 
     #[test]
