@@ -118,7 +118,11 @@ impl GameState {
 
     /// Charge at the exact point where execution freezes the new edge price.
     /// Subsequent recovery, expiry, blockage and reload keep that countdown.
-    pub(super) fn begin_supported_edge(&mut self, id: UnitId) -> TravelTicks {
+    pub(super) fn begin_supported_edge(
+        &mut self,
+        id: UnitId,
+        changed: &mut Vec<UnitId>,
+    ) -> TravelTicks {
         if self.has_specialists()
             && self.river_crossings.enabled()
             && let Some(order) = self.order(id)
@@ -130,6 +134,7 @@ impl GameState {
         {
             if let Some(provider) = cost.engineer {
                 self.spend_support_duty(provider);
+                changed.push(provider);
             }
             return cost.total;
         }

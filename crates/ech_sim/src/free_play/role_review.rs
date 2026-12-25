@@ -99,7 +99,7 @@ impl GameState {
     }
 }
 
-fn march(game: &mut GameState, id: u32, target: MicroHexCoord) -> Result<(), String> {
+pub(super) fn march(game: &mut GameState, id: u32, target: MicroHexCoord) -> Result<(), String> {
     let country = game
         .unique_country_for_faction(FactionId::SideA)
         .ok_or("Missing Country A")?;
