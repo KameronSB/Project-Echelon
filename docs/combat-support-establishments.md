@@ -41,11 +41,11 @@ Battalion transfers its existing identity, equipment losses and personnel.
 
 | Class | Equipment | Capability at full readiness | Local attack / defence | Max organisation | Supply demand | Entry ticks on plains / hills / mountains | Deploy / recover ticks |
 | --- | ---: | --- | ---: | ---: | ---: | ---: | ---: |
-| Light anti-tank | 26 guns | 5 anti-tank | 4 / 6 | 85 | 150% | 6 / 10 / 18 | 2 / 3 |
+| Light anti-tank | 26 guns | 5 anti-tank | 4 / 6 | 85 | 150% | 6 / 10 / 18 | 3 / 3 |
 | Heavy anti-tank | 45 guns | 9 anti-tank | 4 / 7 | 80 | 250% | 8 / 13 / 25 | 5 / 4 |
 | Light anti-air | 57 guns | 60 air defence | 3 / 5 | 80 | 150% | 6 / 10 / 18 | 3 / 3 |
 | Heavy anti-air | 24 guns | 100 air defence | 3 / 5 | 75 | 200% | 9 / 15 / 28 | 6 / 4 |
-| Combat engineers | 12 sets | 100 engineering | 8 / 8 | 90 | 150% | 6 / 9 / 15 | 2 / 3 |
+| Combat engineers | 12 sets | 100 engineering | 8 / 8 | 90 | 150% | 6 / 9 / 15 | 3 / 3 |
 
 Supply percentages multiply the ordinary stationary, moving or engaged
 rate. Equipment and staffing draw on separate accounts. Each point of

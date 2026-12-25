@@ -4,6 +4,56 @@ use crate::{
     build_support_northern_italy_free_play,
 };
 
+#[test]
+#[ignore = "requires installed Northern Italy V3 terrain"]
+fn support_review_rejects_impossible_losses_effects_and_early_recovery() {
+    let mut game = fresh();
+    game.prepare_support_review(SupportReview::Reload).unwrap();
+    let battle = game.active_combat_at(TARGET).unwrap();
+    let mut forged = game.clone();
+    forged
+        .artillery
+        .records
+        .get_mut(&AT)
+        .unwrap()
+        .gun_loss_remainder = 1;
+    assert!(forged.validate_artillery_records().is_err());
+    for (source, power) in [(Some(AT), 8), (None, 3), (Some(TEAM), 1)] {
+        let mut forged = game.clone();
+        let report = forged.artillery.local.get_mut(&battle).unwrap();
+        report.attacker_specialist = source;
+        report.attacker_at = power;
+        assert!(forged.validate_artillery_records().is_err());
+    }
+    for kind in BattalionType::ALL {
+        if let Some(spec) = kind.support() {
+            assert!(spec.deployment_ticks >= spec.recovery_ticks);
+        }
+    }
+    let actor = game.unit_country(AT).unwrap();
+    let before = game.support_status(AT).unwrap();
+    assert_eq!(before.phase, ArtilleryPhase::Recovering);
+    issue(
+        &mut game,
+        actor,
+        GameCommand::PlayerOrder {
+            unit_ids: vec![AT],
+            target: Cell::new(-1, 4),
+            append: false,
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        game.support_status(AT).unwrap().phase,
+        ArtilleryPhase::Moving
+    );
+    release(&mut game, AT).unwrap();
+    let after = game.support_status(AT).unwrap();
+    assert_eq!(after.phase, ArtilleryPhase::Deploying);
+    assert!(after.until >= before.until);
+    game.validate_artillery_records().unwrap();
+}
+
 fn fresh() -> GameState {
     let dir = std::env::var_os("ECH_V3_ASSET_DIR").map_or_else(
         || {

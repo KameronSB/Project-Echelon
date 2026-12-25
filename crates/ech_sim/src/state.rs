@@ -10087,7 +10087,7 @@ mod order_tests {
             .unwrap();
         issue_accept(&mut state, 1, MicroHexCoord::new(2, 0));
 
-        // Edge (0,0)â†’(1,0) costs 6 plains ticks. After 5 ticks the unit is still
+        // Edge (0,0)→(1,0) costs 6 plains ticks. After 5 ticks the unit is still
         // at the origin.
         for _ in 0..5 {
             state.advance_one_tick();
@@ -10110,7 +10110,7 @@ mod order_tests {
             .unwrap();
         issue_accept(&mut state, 1, MicroHexCoord::new(2, 0));
 
-        // 6 ticks for the first edge (Waitingâ†’Moving consumes 1, then 5 more).
+        // 6 ticks for the first edge (Waiting→Moving consumes 1, then 5 more).
         state.advance_ticks(6);
 
         assert_eq!(
@@ -12574,7 +12574,7 @@ mod contact_movement_tests {
         );
     }
 
-    /// (0,0)â†’(1,0) with an enemy at (1,1) adjacent to (1,0).
+    /// (0,0)→(1,0) with an enemy at (1,1) adjacent to (1,0).
     /// Contact friction adds 8 ticks to the edge entering (1,0).
     #[test]
     fn contacted_edge_receives_exactly_configured_delay_once() {
@@ -12728,9 +12728,9 @@ mod contact_movement_tests {
         state.insert_unit(side_b_unit(2, enemy_adjacent)).unwrap();
         issue_accept(&mut state, 1, MicroHexCoord::new(2, 0));
 
-        // The first edge (0,0)â†’(1,0) has contact friction (enemy at (1,1) is
+        // The first edge (0,0)→(1,0) has contact friction (enemy at (1,1) is
         // adjacent to (1,0)): 6+8=14 ticks. After 14 ticks the unit enters
-        // (1,0) and the next edge begins. The second edge (1,0)â†’(2,0) also has
+        // (1,0) and the next edge begins. The second edge (1,0)→(2,0) also has
         // contact friction (enemy still adjacent to (1,0)): 6+8=14 ticks.
         // Now remove the enemy's influence by moving it away (cancel won't
         // work since we can't remove units). Instead, just verify the first
@@ -12760,7 +12760,7 @@ mod contact_movement_tests {
         state2.insert_unit(side_b_unit(2, enemy_adjacent)).unwrap();
         issue_accept(&mut state2, 1, MicroHexCoord::new(2, 0));
 
-        // Advance 14 ticks â€” unit enters (1,0), second edge begins with friction.
+        // Advance 14 ticks — unit enters (1,0), second edge begins with friction.
         state2.advance_ticks(14);
         assert_eq!(
             state2.unit(UnitId::new(1)).unwrap().position(),
@@ -12768,7 +12768,7 @@ mod contact_movement_tests {
         );
 
         // The second edge's duration was established at 14 (with friction). It
-        // will take 14 more ticks even if conditions change â€” but the enemy is
+        // will take 14 more ticks even if conditions change — but the enemy is
         // still there so we can't easily test "changed" conditions. Instead,
         // verify the second edge still takes 14 ticks.
         state2.advance_ticks(13);

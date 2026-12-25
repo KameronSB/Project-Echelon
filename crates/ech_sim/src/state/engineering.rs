@@ -17,7 +17,7 @@ pub struct AirDefenceStatus {
 
 /// V2 balance values. Both effects scale linearly with the same 0..100 rating.
 const CROSSING_RELIEF_PERCENT: u64 = 50;
-const PREPARED_DEFENCE_POINTS: u32 = 4;
+pub(super) const PREPARED_DEFENCE_POINTS: u32 = 4;
 
 impl GameState {
     /// Shares physical inventory, readiness and command authority with ground

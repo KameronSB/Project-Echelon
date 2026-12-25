@@ -471,7 +471,7 @@ const LIGHT_AT: SupportDefinition = SupportDefinition {
     anti_tank: 5,
     air_defence: 0,
     engineering: 0,
-    deployment_ticks: 2,
+    deployment_ticks: 3,
     recovery_ticks: 3,
 };
 
@@ -505,6 +505,6 @@ const ENGINEERING: SupportDefinition = SupportDefinition {
     anti_tank: 0,
     air_defence: 0,
     engineering: 100,
-    deployment_ticks: 2,
+    deployment_ticks: 3,
     recovery_ticks: 3,
 };

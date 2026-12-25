@@ -214,7 +214,14 @@ impl GameState {
             ArtilleryPhase::Recovering => spec.recovery_ticks,
             _ => 0,
         };
+        // A whole point of strength loss adds exactly one establishment
+        // to this numerator. Once depleted, no fractional loss is carried.
+        let losses = u32::from(spec.authorised_equipment.saturating_sub(r.operational_guns))
+            * u32::from(unit.maximum_strength().value())
+            + u32::from(r.gun_loss_remainder);
         if r.operational_guns > spec.authorised_equipment
+            || (r.operational_guns > 0
+                && !losses.is_multiple_of(u32::from(spec.authorised_equipment)))
             || r.gun_loss_remainder >= unit.maximum_strength().value()
             || (r.operational_guns == 0 && r.gun_loss_remainder != 0)
             || r.policy != FireSupportPolicy::Automatic
@@ -240,31 +247,37 @@ impl GameState {
     }
 
     pub(super) fn validate_support_reports(&self, now: u64) -> Result<(), String> {
+        use super::{combat_support::ORGANIC_AT_LIMIT, engineering::PREPARED_DEFENCE_POINTS};
+        let mut used = std::collections::BTreeSet::new();
         for (&id, report) in &self.artillery.local {
             let combat = self.combat(id).ok_or("specialist report without combat")?;
-            let valid = |provider: Option<UnitId>, side: FactionId, value: u32, engineer: bool| {
-                let Some(source) = provider else {
-                    return !engineer || value == 0;
+            let mut valid =
+                |provider: Option<UnitId>, side: FactionId, value: u32, engineer: bool| {
+                    let Some(source) = provider else {
+                        return value <= if engineer { 0 } else { ORGANIC_AT_LIMIT };
+                    };
+                    value > 0
+                        && used.insert((report.tick, source))
+                        && self.unit(source).is_some_and(|u| {
+                            u.faction() == side
+                                && u.battalion_type()
+                                    .and_then(BattalionType::support)
+                                    .is_some_and(|s| {
+                                        if engineer {
+                                            s.engineering > 0 && value <= PREPARED_DEFENCE_POINTS
+                                        } else {
+                                            s.anti_tank > 0
+                                                && value
+                                                    <= ORGANIC_AT_LIMIT + u32::from(s.anti_tank)
+                                        }
+                                    })
+                        })
+                        && self
+                            .artillery
+                            .records
+                            .get(&source)
+                            .is_some_and(|r| r.pulses > 0)
                 };
-                value > 0
-                    && self.unit(source).is_some_and(|u| {
-                        u.faction() == side
-                            && u.battalion_type()
-                                .and_then(BattalionType::support)
-                                .is_some_and(|s| {
-                                    if engineer {
-                                        s.engineering > 0
-                                    } else {
-                                        s.anti_tank > 0
-                                    }
-                                })
-                    })
-                    && self
-                        .artillery
-                        .records
-                        .get(&source)
-                        .is_some_and(|r| r.pulses > 0)
-            };
             if report.tick <= combat.started_at().value()
                 || report.tick > now
                 || !valid(

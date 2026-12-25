@@ -6,7 +6,7 @@ use crate::BattalionType;
 
 /// Embedded weapons of participating infantry Regiments share a single
 /// allowance. No extra physical Battalion or transferable inventory exists.
-const ORGANIC_AT_LIMIT: u32 = 2;
+pub(super) const ORGANIC_AT_LIMIT: u32 = 2;
 const MAX_ARMOUR_REDUCTION_PERCENT: u32 = 50;
 
 impl GameState {
