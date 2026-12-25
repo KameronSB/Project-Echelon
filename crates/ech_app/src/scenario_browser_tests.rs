@@ -374,7 +374,16 @@ fn review_browser_uses_cli_starts_and_checks_free_play_before_replacement() {
     click(&mut app, Action::Group(ScenarioGroup::DeveloperLegacy));
     click(&mut app, Action::Group(ScenarioGroup::Review));
     let opening = Review::from_launch("milan", FactionId::SideA, false).unwrap();
-    assert_eq!(REVIEWS.len(), 91);
+    assert_eq!(REVIEWS.len(), 101);
+    let fire = REVIEWS
+        .iter()
+        .copied()
+        .filter(|r| r.guide().category == Category::Fire)
+        .collect::<Vec<_>>();
+    assert_eq!(fire.len(), 10);
+    assert_eq!(fire.iter().filter(|r| r.against_ai()).count(), 1);
+    assert!(fire.into_iter().all(guided::supports));
+    assert!(actions(&mut app).contains(&Action::ReviewCategory(Category::Fire)));
     let roles = REVIEWS
         .iter()
         .copied()

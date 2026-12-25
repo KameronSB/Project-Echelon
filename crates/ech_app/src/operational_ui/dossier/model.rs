@@ -994,9 +994,15 @@ impl Sheet {
                         String::new()
                     };
                     result.fire_policy = Some(status.policy);
+                    let crew = account
+                        .and_then(|_| state.unit_personnel_status(id))
+                        .map_or_else(String::new, |s| {
+                            format!("  |  Crew {}/{}", s.actual.total(), s.authorised.total())
+                        });
                     result.brief = format!(
-                        "{readiness}{deadline} · {}\nGuns {}/{} · Ammo {}/{} · {} m",
+                        "{readiness}{deadline} · {}{}\nGuns {}/{} · Ammo {}/{} · {} m",
                         fire_label(status.policy),
+                        crew,
                         status.operational_guns,
                         definition.authorised_guns,
                         status.ammunition,
@@ -1014,7 +1020,10 @@ impl Sheet {
                             |battle| format!("{assignment} · Battle {battle}"),
                         ),
                     );
-                    if let Some(reason) = status.unavailable {
+                    if let Some(reason) = status
+                        .unavailable
+                        .or_else(|| status.assignment.is_none().then_some("No eligible command"))
+                    {
                         result.row("Unavailable", reason);
                     }
                     result.row(

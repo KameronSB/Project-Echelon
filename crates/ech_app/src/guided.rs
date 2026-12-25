@@ -20,6 +20,8 @@ use bevy::{input::mouse::AccumulatedMouseScroll, prelude::*, ui::FocusPolicy};
 use ech_core::MicroHexCoord as Cell;
 use ech_sim::{FactionId, FormationId, GameState, TacticalAdvanceMode, TerritorialControl, UnitId};
 
+#[path = "guided/fire.rs"]
+pub(crate) mod fire;
 #[path = "guided/redeployment.rs"]
 mod redeployment;
 #[path = "guided/roles.rs"]
@@ -39,6 +41,7 @@ const LOAN: UnitId = UnitId::new(1020);
 enum Goal {
     Journey(redeployment::Stage),
     Role(roles::Stage),
+    Fire(fire::Stage),
     Zoom(ZoomTier),
     Stack,
     NamedHq,
@@ -216,6 +219,7 @@ fn lesson(key: &str) -> &'static [Step] {
                 "Choose Preview dissolve, then Confirm dissolve. Verify that Battalion 1020 returns to 2nd Division.",
             ),
         ],
+        _ if key.starts_with("fire-") => fire::lesson(key),
         _ if key.starts_with("roles-") => roles::lesson(key),
         _ => redeployment::lesson(key),
     }
@@ -251,6 +255,7 @@ pub(crate) struct Guide {
     march_revision: u64,
     saw_lead: bool,
     journey: redeployment::Evidence,
+    fire: fire::Evidence,
     owner: Option<FormationId>,
     transfer: Option<(FormationId, ech_sim::RelocationPlanId)>,
     root: Entity,
@@ -278,6 +283,7 @@ impl Guide {
                 self.admitted.clear();
                 self.saw_lead = false;
                 self.journey.reset_progress();
+                self.fire.reset();
             }
             Control::Pause => self.paused = !self.paused,
             Control::Exit | Control::Locate => return,
@@ -350,6 +356,7 @@ impl Guide {
         match goal {
             Journey(stage) => self.journey.reached(world, self, stage),
             Role(stage) => stage.reached(world, self),
+            Fire(stage) => stage.reached(world, self),
             Zoom(tier) => {
                 let overview = world.resource::<Overview>();
                 overview.view_override == ViewOverride::Auto
@@ -444,7 +451,7 @@ impl Guide {
             }),
             Lend => state
                 .battle_group_for_host(FIRST)
-                .is_some_and(|g| g.loans.iter().any(|l| l.unit_id == LOAN)),
+                .is_some_and(|g| g.loans.iter().any(|l| l.unit_id == self.loan_unit())),
             Return => {
                 self.steps
                     .iter()
@@ -452,8 +459,13 @@ impl Guide {
                     .any(|(step, seen)| step.0 == Lend && *seen)
                     && state.battle_group_for_host(FIRST).is_none()
                     && state
-                        .effective_operational_manoeuvre_battalion_ids(SECOND)
-                        .contains(&LOAN)
+                        .oob()
+                        .effective_descendant_unit_ids(self.loan_origin(), state.clock().elapsed())
+                        .contains(&self.loan_unit())
+                    && (!self.reserve_lesson()
+                        || state
+                            .artillery_status(fire::HEAVY)
+                            .is_some_and(|s| s.assignment.is_none() && s.ammunition == 16))
             }
         }
     }
@@ -618,6 +630,7 @@ pub(super) fn start(world: &mut World, review: Review) {
         march_revision: 0,
         saw_lead: false,
         journey: redeployment::Evidence::opening(state),
+        fire: fire::Evidence::opening(state),
         root,
         heading,
         copy,
@@ -696,6 +709,14 @@ fn refresh(world: &mut World, guide: &mut Guide, action: Option<Control>) {
             let cell = match goal {
                 Goal::Journey(stage) => stage.anchor(guide, state),
                 Goal::Role(stage) => Some(stage.anchor()),
+                Goal::Fire(stage) => Some(match stage {
+                    fire::Stage::PolicySet(id, _) => {
+                        state.unit(id).map_or(DEFENDED, |u| u.position())
+                    }
+                    fire::Stage::Deployed => MARCH,
+                    fire::Stage::Allocated => Cell::new(5, -4),
+                    _ => DEFENDED,
+                }),
                 Goal::Select(id) => state.unit(id).map(|u| u.position()),
                 Goal::Box => state.unit(UnitId::new(1002)).map(|u| u.position()),
                 Goal::Command(id) => hq(id).and_then(|id| state.unit(id)).map(|u| u.position()),
@@ -872,6 +893,7 @@ fn highlight(world: &mut World, goal: Goal, guide: &Guide) -> Option<Rect> {
     match goal {
         Journey(stage) => redeployment::highlight(world, guide, stage),
         Role(stage) => stage.marker(world),
+        Fire(stage) => stage.marker(world),
         Zoom(_) => button_rect(world, super::Action::Overview),
         Stack => unit_rect(world, HQ),
         NamedHq => button_rect(world, AccessAction::Unit(HQ)).or_else(|| unit_rect(world, HQ)),
@@ -1173,7 +1195,9 @@ pub(super) fn smoke(world: &mut World, step: u8, directory: &std::path::Path) ->
     use super::{Action, ReviewBrowserProbe, review_probe_click};
     use crate::clock::SpeedLevel;
     let key = std::env::var("ECH_GUIDED_LESSON").unwrap_or_else(|_| "v12-defended".into());
-    if (key.starts_with("redeploy-") || key.starts_with("roles-")) && step >= 10 {
+    if (key.starts_with("redeploy-") || key.starts_with("roles-") || key.starts_with("fire-"))
+        && step >= 10
+    {
         return redeployment::smoke(world, step, directory);
     }
     let (owner, target) = match key.as_str() {
@@ -1181,11 +1205,16 @@ pub(super) fn smoke(world: &mut World, step: u8, directory: &std::path::Path) ->
         "v12-loan" => (SECOND, Cell::new(-5, -1)),
         "v12-defended" => (FIRST, DEFENDED),
         "v12-piacenza" => (THIRD, ASSIGNED),
-        key if key.starts_with("redeploy-") || key.starts_with("roles-") => (FIRST, MARCH),
+        key if key.starts_with("redeploy-")
+            || key.starts_with("roles-")
+            || key.starts_with("fire-") =>
+        {
+            (FIRST, MARCH)
+        }
         _ => panic!("Unsupported guided smoke lesson {key}"),
     };
     let march = key == "march-direct";
-    let review = Review::from_launch(&key, FactionId::SideA, false).unwrap();
+    let review = Review::from_launch(&key, FactionId::SideA, key == "fire-ai").unwrap();
     let shot = |world: &mut World, stage: &str| {
         crate::hud_probe::save_screenshot(world, directory.join(format!("{stage}.ppm")))
     };
@@ -1220,7 +1249,8 @@ pub(super) fn smoke(world: &mut World, step: u8, directory: &std::path::Path) ->
                 return stack_input(world, step, directory);
             }
             let guide = world.resource::<Guide>();
-            if key.starts_with("redeploy-") || key.starts_with("roles-") {
+            if key.starts_with("redeploy-") || key.starts_with("roles-") || key.starts_with("fire-")
+            {
                 let state = world.resource::<SimulationResource>().state();
                 let fronts = state
                     .front_line_orders()

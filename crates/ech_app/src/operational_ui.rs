@@ -42,10 +42,10 @@ pub(crate) fn control_help(
                 Automatic => {
                     "Support eligible battles of the current command. Ctrl-right-click an HQ to arrange a temporary assignment."
                 }
-                Preparation => "Use these guns to support attacks by the current command.",
+                Preparation => "Support only the opening pulse of an attack by this command.",
                 Defensive => "Reserve these guns for battles defending friendly positions.",
                 Priority => {
-                    "Prioritise fire support for the assigned command. Range, readiness and ammunition still apply."
+                    "Give this Battalion first claim on one of two fire support slots. Range, readiness and ammunition still apply."
                 }
                 HoldFire => {
                     "Stop indirect fire and conserve ammunition. Movement orders stay in place."
