@@ -40,6 +40,7 @@ struct Options {
     trace: bool,
     strategic: Option<strategic::Case>,
     roles: bool,
+    artillery: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -67,6 +68,7 @@ impl Options {
             trace: false,
             strategic: None,
             roles: false,
+            artillery: false,
         };
         for argument in std::env::args().skip(1) {
             if let Some(value) = argument.strip_prefix("--divisions=") {
@@ -79,6 +81,9 @@ impl Options {
                 options.strategic = Some(strategic::Case::parse(value)?);
             } else if argument == "--roles" {
                 options.roles = true;
+            } else if argument == "--artillery" {
+                options.roles = true;
+                options.artillery = true;
             } else if let Some(value) = argument.strip_prefix("--total-divisions=") {
                 let count = value.parse().map_err(|_| "invalid --total-divisions")?;
                 if !(1..=2000).contains(&count) {
@@ -132,11 +137,11 @@ impl Options {
                 || options.read_checkpoint.is_some()
             {
                 return Err(
-                    "use --strategic with --divisions, --repeats, --ticks, --roles and --output only".into(),
+                    "use --strategic with --divisions, --repeats, --ticks, --roles, --artillery and --output only".into(),
                 );
             }
         } else if options.roles {
-            return Err("--roles requires --strategic".into());
+            return Err("--roles and --artillery require --strategic".into());
         } else if options.divisions.iter().any(|&count| count > 400) {
             return Err("legacy workloads support up to 400 active Divisions".into());
         }
@@ -630,8 +635,21 @@ fn fixture(
                     true,
                 ));
                 let position = MicroHexCoord::new(q + cohort as i32 - 1, r + member as i32 - 2);
-                units.push(if options.roles {
-                    let kinds = ech_sim::BattalionType::ALL;
+                units.push(if options.artillery && cohort == 1 && member < 2 {
+                    use ech_sim::BattalionType::*;
+                    // Keep the original direct participants (+7 and +11)
+                    // and rotate a support pair in the middle Regiment.
+                    let classes = [
+                        LightArtillery,
+                        MediumArtillery,
+                        HeavyArtillery,
+                        SuperHeavyArtillery,
+                    ];
+                    let index = (slot as usize + group as usize + member as usize) % classes.len();
+                    let class = classes.get(index).ok_or("invalid support index")?;
+                    Unit::new_battalion(id, faction, "Artillery", position, *class)
+                } else if options.roles {
+                    let kinds = ech_sim::BattalionType::MANOEUVRE;
                     // Rotate the six types between Divisions. Offset one
                     // side so adjacent battles exercise different matchups.
                     let index = (slot as usize / 2
@@ -653,10 +671,20 @@ fn fixture(
             }
         }
         if !background {
+            // The group admission horizon is 192 ticks per recipient.
+            // A 12-row ordinary march reaches the near hill through an open
+            // lane even for super-heavy units. Transport keeps the full route.
+            let short_march = options.artillery
+                && (options.strategic == Some(Case::March)
+                    || (options.strategic == Some(Case::Mixed) && slot % 2 == 1));
             requests.push(RelocationRequest {
                 issuing_faction: faction,
                 formation: division,
-                hq_destination: MicroHexCoord::new(q, r + 25),
+                hq_destination: if short_march {
+                    MicroHexCoord::new(q + 1, r + 12)
+                } else {
+                    MicroHexCoord::new(q, r + 25)
+                },
                 facing: HexDirection::SouthEast,
             });
         }

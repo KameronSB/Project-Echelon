@@ -16,6 +16,7 @@ use responsibility::{Focus, FocusButton, InspectCorps};
 pub(crate) use responsibility::{Target, component_name, priority};
 #[cfg(test)]
 mod tests;
+use ech_sim::FireSupportPolicy;
 pub(crate) use intelligence::Control as IntelligenceControl;
 #[cfg(debug_assertions)]
 pub(crate) use intelligence::intelligence_button;
@@ -276,6 +277,33 @@ pub(super) fn prepare(
 #[derive(Component, Clone, Copy)]
 pub(super) struct Front;
 
+/// Bind the retained control to the unit that was displayed at the last sync.
+#[derive(Component, Default)]
+pub(super) struct FireBinding(Option<UnitId>);
+
+pub(crate) fn fire_policy_button(world: &mut World, policy: FireSupportPolicy) -> Option<Entity> {
+    world
+        .query::<(Entity, &Element, &FireBinding, &UiButtonEnabled)>()
+        .iter(world)
+        .find_map(|(entity, element, binding, enabled)| {
+            (enabled.0
+                && binding.0.is_some()
+                && matches!(element, Element::FirePolicy(p) if *p == policy))
+            .then_some(entity)
+        })
+}
+
+pub(crate) fn fire_label(policy: FireSupportPolicy) -> &'static str {
+    use FireSupportPolicy::*;
+    match policy {
+        Automatic => "Auto",
+        Preparation => "Prepare",
+        Defensive => "Defend",
+        Priority => "Priority",
+        HoldFire => "Hold fire",
+    }
+}
+
 #[derive(Component, Default)]
 pub(super) struct HandoffButton(Option<crate::personnel_ui::InspectorHandoff>);
 
@@ -357,6 +385,7 @@ pub(crate) fn open_strength_report(world: &mut World, formation: FormationId) {
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub(super) fn input(
     mut commands: Commands,
+    selection: Res<MapSelection>,
     hud: Option<Res<HudLayout>>,
     simulation: Res<SimulationResource>,
     mut queue: Option<ResMut<crate::simulation::CommandQueue>>,
@@ -377,6 +406,8 @@ pub(super) fn input(
             Option<&InspectCorps>,
             Option<&ResponsibilityPage>,
             Option<&OperationLinkButton>,
+            Option<&FireBinding>,
+            Option<&Element>,
         ),
         Changed<Interaction>,
     >,
@@ -394,13 +425,45 @@ pub(super) fn input(
     if inspector.dossier.actor != simulation.strategic_country() {
         return;
     }
-    for (interaction, enabled, page, primary, handoff, binding, map, corps, paging, link) in
-        &buttons
+    for (
+        interaction,
+        enabled,
+        page,
+        primary,
+        handoff,
+        binding,
+        map,
+        corps,
+        paging,
+        link,
+        fire,
+        field,
+    ) in &buttons
     {
         if *interaction != Interaction::Pressed || !enabled.0 {
             continue;
         }
-        if map.is_some() || corps.is_some() || paging.is_some() || link.is_some() {
+        if let Some(Element::FirePolicy(policy)) = field {
+            if let Subject::Unit(unit_id) = subject
+                && inspector.dossier.page == Page::Overview
+                && inspector.focus == InspectorFocus::Unit
+                && formations.is_empty()
+                && selection.single_selected_unit() == Some(unit_id)
+                && fire.and_then(|binding| binding.0) == Some(unit_id)
+                && !simulation.encounter_finished()
+                && crate::artillery_ui::controlled_guns(&simulation, unit_id).is_some()
+                && let Some(queue) = queue.as_deref_mut()
+            {
+                let command = ech_sim::GameCommand::SetFireSupportPolicy {
+                    unit_id,
+                    policy: *policy,
+                };
+                if simulation.permits_command(&command) {
+                    queue.push(command);
+                }
+            }
+            break;
+        } else if map.is_some() || corps.is_some() || paging.is_some() || link.is_some() {
             if let Subject::Formation(owner) = subject
                 && (inspector.dossier.page == Page::Operations
                     || matches!(inspector.dossier.page, Page::Overview | Page::Command)
@@ -510,6 +573,8 @@ const ROWS: usize = 18;
 
 #[derive(Component, Clone, Copy)]
 pub(super) enum Element {
+    FirePanel,
+    FirePolicy(FireSupportPolicy),
     Root,
     Portrait,
     Heading,
@@ -624,6 +689,39 @@ pub(super) fn spawn(viewport: &mut ChildSpawnerCommands, theme: &OperationalUiTh
                 });
             });
             text(body, Element::Brief, 13., 530, theme.text);
+            body.spawn((
+                Element::FirePanel,
+                Node {
+                    display: Display::None,
+                    flex_wrap: FlexWrap::Wrap,
+                    column_gap: px(3.),
+                    row_gap: px(3.),
+                    flex_shrink: 0.,
+                    ..default()
+                },
+            ))
+            .with_children(|row| {
+                use FireSupportPolicy::*;
+                for policy in [Automatic, Preparation, Defensive, Priority, HoldFire] {
+                    row.spawn((
+                        Element::FirePolicy(policy),
+                        FireBinding::default(),
+                        Button,
+                        UiButtonEnabled(false),
+                        Node {
+                            flex_basis: px(55.),
+                            ..button()
+                        },
+                        BorderColor::all(Color::NONE),
+                        BackgroundColor(theme.button_normal),
+                    ))
+                    .with_child((
+                        Text::new(fire_label(policy)),
+                        widgets::label(12., 570),
+                        TextColor(theme.text),
+                    ));
+                }
+            });
             body.spawn((
                 Element::Readings,
                 Node {
@@ -992,6 +1090,7 @@ pub(super) fn sync(
         Option<&mut InspectCorps>,
         Option<&mut ResponsibilityPage>,
         Option<&mut OperationLinkButton>,
+        Option<&mut FireBinding>,
     )>,
 ) {
     if !hud
@@ -1093,6 +1192,8 @@ pub(super) fn sync(
         return;
     };
     let briefing = retained.briefing.as_ref();
+    let fire_unit =
+        physical.filter(|&id| subject == Subject::Unit(id) && sheet.fire_policy.is_some());
     let directives = retained.directives.as_ref();
     let eligible = changed && single && Page::Intelligence.available(subject, &simulation);
     let last = responsibility::last_page(sheet.responsibilities.len());
@@ -1120,9 +1221,11 @@ pub(super) fn sync(
         corps,
         paging,
         link,
+        fire,
     ) in &mut fields
     {
         let selected = match *field {
+            Element::FirePolicy(policy) => sheet.fire_policy == Some(policy),
             Element::Focus(slot) | Element::FocusLabel(slot) => visible_rows
                 .get(slot)
                 .and_then(|row| row.focus)
@@ -1147,6 +1250,7 @@ pub(super) fn sync(
             _ => None,
         };
         let active = match *field {
+            Element::FirePolicy(_) => !simulation.encounter_finished(),
             Element::Intelligence(part) => briefing.is_some_and(|view| view.enabled(part)),
             Element::ResponsibilityPage(forward) => page_target(forward).is_some(),
             _ => true,
@@ -1164,7 +1268,11 @@ pub(super) fn sync(
         if let Some(mut button) = handoff {
             button.0 = retained.handoff;
         }
+        if let Some(mut fire) = fire {
+            fire.0 = fire_unit;
+        }
         let shown = match *field {
+            Element::FirePanel | Element::FirePolicy(_) => fire_unit.is_some(),
             Element::OperationLinks => single && !sheet.links.is_empty(),
             Element::OperationLink(slot) => single && slot < sheet.links.len(),
             Element::DirectivePanel => directives.is_some_and(directives::View::visible),
@@ -1245,7 +1353,10 @@ pub(super) fn sync(
         if let Some(mut border) = border
             && matches!(
                 field,
-                Element::Tab(_) | Element::Intelligence(_) | Element::Focus(_)
+                Element::Tab(_)
+                    | Element::Intelligence(_)
+                    | Element::Focus(_)
+                    | Element::FirePolicy(_)
             )
         {
             border.set_if_neq(BorderColor::all(if selected {

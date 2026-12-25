@@ -13,6 +13,7 @@ pub(crate) enum Opening {
     Strength(StrengthReview),
     March(MarchReview),
     Roles(ech_sim::RoleReview),
+    Fire(ech_sim::FireReview),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -33,6 +34,10 @@ impl Review {
         }
     }
 
+    const fn fire(key: &'static str, title: &'static str, review: ech_sim::FireReview) -> Self {
+        Self::new(key, title, review.tick(), Opening::Fire(review))
+    }
+
     const fn march(key: &'static str, title: &'static str, review: MarchReview) -> Self {
         Self::new(key, title, review.tick(), Opening::March(review))
     }
@@ -51,7 +56,10 @@ impl Review {
     pub fn against_ai(self) -> bool {
         matches!(
             self.opening,
-            Opening::Observe(_) | Opening::Counterattack | Opening::Adaptive(_)
+            Opening::Observe(_)
+                | Opening::Counterattack
+                | Opening::Adaptive(_)
+                | Opening::Fire(ech_sim::FireReview::Ai)
         )
     }
 
@@ -71,6 +79,52 @@ use FrontageDemo::{
 use Opening::{Adaptive, Counterattack, Manual, Observe};
 
 pub(crate) const REVIEWS: &[Review] = &[
+    Review::fire(
+        "fire-organisation",
+        "Battalion organisation",
+        ech_sim::FireReview::Organisation,
+    ),
+    Review::fire(
+        "fire-compare",
+        "Infantry with and without support",
+        ech_sim::FireReview::Compare,
+    ),
+    Review::fire(
+        "fire-classes",
+        "Four artillery classes",
+        ech_sim::FireReview::Classes,
+    ),
+    Review::fire("fire-range", "Geographic range", ech_sim::FireReview::Range),
+    Review::fire(
+        "fire-regiment",
+        "Divisional artillery Regiment",
+        ech_sim::FireReview::Regiment,
+    ),
+    Review::fire(
+        "fire-reserve",
+        "Army artillery reserve",
+        ech_sim::FireReview::Reserve,
+    ),
+    Review::fire(
+        "fire-ammo",
+        "Ammunition exhaustion",
+        ech_sim::FireReview::Ammo,
+    ),
+    Review::fire(
+        "fire-heavy",
+        "Heavy artillery redeployment",
+        ech_sim::FireReview::Heavy,
+    ),
+    Review::fire(
+        "fire-ai",
+        "AI artillery allocation",
+        ech_sim::FireReview::Ai,
+    ),
+    Review::fire(
+        "fire-reload",
+        "Save and reload",
+        ech_sim::FireReview::Reload,
+    ),
     Review::new(
         "roles-mobility",
         "Infantry versus motorised mobility",
@@ -417,6 +471,7 @@ pub(crate) const REVIEWS: &[Review] = &[
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Category {
     Essential,
+    Fire,
     Roles,
     Redeployment,
     Tactical12,
@@ -431,8 +486,9 @@ pub(crate) enum Category {
 }
 
 impl Category {
-    pub(crate) const ALL: [Self; 12] = [
+    pub(crate) const ALL: [Self; 13] = [
         Self::Essential,
+        Self::Fire,
         Self::Roles,
         Self::Redeployment,
         Self::Tactical12,
@@ -449,6 +505,7 @@ impl Category {
     pub(crate) const fn label(self) -> &'static str {
         match self {
             Self::Essential => "Essential tests",
+            Self::Fire => "Artillery and Fire Support V1",
             Self::Roles => "Specialised Battalion Roles V1",
             Self::Redeployment => "Strategic Redeployment V1",
             Self::Tactical12 => "Tactical Formation AI V1.2",
@@ -478,6 +535,86 @@ impl Review {
     pub(crate) fn guide(self) -> Guide {
         use Category::*;
         let (category, milestone, start, controls, expected, minutes) = match self.key {
+            "fire-organisation" => (
+                Fire,
+                Fire.label(),
+                "Inspect a light artillery Battalion in 1st Division.",
+                "Select U1061, choose Hold fire and then Auto.",
+                "Twelve guns in three batteries remain with their 600 personnel.",
+                3,
+            ),
+            "fire-compare" => (
+                Fire,
+                Fire.label(),
+                "U1001 has fought one pulse without artillery at (1, 2).",
+                "Select U1061, choose Priority and press Space.",
+                "The same battle receives attack support and U1061 spends ammunition.",
+                3,
+            ),
+            "fire-classes" => (
+                Fire,
+                Fire.label(),
+                "Two reserve classes complement the divisional guns.",
+                "Click U1061, U1064, U1071 and U1072 in order. Choose Defend.",
+                "Heavy reaches 23 km. Super-heavy reaches 18 km and needs longer to deploy.",
+                3,
+            ),
+            "fire-range" => (
+                Fire,
+                Fire.label(),
+                "Two light Battalions face the same target at (1, 2).",
+                "Compare the amber outlines of U1062 and U1061, then choose Prepare.",
+                "Only U1061 reaches the target. The range limit is 11,000 metres.",
+                3,
+            ),
+            "fire-regiment" => (
+                Fire,
+                Fire.label(),
+                "1st Division has an organic artillery Regiment at F170.",
+                "Select HQ U1060, then medium U1064 and choose Prepare.",
+                "Four Battalions contribute 48 guns. F110 remains the supporting command.",
+                3,
+            ),
+            "fire-reserve" => (
+                Fire,
+                Fire.label(),
+                "Independent F180 can lend a heavy Battalion to a Division.",
+                "Click U1071, Ctrl-right-click U1090, confirm the loan and dissolve it.",
+                "The heavy guns return to F180 without losing ammunition.",
+                3,
+            ),
+            "fire-ammo" => (
+                Fire,
+                Fire.label(),
+                "One light artillery Battalion has a short supply of ammunition.",
+                "Select U1061 and press Space. Watch the ammunition count.",
+                "Fire stops below the two-point cost. New deliveries can restore it.",
+                3,
+            ),
+            "fire-heavy" => (
+                Fire,
+                Fire.label(),
+                "Move a heavy Battalion without changing its command.",
+                "Click U1071, press B, right-click (-7, 6) and press Space.",
+                "Travel and unloading precede eight more ticks of deployment.",
+                3,
+            ),
+            "fire-ai" => (
+                Fire,
+                Fire.label(),
+                "Country B uses the Balanced national opponent in this exercise.",
+                "Press Space. Follow the assignment of the independent B reserve.",
+                "The opponent assigns its existing F280 to a Corps.",
+                3,
+            ),
+            "fire-reload" => (
+                Fire,
+                Fire.label(),
+                "U1061 is supporting an active battle. The clock is paused.",
+                "Select U1061. Use Menu to save and load the same file, then resume.",
+                "The exact saved commitment returns and spends ammunition on the next pulse.",
+                3,
+            ),
             "roles-mobility" => (
                 Roles,
                 Roles.label(),
@@ -1448,6 +1585,7 @@ mod tests {
                         && !review.key.starts_with("v12-")
                         && !review.key.starts_with("redeploy-")
                         && !review.key.starts_with("roles-")
+                        && !review.key.starts_with("fire-")
                 })
                 .copied()
                 .map(|review| {

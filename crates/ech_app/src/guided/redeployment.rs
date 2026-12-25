@@ -229,15 +229,18 @@ impl Evidence {
         guide
             .steps
             .first()
-            .is_some_and(|s| s.0 == Goal::Select(RIDER))
+            .is_some_and(|s| matches!(s.0, Goal::Select(RIDER | fire::HEAVY)))
     }
 
     fn recipients(world: &World, guide: &Guide) -> Vec<UnitId> {
         let map = world.resource::<MapSelection>();
         let commands = world.resource::<FormationSelection>();
         if Self::single(guide) {
-            if commands.is_empty() && map.single_selected_unit() == Some(RIDER) {
-                return vec![RIDER];
+            if let Some(Step(Goal::Select(unit), ..)) = guide.steps.first()
+                && commands.is_empty()
+                && map.single_selected_unit() == Some(*unit)
+            {
+                return vec![*unit];
             }
         } else if let Some(owner) = guide.owner
             && commands.iter().eq([owner])
@@ -433,7 +436,7 @@ pub(super) fn highlight(world: &mut World, guide: &Guide, stage: Stage) -> Optio
         _ => {
             let state = world.resource::<SimulationResource>().state();
             let anchor = if Evidence::single(guide) {
-                Some(RIDER)
+                world.resource::<MapSelection>().single_selected_unit()
             } else {
                 guide
                     .owner
@@ -511,7 +514,13 @@ pub(super) fn smoke(world: &mut World, step: u8, directory: &std::path::Path) ->
         .value();
     let Some(goal) = guide.current() else {
         assert!(guide.observed.iter().all(|&seen| seen));
-        check_fronts(world);
+        if !guide
+            .steps
+            .iter()
+            .any(|s| s.0 == Goal::Fire(fire::Stage::Allocated))
+        {
+            check_fronts(world);
+        }
         eprintln!(
             "Project Echelon observed all {index} stages at tick {tick} for {:?}",
             guide.journey.orders
@@ -543,6 +552,8 @@ pub(super) fn smoke(world: &mut World, step: u8, directory: &std::path::Path) ->
         if matches!(
             goal,
             Goal::Role(_)
+                | Goal::Fire(_)
+                | Goal::Select(_)
                 | Goal::Order(..)
                 | Goal::Lend
                 | Goal::Return
@@ -569,6 +580,7 @@ pub(super) fn smoke(world: &mut World, step: u8, directory: &std::path::Path) ->
         if matches!(
             goal,
             Goal::Select(_)
+                | Goal::Fire(fire::Stage::PolicySet(..))
                 | Goal::Journey(Mode | Send(_) | Redirect)
                 | Goal::Order(..)
                 | Goal::Role(Role::Race(_) | Role::Engage)
@@ -595,6 +607,14 @@ pub(super) fn smoke(world: &mut World, step: u8, directory: &std::path::Path) ->
         return false;
     }
     let paused = world.resource::<ClockControl>().is_paused();
+    if world
+        .get_resource::<crate::save_load::SaveLoad>()
+        .is_some_and(|s| s.blocks_gameplay())
+        || world.resource::<HudLayout>().visible(HudPanel::Menu)
+        || matches!(goal, Goal::Fire(fire::Stage::Save | fire::Stage::Load))
+    {
+        return fire::persistence_input(world, goal, directory);
+    }
     if matches!(goal, Goal::Lend | Goal::Return | Goal::Role(Role::Transfer)) {
         let (rect, ctrl) = match goal {
             Goal::Lend => {
@@ -653,6 +673,9 @@ pub(super) fn smoke(world: &mut World, step: u8, directory: &std::path::Path) ->
         Goal::Role(stage @ (Role::Race(_) | Role::Engage)) => {
             (cell_rect(world, stage.anchor()), Some(MouseButton::Right))
         }
+        Goal::Fire(stage @ fire::Stage::PolicySet(..)) => (stage.marker(world), None),
+        Goal::Fire(stage) if paused => (stage.marker(world), None),
+        Goal::Fire(_) => return false,
         Goal::Role(_) if paused => (button_rect(world, ClockButtonAction::PauseToggle), None),
         Goal::Role(_) => return false,
         Goal::Journey(Mode) => (button_rect(world, ToolbarAction::Redeploy), None),

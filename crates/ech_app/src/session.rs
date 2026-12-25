@@ -1250,6 +1250,12 @@ fn finish_load(
             ) = (focus, review.map(|start| start.opening))
             {
                 focus_role_review(world, owner, roles);
+            } else if let (
+                Some(owner),
+                Some(crate::scenario_catalogue::reviews::Opening::Fire(review)),
+            ) = (focus, review.map(|start| start.opening))
+            {
+                focus_fire_review(world, owner, review);
             } else if let Some(owner) = focus {
                 focus_strength_review(world, owner);
             } else if let Some(start) = review {
@@ -1490,6 +1496,31 @@ fn focus_march_review(
             | Opening::TacticalPiacenza => 0.76,
             _ => 0.54,
         };
+    }
+}
+
+fn focus_fire_review(world: &mut World, owner: ech_sim::FormationId, review: ech_sim::FireReview) {
+    use ech_sim::FireReview::*;
+    focus_march_review(world, owner, ech_sim::MarchReview::TransportComparison);
+    let (q, r, scale) = match review {
+        Reserve => (-4, 1, 0.49),
+        Heavy => (-4, 4, 0.55),
+        Ai => (4, -3, 0.56),
+        Regiment | Classes => (-2, 2, 0.38),
+        _ => (0, 1, 0.38),
+    };
+    let state = world.resource::<SimulationResource>().state();
+    let focus = crate::offensive::world_cell(state, ech_core::MicroHexCoord::new(q, r));
+    world.resource_mut::<crate::camera::CameraFocusRequest>().0 = focus;
+    world
+        .resource_mut::<crate::overview::Overview>()
+        .force_micro();
+    if let Ok(mut camera) = world
+        .query_filtered::<&mut Projection, With<Camera3d>>()
+        .single_mut(world)
+        && let Projection::Orthographic(projection) = &mut *camera
+    {
+        projection.scale = scale;
     }
 }
 

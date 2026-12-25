@@ -136,6 +136,9 @@ fn subjects(world: &World) -> (FormationId, UnitId, Cell) {
         .player_faction()
         .unwrap();
     let (division, defender) = match side {
+        // The deterministic Corps site overlaps the westernmost eligible
+        // Division HQ. On Side A that is the second Division, on B the first.
+        FactionId::SideA if world.resource::<Gate>().stacked => (130, 2004),
         FactionId::SideA => (110, 2004),
         FactionId::SideB => (210, 1004),
     };
@@ -265,24 +268,32 @@ fn boundary(world: &mut World, r: i32, dr: i32) -> Vec2 {
     camera.world_to_viewport(transform, pos).unwrap() / world.resource::<UiScale>().0
 }
 
+// Project the same local drag and empty starting cell for the mirrored
+// deployment. Using A's cells on B puts the gesture behind the lower HUD.
+fn selection_area(world: &World) -> (Cell, Cell) {
+    if world.resource::<SimulationResource>().player_faction() == Some(FactionId::SideB) {
+        (Cell::new(3, 6), Cell::new(7, -2))
+    } else {
+        (Cell::new(-3, -6), Cell::new(-7, 2))
+    }
+}
+
 fn locate(world: &mut World, step: Step) -> Option<Vec2> {
     use Step::*;
     let (owner, hq, target) = subjects(world);
     match step {
         Open => tray::probe_badge(world),
         FirstDivision => tray::probe_row(world, owner),
-        // On B the first two Divisions place the new Corps HQ on top of
-        // F210's HQ. Pair it with the third to exercise an exposed HQ face.
-        SecondDivision => tray::probe_row(
-            world,
-            FormationId::new(if owner.value() != 210 {
-                130
-            } else if world.resource::<Gate>().stacked {
-                230
-            } else {
-                240
-            }),
-        ),
+        SecondDivision => {
+            let partner = match owner.value() {
+                110 => 130,
+                130 => 110,
+                210 if world.resource::<Gate>().stacked => 230,
+                210 => 240,
+                _ => return None,
+            };
+            tray::probe_row(world, FormationId::new(partner))
+        }
         Corps => tray::probe_create(world, HierarchyAction::CreateCorps),
         Confirm => {
             let entity = crate::hud_probe::rendered_button(world, "Confirm")?;
@@ -311,7 +322,7 @@ fn locate(world: &mut World, step: Step) -> Option<Vec2> {
             .map(|c| c.rect.center()),
         Redeploy => button_point(world, ToolbarAction::Redeploy),
         Target => map_point(world, target),
-        Clear => map_point(world, Cell::new(-3, -6)),
+        Clear => map_point(world, selection_area(world).0),
         HandBack => button_point(world, ToolbarAction::ResumePlan),
         Speed => button_point(world, ClockButtonAction::SelectSpeed(SpeedLevel::Three)),
         Resume => button_point(world, ClockButtonAction::PauseToggle),
@@ -340,8 +351,9 @@ fn pointer(world: &mut World) {
     let press = phase == 8 || step == Hq && phase == 10;
     let release = phase == 9 && !stroke || step == Hq && phase == 11 || stroke && phase == 16;
     let point = if step == Rectangle && (8..=16).contains(&phase) {
-        let start = map_point(world, Cell::new(-3, -6)).unwrap();
-        let end = map_point(world, Cell::new(-7, 2)).unwrap();
+        let (start, end) = selection_area(world);
+        let start = map_point(world, start).unwrap();
+        let end = map_point(world, end).unwrap();
         Some(start.lerp(end, (phase - 8) as f32 / 8.))
     } else if step == Stroke && (8..=16).contains(&phase) {
         Some(boundary(world, -4, -1).lerp(boundary(world, 3, 0), (phase - 8) as f32 / 8.))

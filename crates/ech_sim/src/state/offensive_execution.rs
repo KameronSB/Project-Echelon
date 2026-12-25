@@ -392,9 +392,14 @@ impl GameState {
         let empty = combat.active_attackers().next().is_none()
             && combat.reserve_attackers().next().is_none();
         self.engagements.remove(&unit_id);
+        // Restore rebuilds recovery eligibility from the live engagements.
+        // Keep a partial withdrawal equivalent even before the next tick.
+        self.refresh_recovery_candidate(unit_id);
         self.combat_revision = self.combat_revision.saturating_add(1);
         if empty {
             self.finish_combat(combat_id, CombatCompletionReason::AttackersCancelled);
+        } else {
+            self.refresh_fire_support_for_combat(combat_id);
         }
         self.wake_offensives_at(&[origin, target]);
         debug_assert!(

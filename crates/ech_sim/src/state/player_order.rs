@@ -199,6 +199,12 @@ impl GameState {
     }
 
     fn player_control_changed(&mut self, unit: UnitId) {
+        if self.artillery.records.get(&unit).is_some_and(|record| {
+            record.policy == crate::FireSupportPolicy::Automatic && record.combat.is_some()
+        }) && self.has_player_order(unit)
+        {
+            self.artillery_recovery(unit);
+        }
         // A hold may change without a route revision. Invalidate just its controller.
         if let Some(id) = self.offensive.controllers.get(&unit)
             && let Some(plan) = self.offensive.records.get_mut(id)

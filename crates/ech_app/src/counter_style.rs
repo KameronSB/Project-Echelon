@@ -65,7 +65,7 @@ pub(crate) fn counter_metrics(
         COMPACT_ROW_SIZE
     } else if hq {
         HQ_SIZE
-    } else if content.symbol == CounterSymbol::ForceTotal {
+    } else if content.symbol.force_total() {
         FORCE_TOTAL_SIZE
     } else {
         nominal
@@ -107,7 +107,7 @@ pub(crate) fn counter_metrics(
             0.
         } else if hq {
             6.
-        } else if content.symbol == CounterSymbol::ForceTotal && !content.supplement.is_empty() {
+        } else if content.symbol.force_total() && !content.supplement.is_empty() {
             3.
         } else {
             8. + body_offset
@@ -165,10 +165,107 @@ pub(crate) enum CounterSymbol {
     MotorisedRecon,
     ArmouredCarRecon,
     LightArmour,
+    Artillery(GunMark),
+    RegionalArtillery(GunMark),
     Headquarters,
     ForceTotal,
     #[default]
     Mixed,
+}
+
+/// The dot identifies indirect fire. An adjacent letter identifies the class,
+/// or a plus sign for a presence also containing other Battalion types.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub(crate) enum GunMark {
+    Light,
+    Medium,
+    Heavy,
+    SuperHeavy,
+    Mixed,
+}
+
+/// Read cached physical profiles only. A mixed roster can change its artillery
+/// classes while keeping exactly the same numerator and denominator.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) struct GunCaption {
+    classes: [bool; 4],
+    pub(crate) mark: Option<GunMark>,
+}
+
+impl GunCaption {
+    pub(crate) fn read(profiles: &BTreeMap<ech_sim::CombatProfileId, usize>) -> Self {
+        let mut result = Self::default();
+        for profile in profiles.keys() {
+            if let Some(CounterSymbol::Artillery(mark)) =
+                profile.battalion_type().map(CounterSymbol::from)
+            {
+                let index = match mark {
+                    GunMark::Light => 0,
+                    GunMark::Medium => 1,
+                    GunMark::Heavy => 2,
+                    GunMark::SuperHeavy => 3,
+                    GunMark::Mixed => continue,
+                };
+                result.classes[index] = true;
+                result.mark = Some(if profiles.len() == 1 {
+                    mark
+                } else {
+                    GunMark::Mixed
+                });
+            }
+        }
+        result
+    }
+
+    pub(crate) fn label(self) -> Option<String> {
+        self.mark?;
+        let names = self
+            .classes
+            .into_iter()
+            .zip(["light", "medium", "heavy", "super-heavy"])
+            .filter_map(|(present, name)| present.then_some(name))
+            .collect::<Vec<_>>();
+        if names.len() == 1 {
+            return Some(format!("{} artillery", names.first()?));
+        }
+        let initials = names
+            .into_iter()
+            .filter_map(|name| name.get(..1))
+            .collect::<Vec<_>>()
+            .join("/");
+        Some(format!("Artillery · {}", initials.to_ascii_uppercase()))
+    }
+}
+
+impl GunMark {
+    fn strokes(self) -> Vec<Stroke> {
+        let mut strokes = vec![
+            (4.5, 4., 6., 4.),
+            (3.5, 5., 7., 5.),
+            (3., 6., 7.5, 6.),
+            (3.5, 7., 7., 7.),
+            (4.5, 8., 6., 8.),
+        ];
+        strokes.extend(match self {
+            Self::Light => vec![(10., 3., 10., 9.), (10., 9., 15., 9.)],
+            Self::Medium => vec![
+                (9.5, 9., 9.5, 3.),
+                (9.5, 3., 12.5, 6.),
+                (12.5, 6., 15.5, 3.),
+                (15.5, 3., 15.5, 9.),
+            ],
+            Self::Heavy => vec![(10., 3., 10., 9.), (10., 6., 15., 6.), (15., 3., 15., 9.)],
+            Self::SuperHeavy => vec![
+                (15., 3., 10., 3.),
+                (10., 3., 10., 6.),
+                (10., 6., 15., 6.),
+                (15., 6., 15., 9.),
+                (15., 9., 10., 9.),
+            ],
+            Self::Mixed => vec![(10., 6., 15., 6.), (12.5, 3.5, 12.5, 8.5)],
+        });
+        strokes
+    }
 }
 
 impl From<ech_sim::BattalionType> for CounterSymbol {
@@ -181,11 +278,19 @@ impl From<ech_sim::BattalionType> for CounterSymbol {
             BattalionType::MotorisedRecon => Self::MotorisedRecon,
             BattalionType::ArmouredCarRecon => Self::ArmouredCarRecon,
             BattalionType::LightArmour => Self::LightArmour,
+            BattalionType::LightArtillery => Self::Artillery(GunMark::Light),
+            BattalionType::MediumArtillery => Self::Artillery(GunMark::Medium),
+            BattalionType::HeavyArtillery => Self::Artillery(GunMark::Heavy),
+            BattalionType::SuperHeavyArtillery => Self::Artillery(GunMark::SuperHeavy),
         }
     }
 }
 
 impl CounterSymbol {
+    pub(crate) fn force_total(self) -> bool {
+        matches!(self, Self::ForceTotal | Self::RegionalArtillery(_))
+    }
+
     pub(crate) fn for_unit(unit: &ech_sim::Unit) -> Self {
         unit.battalion_type().map_or(Self::Headquarters, Self::from)
     }
@@ -198,6 +303,13 @@ impl CounterSymbol {
             Self::MotorisedRecon => "motorised recon",
             Self::ArmouredCarRecon => "armoured car recon",
             Self::LightArmour => "light armour",
+            Self::Artillery(mark) | Self::RegionalArtillery(mark) => match mark {
+                GunMark::Light => "light artillery",
+                GunMark::Medium => "medium artillery",
+                GunMark::Heavy => "heavy artillery",
+                GunMark::SuperHeavy => "super-heavy artillery",
+                GunMark::Mixed => "mixed with artillery",
+            },
             Self::Headquarters => "HQ",
             Self::Mixed | Self::ForceTotal => "mixed/unknown type",
         }
@@ -317,6 +429,7 @@ fn symbol_strokes(symbol: CounterSymbol) -> Vec<Stroke> {
             }
             track
         }
+        CounterSymbol::Artillery(mark) | CounterSymbol::RegionalArtillery(mark) => mark.strokes(),
         CounterSymbol::Headquarters => vec![
             (3., 3., 3., 9.),
             (7., 3., 7., 9.),
@@ -626,7 +739,7 @@ fn template(key: &TemplateKey) -> Image {
     let mark = key.echelon.filter(|mark| {
         !key.browser
             && !key.overflow
-            && key.symbol != CounterSymbol::ForceTotal
+            && !key.symbol.force_total()
             && (!key.compact || !headquarters && *mark == "II")
     });
     if let Some(mark) = mark {
@@ -787,7 +900,7 @@ fn update_faces(
         let browser = content.activity == "Browse";
         let overflow = content.activity == "+";
         let headquarters = content.symbol == CounterSymbol::Headquarters;
-        let force_total = content.symbol == CounterSymbol::ForceTotal;
+        let force_total = content.symbol.force_total();
         let operational = !headquarters && face.nominal_size == OPERATIONAL_SIZE;
         let metrics = counter_metrics(content, face.nominal_size, *layout);
         if face.size != metrics.size {

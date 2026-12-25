@@ -189,6 +189,18 @@ pub(crate) fn probe_saved_notice(world: &World) -> bool {
     matches!(saves.dialog, Dialog::Notice) && saves.message.starts_with("Saved ")
 }
 
+pub(crate) fn named_load_button(world: &mut World, name: &str) -> Option<Entity> {
+    let index = world
+        .resource::<SaveLoad>()
+        .entries
+        .iter()
+        .position(|e| e.name == name && e.error.is_none())?;
+    world
+        .query::<(Entity, &Action)>()
+        .iter(world)
+        .find_map(|(id, a)| matches!(a,Action::Select(i) if *i==index).then_some(id))
+}
+
 pub(crate) fn probe_select_named_load(world: &mut World, name: &str) -> bool {
     let index = world
         .resource::<SaveLoad>()
@@ -1380,6 +1392,7 @@ fn poll_job(world: &mut World) {
             saves.dirty = true;
         }
         JobResult::Saved(Ok((name, tick, report))) => {
+            session::guided::fire::saved(world, &name, tick);
             let directory = save_files::save_directory()
                 .map_or_else(|error| error, |path| path.display().to_string());
             eprintln!(
@@ -1398,7 +1411,11 @@ fn poll_job(world: &mut World) {
                 name,
                 load_ms,
             } = *loaded;
+            let lesson = session::guided::fire::matching_reload(world, &name, simulation.state());
             session::install_saved_session(world, choice, simulation, imported);
+            if lesson {
+                session::guided::fire::resumed(world);
+            }
             let mut saves = world.resource_mut::<SaveLoad>();
             saves.identity = Some(Ok(identity));
             saves.name = name.clone();

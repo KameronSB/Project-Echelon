@@ -6,6 +6,60 @@ const DEFENDER: UnitId = UnitId::new(2);
 const ORIGIN: MicroHexCoord = MicroHexCoord::new(-1, 0);
 const TARGET: MicroHexCoord = MicroHexCoord::new(0, 0);
 
+#[test]
+fn artillery_support_and_regimental_staff_are_separate_from_manoeuvre_roles() {
+    use BattalionType::{HeavyArtillery, LightArtillery, MediumArtillery, SuperHeavyArtillery};
+    for (index, kind) in BattalionType::ALL.into_iter().enumerate() {
+        assert_eq!(index, kind as usize);
+        assert_eq!(
+            kind.artillery().is_none(),
+            BattalionType::MANOEUVRE.contains(&kind)
+        );
+    }
+    let kinds = [
+        LightArtillery,
+        MediumArtillery,
+        HeavyArtillery,
+        SuperHeavyArtillery,
+    ];
+    assert_eq!(
+        kinds.map(|k| k.definition().personnel.total()),
+        [600, 700, 800, 1100]
+    );
+    for kind in kinds {
+        let support = kind.artillery().unwrap();
+        assert_eq!(
+            (
+                support.authorised_guns,
+                support.batteries,
+                support.guns_per_battery
+            ),
+            (12, 3, 4)
+        );
+        assert!(
+            support.ammunition_per_pulse > 0
+                && support.ammunition_capacity >= support.ammunition_per_pulse
+        );
+        assert!(support.firepower > kind.definition().attack);
+    }
+    assert!(
+        HeavyArtillery.artillery().unwrap().range_metres
+            > SuperHeavyArtillery.artillery().unwrap().range_metres
+    );
+    let config = PersonnelConfig::v1(
+        [PersonnelPools::new(0, 0, 0, 0); 2],
+        SupplyOffReplacementPolicy::Blocked,
+    );
+    let hq = Unit::new_artillery_headquarters(ATTACKER, FactionId::SideA, "Regimental HQ", ORIGIN);
+    assert!(hq.valid_profiles());
+    assert!(!hq.may_initiate_combat());
+    assert!(hq.battalion_type().is_none());
+    let personnel = config.establishment(&hq).total()
+        + 3 * LightArtillery.definition().personnel.total()
+        + MediumArtillery.definition().personnel.total();
+    assert_eq!(personnel, 2800);
+}
+
 fn duel(attacker: BattalionType, defender: BattalionType, terrain: TerrainClass) -> GameState {
     let mut map = MicroHexMap::new();
     for position in [ORIGIN, TARGET] {
@@ -246,7 +300,7 @@ fn mixed_battalion_reserve_only_contributes_after_an_active_slot_opens() {
     }
     let mut game = GameState::new(map);
     let mut attackers = Vec::new();
-    for (index, kind) in BattalionType::ALL
+    for (index, kind) in BattalionType::MANOEUVRE
         .into_iter()
         .chain([BattalionType::LightArmour])
         .enumerate()

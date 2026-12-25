@@ -83,6 +83,7 @@ pub(crate) struct FormationCounterHover {
 /// Entry::summary. Movement can change the layout without changing the text.
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Caption {
+    artillery: counter_style::GunCaption,
     local: usize,
     transporting: usize,
     total: Option<usize>,
@@ -92,11 +93,15 @@ struct Caption {
 }
 impl Caption {
     fn new(presence: &LocalFormationPresence, transporting: usize) -> Self {
+        let artillery = counter_style::GunCaption::read(&presence.profile_counts);
         Self {
+            artillery,
             local: presence.units.len(),
             transporting,
             total: presence.total_battalions,
-            symbol: if presence.profile_counts.len() == 1 {
+            symbol: if let Some(mark) = artillery.mark {
+                CounterSymbol::Artillery(mark)
+            } else if presence.profile_counts.len() == 1 {
                 presence
                     .profile_counts
                     .keys()
@@ -266,7 +271,14 @@ fn reconcile_counters(
         }
         let content = content(key, caption);
         // The hover card displays at most three lines of 31 characters.
-        let summary = if caption.transporting > 0 {
+        let summary = if let Some(label) = caption.artillery.label() {
+            let action = if caption.transporting > 0 {
+                format!("{} redeploying · Inspect", caption.transporting)
+            } else {
+                "Click to inspect members".to_owned()
+            };
+            format!("{}\n{label}\n{action}", presence.label)
+        } else if caption.transporting > 0 {
             format!(
                 "{}\n{} of {} local BN redeploying\nClick to inspect members",
                 presence.label, caption.transporting, caption.local

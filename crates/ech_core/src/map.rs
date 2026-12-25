@@ -1,8 +1,8 @@
-use std::{collections::BTreeMap, error::Error, fmt};
+use std::{collections::BTreeMap, error::Error, fmt, sync::Arc};
 
 use serde::{Deserialize, Serialize};
 
-use crate::MicroHexCoord;
+use crate::{MicroHexCoord, geography::Geography};
 
 /// Minimal authoritative terrain categories for the synthetic demonstration.
 ///
@@ -123,6 +123,7 @@ impl Error for DuplicateMicroHexTile {}
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct MicroHexMap {
     tiles: BTreeMap<MicroHexCoord, MicroHexTile>,
+    pub(crate) geography: Arc<Geography>,
 }
 
 impl MicroHexMap {
@@ -146,6 +147,12 @@ impl MicroHexMap {
 
     /// Inserts a tile, rejecting duplicate coordinates without replacing data.
     pub fn insert(&mut self, tile: MicroHexTile) -> Result<(), DuplicateMicroHexTile> {
+        self.insert_tile(tile)?;
+        Arc::make_mut(&mut self.geography).insert_synthetic(tile.coordinate());
+        Ok(())
+    }
+
+    pub(crate) fn insert_tile(&mut self, tile: MicroHexTile) -> Result<(), DuplicateMicroHexTile> {
         let coordinate = tile.coordinate();
         if self.tiles.contains_key(&coordinate) {
             return Err(DuplicateMicroHexTile { coordinate });

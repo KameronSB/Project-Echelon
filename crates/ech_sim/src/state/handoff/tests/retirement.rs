@@ -1,5 +1,15 @@
 use super::*;
 
+fn infantry_counts(count: u32) -> [u32; crate::BattalionType::ALL.len()] {
+    crate::BattalionType::ALL.map(|kind| {
+        if kind == crate::BattalionType::Infantry {
+            count
+        } else {
+            0
+        }
+    })
+}
+
 #[test]
 fn transferring_the_last_corps_retires_the_empty_army_and_headquarters() {
     let mut s = fixture();
@@ -131,7 +141,7 @@ fn direct_last_division_transfer_releases_all_three_empty_echelons() {
             UnitDisposition::Disbanded
         );
     }
-    assert_eq!(s.battalion_composition(target), [18, 0, 0, 0, 0, 0]);
+    assert_eq!(s.battalion_composition(target), infantry_counts(18));
     reload(&s);
 }
 
@@ -214,14 +224,14 @@ fn a_scheduled_attachment_protects_an_empty_corps_through_expiry() {
         Action::ReportTo(destination),
     );
     assert!(game.can_disband_empty_command(corps).is_err());
-    assert_eq!(game.battalion_composition(corps), [0; 6]);
+    assert_eq!(game.battalion_composition(corps), infantry_counts(0));
     let mut game = reload(&game);
     game.advance_ticks(3);
-    assert_eq!(game.battalion_composition(corps), [9, 0, 0, 0, 0, 0]);
+    assert_eq!(game.battalion_composition(corps), infantry_counts(9));
     game.advance_ticks(2);
     assert!(game.oob.formation(army_id).unwrap().is_active());
     assert!(game.can_disband_empty_command(corps).is_ok());
-    assert_eq!(game.battalion_composition(corps), [0; 6]);
+    assert_eq!(game.battalion_composition(corps), infantry_counts(0));
 }
 
 #[test]
@@ -284,7 +294,7 @@ fn physical_roles_are_available_before_first_tick_without_personnel_or_planning(
     let map = generate_synthetic_map(SyntheticMapConfig::demonstration()).unwrap();
     let mut game = crate::build_provisional_scenario(map).unwrap();
     let division = FormationId::new(110);
-    assert_eq!(game.battalion_composition(division), [9, 0, 0, 0, 0, 0]);
+    assert_eq!(game.battalion_composition(division), infantry_counts(9));
     game.defeat_unit(UnitId::new(1002));
-    assert_eq!(game.battalion_composition(division), [8, 0, 0, 0, 0, 0]);
+    assert_eq!(game.battalion_composition(division), infantry_counts(8));
 }

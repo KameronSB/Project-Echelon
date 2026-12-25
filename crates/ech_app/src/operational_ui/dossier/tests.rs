@@ -525,7 +525,10 @@ fn specialised_battalion_overviews_show_current_roles_and_preserve_privacy() {
             );
             roles.insert(kind);
         }
-        assert_eq!(roles.len(), ech_sim::BattalionType::ALL.len());
+        assert_eq!(
+            roles,
+            ech_sim::BattalionType::MANOEUVRE.into_iter().collect()
+        );
         for formation in state
             .oob()
             .formations()
@@ -704,6 +707,104 @@ fn dossier_app(sim: SimulationResource, owner: FormationId) -> App {
     crate::hud::refresh_layout(app.world_mut());
     app.update();
     app
+}
+
+#[test]
+fn artillery_inspector_buttons_bind_to_one_current_unit_and_never_issue_automatic_orders() {
+    use FireSupportPolicy::*;
+    let initial = crate::artillery_ui::fixture();
+    for (side, first, other, enemy) in [(FactionId::SideA, 1, 2, 3), (FactionId::SideB, 3, 4, 1)] {
+        let sim = SimulationResource::for_player(initial.clone(), side);
+        let id = UnitId::new(first);
+        for unit in [id, UnitId::new(other)] {
+            let sheet = Sheet::unit(&sim, unit, Page::Overview).unwrap();
+            let definition = crate::artillery_ui::controlled_guns(&sim, unit).unwrap();
+            assert_eq!(sheet.fire_policy, Some(Automatic));
+            assert!(
+                sheet
+                    .brief
+                    .contains(&format!("{} m", definition.range_metres))
+            );
+            assert!(sheet.brief.contains("Guns 12/12"));
+            assert!(sheet.rows.len() <= ROWS);
+            for label in [
+                "Supporting",
+                "Personnel",
+                "Batteries",
+                "Ammunition",
+                "Readiness",
+            ] {
+                assert!(sheet.rows.iter().any(|(key, _)| *key == label));
+            }
+        }
+        let hidden = Sheet::unit(&sim, UnitId::new(enemy), Page::Overview).unwrap();
+        assert!(hidden.brief.is_empty() && hidden.rows.is_empty() && hidden.fire_policy.is_none());
+        let mut app = dossier_app(sim, FormationId::new(110));
+        app.world_mut().resource_mut::<FormationSelection>().clear();
+        app.world_mut()
+            .resource_mut::<InspectorState>()
+            .focus_unit();
+        app.world_mut()
+            .resource_mut::<ToolbarState>()
+            .activate(ToolbarContext::UnitSelection);
+        app.world_mut()
+            .resource_mut::<MapSelection>()
+            .select_unit(id, side, false);
+        app.update();
+        assert!(app.world().resource::<CommandQueue>().is_empty());
+        assert_eq!(
+            app.world().resource::<SimulationResource>().state(),
+            &initial
+        );
+        for policy in [Preparation, Defensive, Priority, HoldFire, Automatic] {
+            let button =
+                crate::operational_ui::fire_policy_button(app.world_mut(), policy).unwrap();
+            assert!(crate::operational_ui::control_help(&app.world().entity(button)).is_some());
+            *app.world_mut().get_mut::<Interaction>(button).unwrap() = Interaction::Pressed;
+            app.update();
+            app.update();
+            let commands = app.world_mut().resource_mut::<CommandQueue>().drain();
+            assert_eq!(
+                commands,
+                [GameCommand::SetFireSupportPolicy {
+                    unit_id: id,
+                    policy
+                }]
+            );
+            let result = app
+                .world_mut()
+                .resource_mut::<SimulationResource>()
+                .apply_player_command(commands.first().unwrap())
+                .unwrap();
+            assert_eq!(
+                result,
+                CommandResult::FireSupportPolicySet {
+                    unit_id: id,
+                    policy
+                }
+            );
+            *app.world_mut().get_mut::<Interaction>(button).unwrap() = Interaction::None;
+            app.update();
+            let sim = app.world().resource::<SimulationResource>();
+            let sheet = Sheet::unit(sim, id, Page::Overview).unwrap();
+            assert_eq!(sheet.fire_policy, Some(policy));
+            if policy == HoldFire {
+                assert!(sheet.rows.iter().any(|(label, _)| *label == "Unavailable"));
+            }
+        }
+        let stale = fire_policy_button(app.world_mut(), HoldFire).unwrap();
+        app.world_mut()
+            .resource_mut::<MapSelection>()
+            .select_unit(UnitId::new(other), side, false);
+        *app.world_mut().get_mut::<Interaction>(stale).unwrap() = Interaction::Pressed;
+        app.update();
+        assert!(app.world().resource::<CommandQueue>().is_empty());
+        app.world_mut()
+            .resource_mut::<MapSelection>()
+            .select_unit(id, side, true);
+        app.update();
+        assert!(fire_policy_button(app.world_mut(), Priority).is_none());
+    }
 }
 
 #[test]

@@ -101,7 +101,12 @@ fn frozen_bytes(state: &GameState) -> Vec<u8> {
     };
     let bytes = encode_save(&metadata, &frozen).unwrap();
     let version = u32::from_le_bytes(bytes[8..12].try_into().unwrap());
-    if state.units().any(|u| {
+    if state
+        .units()
+        .any(|u| u.battalion_type().is_some_and(|k| k.artillery().is_some()))
+    {
+        assert_eq!(version, ARTILLERY_SAVE_FORMAT_VERSION);
+    } else if state.units().any(|u| {
         u.battalion_type()
             .is_some_and(|kind| kind != BattalionType::Infantry)
     }) {
@@ -300,6 +305,32 @@ fn every_role_obeys_its_terrain_cost_and_reassembles_under_manual_control() {
                 let edge = role.definition().terrain_ticks(terrain);
                 for transport in [false, true] {
                     let mut state = initial.clone();
+                    let target = if !transport
+                        && role == BattalionType::SuperHeavyArtillery
+                        && terrain == TerrainClass::Mountains
+                    {
+                        // Six mountain edges cost 216 ticks. The ordinary group order
+                        // cannot admit a trip beyond its existing 192-tick horizon.
+                        let command = GameCommand::PlayerOrder {
+                            unit_ids: vec![id],
+                            target,
+                            append: false,
+                        };
+                        let CommandResult::GroupAreaMove(rejected) =
+                            issue(&mut state, side, command)
+                        else {
+                            panic!("expected movement receipt")
+                        };
+                        assert!(rejected.assigned.is_empty());
+                        assert_eq!(
+                            rejected.unassigned.first().unwrap().reason,
+                            GroupUnitFailureReason::NoRoute
+                        );
+                        assert!(!state.has_player_order(id));
+                        Hex::new(to + (from - to).signum(), 0)
+                    } else {
+                        target
+                    };
                     let command = if transport {
                         GameCommand::Redeploy {
                             unit_ids: vec![id],

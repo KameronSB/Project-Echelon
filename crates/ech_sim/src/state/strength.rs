@@ -41,6 +41,9 @@ pub struct FriendlyStrength {
     pub committed: StrengthPower,
     pub available: StrengthPower,
     pub local_available: StrengthPower,
+    /// Indirect share already included in local_available.attack. A gun
+    /// covering more than one primary edge contributes to this total once.
+    pub artillery_attack: u64,
     pub deployed_ready: StrengthPower,
     pub reserve: StrengthPower,
     pub usable_reserve: StrengthPower,

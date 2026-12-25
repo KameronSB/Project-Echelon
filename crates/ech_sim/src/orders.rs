@@ -345,6 +345,11 @@ pub enum GameCommand {
     DisbandEmptyCommand {
         formation: FormationId,
     },
+    /// Change indirect support policy without replacing a movement order.
+    SetFireSupportPolicy {
+        unit_id: UnitId,
+        policy: crate::FireSupportPolicy,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -501,6 +506,11 @@ pub enum CommandResult {
         formation: FormationId,
     },
     CommandLifecycleRejected(String),
+    FireSupportPolicySet {
+        unit_id: UnitId,
+        policy: crate::FireSupportPolicy,
+    },
+    FireSupportRejected(String),
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]

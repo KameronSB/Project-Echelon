@@ -26,6 +26,12 @@ the same roster. The [eight exercises](docs/specialised-battalion-roles-v1.md)
 also show how to lend a scout and transfer the last Corps out of an Army.
 Ordinary Free Play keeps its original roster.
 
+For fire support, open **Scenarios → Developer / Legacy → Gameplay review
+→ Artillery and Fire Support V1**. Start **Battalion organisation** for
+a fresh manual sandbox with guns on both sides. Select a light artillery
+counter to see its range and fire controls. The [ten guided exercises](docs/artillery-fire-support-v1.md)
+also cover reserve loans, transport, ammunition and saving a live battle.
+
 **[Presentation Scalability V2](docs/presentation-scalability-v2.md)** follows
 the mouse wheel from individual Battalions and HQs through Regiment, Division,
 Corps and Regional views. Click a counted stack to choose the exact units.

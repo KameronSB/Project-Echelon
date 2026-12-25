@@ -138,8 +138,10 @@ impl GameState {
         }
         for &id in &selected {
             if self.pending_handoff_overlaps_branch(id, None)
-                || self
-                    .effective_operational_manoeuvre_battalion_ids(id)
+                // Artillery can defend itself without qualifying as a
+                // manoeuvre Battalion. Its direct engagement still binds.
+                || self.oob
+                    .effective_descendant_unit_ids(id, now)
                     .iter()
                     .any(|&unit| self.engagement_for_unit(unit).is_some())
             {

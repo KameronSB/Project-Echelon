@@ -5,6 +5,7 @@
 pub mod candidate_data;
 pub mod candidate_places;
 pub mod candidate_urban;
+mod geography;
 pub mod imported_map;
 pub mod imported_rivers;
 mod line_authoring;

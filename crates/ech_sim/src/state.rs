@@ -1,8 +1,12 @@
 mod army_operations;
+pub(crate) mod artillery;
+mod artillery_combat;
+mod artillery_readiness;
 mod battle_groups;
 mod cohesion;
 mod command_hierarchy;
 mod command_lifecycle;
+mod fire_support;
 pub(crate) use command_lifecycle::CommandLifecycle;
 mod command_summaries;
 mod containment;
@@ -613,9 +617,13 @@ pub struct GameState {
     #[serde(skip)]
     pub(crate) lifecycle: CommandLifecycle,
     #[serde(skip)]
+    pub(crate) artillery: artillery::ArtilleryState,
+    #[serde(skip)]
+    artillery_index: NonAuthoritative<artillery::ArtilleryIndex>,
+    #[serde(skip)]
     pub(crate) tactical_advance_scopes: BTreeMap<FrontLineOrderId, TacticalAdvanceScope>,
     #[serde(skip)]
-    composition: NonAuthoritative<BTreeMap<FormationId, [u32; 6]>>,
+    composition: NonAuthoritative<BTreeMap<FormationId, [u32; crate::BattalionType::ALL.len()]>>,
     #[serde(skip)]
     strength: NonAuthoritative<strength::StrengthCache>,
     #[serde(skip)]
@@ -852,6 +860,8 @@ impl GameState {
             transport: Default::default(),
             composition: Default::default(),
             lifecycle: Default::default(),
+            artillery: Default::default(),
+            artillery_index: Default::default(),
             tactical_advance_scopes: Default::default(),
             strength: Default::default(),
             frontage_missions: Default::default(),
@@ -1234,6 +1244,7 @@ impl GameState {
         }
         let previous_tick = self.clock.elapsed();
         self.clock.advance();
+        let artillery_changes = self.process_artillery_readiness();
         let battle_group_changes = self.process_battle_groups();
         let commander_changes = self.process_encounter_commander();
         self.refresh_front_line_operational_revision();
@@ -1248,6 +1259,7 @@ impl GameState {
         self.process_operational_reintegration();
         let mut changed_units = self.reconcile_pending_front_lines();
         changed_units.extend(battle_group_changes);
+        changed_units.extend(artillery_changes);
         changed_units.extend(self.refresh_frontline_objective_lifecycle());
         changed_units.extend(self.process_frontage_missions());
         changed_units.extend(commander_changes);
@@ -1421,6 +1433,7 @@ impl GameState {
         self.occupancy_revision = self.occupancy_revision.saturating_add(1);
         self.contact.add_influence(coordinate, unit.faction());
         self.units.insert(id, unit);
+        self.initialise_artillery(id);
         self.refresh_personnel_summary_cache(&[id]);
         if self.next_unit_id.is_some_and(|next| id >= next) {
             self.next_unit_id = id.value().checked_add(1).map(UnitId::new);
@@ -1627,6 +1640,7 @@ impl GameState {
         } else {
             self.active_movement_order_ids.remove(&unit_id);
         }
+        self.artillery_order_changed(unit_id);
     }
 
     /// Stable IDs of active movement plans with this final waypoint.
@@ -2214,6 +2228,9 @@ impl GameState {
                 *decision,
                 *approve,
             )),
+            GameCommand::SetFireSupportPolicy { unit_id, policy } => {
+                self.set_fire_policy(actor, *unit_id, *policy)
+            }
             GameCommand::SetCommandRetention { formation, retain } => {
                 self.command_lifecycle_action(actor, *formation, Some(*retain))
             }
@@ -6174,9 +6191,7 @@ impl GameState {
                     DestinationIntentCancellationReason::ReplacedByAttack,
                 );
             }
-            self.engagements.insert(unit_id, combat_id);
-            self.recovery_candidates.remove(&unit_id);
-            self.mark_assigned_front_line_pending(unit_id);
+            self.admit_engagement(unit_id, combat_id);
         }
         for unit_id in new_defender_ids {
             self.clear_order_for_engagement(unit_id);
@@ -6184,9 +6199,7 @@ impl GameState {
                 unit_id,
                 DestinationIntentCancellationReason::ReplacedByAttack,
             );
-            self.engagements.insert(unit_id, combat_id);
-            self.recovery_candidates.remove(&unit_id);
-            self.mark_assigned_front_line_pending(unit_id);
+            self.admit_engagement(unit_id, combat_id);
         }
         if existing_id.is_some() {
             if let Some(combat) = self.combats.get_mut(&combat_id) {
@@ -6250,6 +6263,17 @@ impl GameState {
             defenders,
             status,
         }
+    }
+
+    fn admit_engagement(&mut self, unit_id: UnitId, combat_id: CombatId) {
+        // Only admitted direct participants surrender their prior support.
+        // This includes reserves and units suddenly attacked at their origin.
+        if !self.artillery.records.is_empty() {
+            self.artillery_recovery(unit_id);
+        }
+        self.engagements.insert(unit_id, combat_id);
+        self.recovery_candidates.remove(&unit_id);
+        self.mark_assigned_front_line_pending(unit_id);
     }
 
     fn clear_order_for_engagement(&mut self, unit_id: UnitId) {
@@ -8043,6 +8067,10 @@ impl GameState {
         let attacker_defence = aggregate_combat_value(&self.units, &attackers, false);
         let defender_attack = self.aggregate_unit_combat_value(&defenders, true);
         let defender_defence = aggregate_combat_value(&self.units, &defenders, false);
+        let (attack_support, defence_support, guns) =
+            self.support_combat_pulse(&combat, &attackers, &defenders);
+        let attacker_attack = attacker_attack.saturating_add(attack_support);
+        let defender_attack = defender_attack.saturating_add(defence_support);
         let (defender_org_loss, defender_strength_loss) =
             crate::combat::loss_budget(attacker_attack, defender_defence, self.combat_rules);
         let (attacker_org_loss, attacker_strength_loss) =
@@ -8051,6 +8079,7 @@ impl GameState {
         self.apply_loss_budget(&defenders, defender_org_loss, defender_strength_loss);
         let mut changed = attackers.clone();
         changed.extend(defenders.iter().copied());
+        changed.extend(guns);
 
         participant_changed |= self.refresh_combat_participants(&mut combat);
         participant_changed |= self.promote_combat_reserves(&mut combat);
@@ -8109,6 +8138,9 @@ impl GameState {
             .map(CombatParticipant::unit_id)
             .collect::<Vec<_>>();
         self.combats.insert(combat_id, combat);
+        if !released.is_empty() {
+            self.refresh_fire_support_for_combat(combat_id);
+        }
         self.record_work(crate::WorkMetric::OffensiveCombatWakeups, 1);
         let mut changed_coordinates = vec![target];
         for unit_id in released {
@@ -8310,6 +8342,7 @@ impl GameState {
                 unit_id,
                 strength_loss.min(u32::from(u16::MAX)) as u16,
             );
+            self.apply_artillery_gun_losses(unit_id, strength_loss.min(u32::from(u16::MAX)) as u16);
             if let Some(position) = readiness_position {
                 // A nearby unassigned attacker can stop providing cohesion at
                 // its origin while fighting a target outside the lane's shell.
@@ -8571,6 +8604,9 @@ impl GameState {
             }
         }
         self.remove_from_composition(unit_id);
+        if !self.artillery.records.is_empty() {
+            self.remove_artillery(unit_id);
+        }
         if disband {
             self.return_hq_resources(unit_id);
         } else {
@@ -8588,6 +8624,8 @@ impl GameState {
             self.headquarters_retry_regions.remove(&formation_id);
             self.headquarters_manual_preferences.remove(&formation_id);
             self.refresh_personnel_command_indexes();
+            // A defeated HQ can invalidate support without an OOB revision.
+            self.refresh_fire_support_membership();
         } else {
             self.note_independent_battalion_loss(unit_id);
         }
@@ -8624,6 +8662,7 @@ impl GameState {
             self.mark_assigned_front_line_pending(unit_id);
         }
         self.active_combat_ids.remove(&combat_id);
+        self.release_fire_support(combat_id);
         self.combat_revision = self.combat_revision.saturating_add(1);
         self.wake_offensives_at(&changed_coordinates);
         debug_assert!(
@@ -9362,6 +9401,13 @@ impl GameState {
         if let Some(unit) = self.units.get_mut(&unit_id) {
             unit.set_position(destination);
         }
+        if !self.artillery.records.is_empty() && self.artillery.records.contains_key(&unit_id) {
+            self.artillery_entered(unit_id);
+            if !self.active_movement_order_ids.contains(&unit_id) {
+                self.clear_artillery_range(unit_id);
+                self.publish_artillery_range(unit_id);
+            }
+        }
         self.wake_front_lines_waiting_on_occupancy(&[actual_origin, destination]);
         self.mark_assigned_front_line_occupancy_pending(unit_id);
         if control_changed {
@@ -9400,6 +9446,10 @@ fn destination_contact_changed_units(unit_id: UnitId, result: &AttackOrderResult
 
 fn unit_represents_manoeuvre_strength(unit: &Unit) -> bool {
     unit.role() == crate::UnitRole::Battalion
+        && unit
+            .battalion_type()
+            .and_then(crate::BattalionType::artillery)
+            .is_none()
         && unit.may_initiate_combat()
         && unit.is_on_map()
         && unit.strength().value() > 0

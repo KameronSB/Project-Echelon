@@ -374,7 +374,16 @@ fn review_browser_uses_cli_starts_and_checks_free_play_before_replacement() {
     click(&mut app, Action::Group(ScenarioGroup::DeveloperLegacy));
     click(&mut app, Action::Group(ScenarioGroup::Review));
     let opening = Review::from_launch("milan", FactionId::SideA, false).unwrap();
-    assert_eq!(REVIEWS.len(), 91);
+    assert_eq!(REVIEWS.len(), 101);
+    let fire = REVIEWS
+        .iter()
+        .copied()
+        .filter(|r| r.guide().category == Category::Fire)
+        .collect::<Vec<_>>();
+    assert_eq!(fire.len(), 10);
+    assert_eq!(fire.iter().filter(|r| r.against_ai()).count(), 1);
+    assert!(fire.into_iter().all(guided::supports));
+    assert!(actions(&mut app).contains(&Action::ReviewCategory(Category::Fire)));
     let roles = REVIEWS
         .iter()
         .copied()
@@ -779,11 +788,25 @@ fn gameplay_review_pauses_every_opening_and_does_not_leak_into_free_play() {
                 );
             }
         }
-        if let Some(opponent) = sim.state().opponent() {
+        use crate::scenario_catalogue::reviews::Opening as ReviewOpening;
+        let artillery = matches!(review.opening, ReviewOpening::Fire(_));
+        for id in [1061, 1064, 1071, 1072, 2061, 2064, 2071, 2072] {
             assert_eq!(
-                opponent.version,
-                if review.legacy_opponent() { 2 } else { 3 }
+                sim.state()
+                    .artillery_status(ech_sim::UnitId::new(id))
+                    .is_some(),
+                artillery,
+                "{}",
+                review.key
             );
+        }
+        if let Some(opponent) = sim.state().opponent() {
+            let expected = match review.opening {
+                ReviewOpening::Fire(ech_sim::FireReview::Ai) => 4, // Balanced V3.1
+                _ if review.legacy_opponent() => 2,
+                _ => 3,
+            };
+            assert_eq!(opponent.version, expected, "{}", review.key);
         }
         let mission = sim.state().frontage_missions().next();
         if review.key == "adaptive" {

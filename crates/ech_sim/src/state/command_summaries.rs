@@ -10,7 +10,10 @@ impl GameState {
     /// Current on-map physical Battalions by BattalionType::ALL, including
     /// reserves. Operational reporting has exactly one parent per child.
     #[must_use]
-    pub fn battalion_composition(&self, formation: FormationId) -> [u32; 6] {
+    pub fn battalion_composition(
+        &self,
+        formation: FormationId,
+    ) -> [u32; crate::BattalionType::ALL.len()] {
         self.composition
             .get(&formation)
             .copied()
@@ -95,6 +98,7 @@ impl GameState {
             .retain(|id, _| self.oob.formation(*id).is_some());
         self.command.graph_revision = Some(self.operational_membership_revision);
         self.rebuild_battalion_composition();
+        self.refresh_fire_support_membership();
         self.refresh_personnel_summary_cache(&[]);
     }
 

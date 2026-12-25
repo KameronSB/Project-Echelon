@@ -72,6 +72,8 @@ pub enum CombatProfileId {
     Headquarters,
     /// V1 speciality. Standard infantry keeps its original wire identity.
     Specialised(crate::BattalionType),
+    /// Includes the artillery Regiment's support staff in one physical HQ.
+    ArtilleryRegimentHeadquarters,
 }
 
 impl CombatProfileId {
@@ -80,7 +82,7 @@ impl CombatProfileId {
         match self {
             Self::InfantryBattalion => Some(crate::BattalionType::Infantry),
             Self::Specialised(kind) => Some(kind),
-            Self::Headquarters => None,
+            Self::Headquarters | Self::ArtilleryRegimentHeadquarters => None,
         }
     }
 
@@ -108,13 +110,15 @@ impl CombatProfile {
         match id {
             CombatProfileId::InfantryBattalion => Self::battalion(crate::BattalionType::Infantry),
             CombatProfileId::Specialised(kind) => Self::battalion(kind),
-            CombatProfileId::Headquarters => Self {
-                attack: 0,
-                defence: 0,
-                maximum_strength: Strength::new(100),
-                maximum_organisation: Organisation::new(0),
-                may_initiate: false,
-            },
+            CombatProfileId::Headquarters | CombatProfileId::ArtilleryRegimentHeadquarters => {
+                Self {
+                    attack: 0,
+                    defence: 0,
+                    maximum_strength: Strength::new(100),
+                    maximum_organisation: Organisation::new(0),
+                    may_initiate: false,
+                }
+            }
         }
     }
     const fn battalion(kind: crate::BattalionType) -> Self {

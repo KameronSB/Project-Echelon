@@ -168,6 +168,18 @@ impl Guide {
     // physical lead at tick resolution without changing clock or order state.
     pub(crate) fn observe_race_tick(&mut self, state: &ech_sim::GameState) {
         if !self.paused
+            && matches!(
+                self.current(),
+                Some(
+                    Goal::Fire(fire::Stage::Empty)
+                        | Goal::Journey(_)
+                        | Goal::Fire(fire::Stage::Deployed)
+                )
+            )
+        {
+            self.fire.observe(state);
+        }
+        if !self.paused
             && !self.saw_lead
             && let Some(Goal::Role(Stage::Lead(id))) = self.current()
         {

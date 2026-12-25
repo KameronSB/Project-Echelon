@@ -251,6 +251,7 @@ fn point_tactics(
 
 #[derive(Default)]
 pub(super) struct Sheet {
+    pub(super) fire_policy: Option<FireSupportPolicy>,
     pub(super) title: String,
     pub(super) heading: String,
     pub(super) leader: String,
@@ -976,6 +977,78 @@ impl Sheet {
                 }
             }
             Page::Overview => {
+                if let Some(definition) = crate::artillery_ui::controlled_guns(sim, id)
+                    && let Some(status) = state.artillery_status(id)
+                {
+                    use ech_sim::ArtilleryPhase::*;
+                    let readiness = match status.phase {
+                        Moving => "Moving",
+                        Deploying => "Deploying",
+                        Ready => "Ready",
+                        Supporting => "Supporting",
+                        Recovering => "Recovering",
+                    };
+                    let deadline = if status.until > state.clock().elapsed().value() {
+                        format!(" until tick {}", status.until)
+                    } else {
+                        String::new()
+                    };
+                    result.fire_policy = Some(status.policy);
+                    let crew = account
+                        .and_then(|_| state.unit_personnel_status(id))
+                        .map_or_else(String::new, |s| {
+                            format!("  |  Crew {}/{}", s.actual.total(), s.authorised.total())
+                        });
+                    result.brief = format!(
+                        "{readiness}{deadline} · {}{}\nGuns {}/{} · Ammo {}/{} · {} m",
+                        fire_label(status.policy),
+                        crew,
+                        status.operational_guns,
+                        definition.authorised_guns,
+                        status.ammunition,
+                        definition.ammunition_capacity,
+                        definition.range_metres
+                    );
+                    let assignment = status
+                        .assignment
+                        .and_then(|formation| state.oob().formation(formation))
+                        .map_or("Unassigned", |command| command.technical_label());
+                    result.row(
+                        "Supporting",
+                        status.combat.map_or_else(
+                            || assignment.to_owned(),
+                            |battle| format!("{assignment} · Battle {battle}"),
+                        ),
+                    );
+                    if let Some(reason) = status
+                        .unavailable
+                        .or_else(|| status.assignment.is_none().then_some("No eligible command"))
+                    {
+                        result.row("Unavailable", reason);
+                    }
+                    result.row(
+                        "Batteries",
+                        format!(
+                            "{} × {} guns · Firepower {}",
+                            definition.batteries, definition.guns_per_battery, definition.firepower
+                        ),
+                    );
+                    result.row(
+                        "Ammunition",
+                        format!(
+                            "{} per round · {} rounds fired",
+                            definition.ammunition_per_pulse, status.pulses
+                        ),
+                    );
+                    result.row(
+                        "Readiness",
+                        format!(
+                            "Deploy {} ticks · Recover {} ticks",
+                            definition.deployment_ticks, definition.recovery_ticks
+                        ),
+                    );
+                    result.row("Fire support", "The amber line shows maximum range. Ctrl-right-click an HQ to request a temporary assignment.");
+                }
                 if let Some(profile) = unit.battalion_definition() {
                     result.row("Role", profile.purpose);
                     let staff = account

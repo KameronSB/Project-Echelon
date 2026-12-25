@@ -437,7 +437,7 @@ impl ImportedMap {
             {
                 return fail("invalid elevation range/relief");
             }
-            raw.push(cell);
+            raw.push((cell, (x / (radius * k)).to_degrees(), lat.to_degrees()));
         }
         // Fixed scenario origin: Po valley, leaves both regional crop edges intact.
         let origin_row = 1939;
@@ -453,7 +453,7 @@ impl ImportedMap {
             origin_row,
             origin_col,
         };
-        for cell in raw {
+        for (cell, longitude, latitude) in raw {
             let coord = local_coordinate(
                 (cell.global_id / cols) as i32,
                 (cell.global_id % cols) as i32,
@@ -462,15 +462,13 @@ impl ImportedMap {
             );
             // One elevation unit = 1000 m, preserving existing ascent rules and bounded world heights.
             let elevation = Elevation::new(i32::from(cell.mean_m) / 10);
-            result
-                .map
-                .insert(MicroHexTile::new(
-                    coord,
-                    cell.terrain(),
-                    elevation,
-                    cell.cover[5] < 128,
-                ))
-                .map_err(|e| e.to_string())?;
+            result.map.insert_geographic(
+                MicroHexTile::new(coord, cell.terrain(), elevation, cell.cover[5] < 128),
+                cell.macro_id,
+                longitude,
+                latitude,
+                radius,
+            )?;
             result.macros.entry(cell.macro_id).or_default().push(coord);
             result.cells.insert(coord, cell);
         }

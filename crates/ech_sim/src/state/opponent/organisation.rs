@@ -16,6 +16,7 @@ impl Opponent {
                         // A root without a current legal superior can still
                         // participate in creating a new command.
                         r.battalions > 0
+                            && !game.artillery_regiment(r.formation)
                             && game
                                 .validate_army_sources(issuing_faction, &[r.formation])
                                 .is_ok()
@@ -138,6 +139,19 @@ impl Opponent {
                     self.assessment = Some(Reason::Topology);
                     return None;
                 }
+                // The optional transfer consumes this review's single
+                // submission. Re-observe the front on the next due tick.
+                if self.version == DOCTRINE_VERSION
+                    && let Some(command) = self.artillery_assignment(game, &edges)
+                {
+                    let CommandResult::CommandAssignment(CommandAssignmentResult::Transferred {
+                        ..
+                    }) = self.submit(game, A::Assign, command)?
+                    else {
+                        return None;
+                    };
+                    return Some(A::Assign);
+                }
                 let CommandResult::FrontLineOrder(FrontLineCommandResult::Created {
                     order_id, ..
                 }) = self.submit(
@@ -160,6 +174,103 @@ impl Opponent {
             }
             _ => None,
         }
+    }
+
+    /// Use a finite, unattached Regiment before opening the Army's delegated
+    /// front. Do not draw from another operation or reparent an existing loan.
+    fn artillery_assignment(
+        &self,
+        game: &GameState,
+        edges: &[FrontLineEdge],
+    ) -> Option<GameCommand> {
+        const ROOT_LIMIT: usize = 16;
+        const FRONT_LIMIT: usize = 10;
+        let now = game.clock.elapsed();
+        // One independent Regiment at most per opening. Derive this from
+        // current command authority rather than diagnostic decision history.
+        for &corps in self.corps.iter().take(MAX_ROOTS) {
+            if game
+                .oob
+                .current_children(corps, now)
+                .enumerate()
+                .any(|(n, f)| n >= ROOT_LIMIT || game.artillery_regiment(f.id()))
+            {
+                return None;
+            }
+        }
+        let mut reserves = Vec::new();
+        for row in game
+            .independent_commands(self.country)
+            .iter()
+            .take(ROOT_LIMIT)
+        {
+            let id = row.formation;
+            if !game.artillery_regiment(id)
+                || game.battle_group_for_host(id).is_some()
+                || game.oob.effective_parent(id, now).is_some()
+                || game
+                    .oob
+                    .formation(id)?
+                    .hq_unit()
+                    .is_none_or(|hq| game.defensive_manual(hq))
+            {
+                continue;
+            }
+            let mut power = 0_u64;
+            let usable = game.oob.current_children(id, now).all(|leaf| {
+                let Some(unit) = leaf.unit() else {
+                    return false;
+                };
+                if game.unit_country(unit) != Some(self.country)
+                    || game.defensive_manual(unit)
+                    || game
+                        .oob
+                        .active_operational_assignment(leaf.id(), now)
+                        .is_some()
+                    || game.artillery_status(unit).is_none_or(|status| {
+                        status.policy != crate::FireSupportPolicy::Automatic
+                            || status.combat.is_some()
+                            || status.assignment.is_some()
+                    })
+                {
+                    return false;
+                }
+                // Count a gun at most once across overlapping target disks.
+                if edges
+                    .iter()
+                    .take(FRONT_LIMIT)
+                    .any(|edge| game.artillery_covers(unit, edge.opposing()))
+                {
+                    power += u64::from(game.available_artillery_power(unit));
+                }
+                true
+            });
+            if usable && power > 0 {
+                reserves.push((Reverse(power), id));
+            }
+        }
+        let (_, regiment) = reserves.into_iter().min()?;
+        self.corps
+            .iter()
+            .take(MAX_ROOTS)
+            .filter_map(|&parent| {
+                let summary = game.operational_summary(parent)?;
+                if summary.ready_power <= summary.reserve_power
+                    || game
+                        .oob
+                        .effective_parent(parent, now)
+                        .map(FormationRecord::id)
+                        != self.army
+                {
+                    return None;
+                }
+                let command = game
+                    .preview_command_transfer(self.country, &[regiment], Some(parent))
+                    .ok()?;
+                Some((summary.ready_power - summary.reserve_power, parent, command))
+            })
+            .min_by_key(|(power, parent, _)| (*power, *parent))
+            .map(|(_, _, command)| command)
     }
 
     /// The same observed eligibility check used for local commander proposals.

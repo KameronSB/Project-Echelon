@@ -6,7 +6,10 @@ mod battle_group_supply_demo;
 pub use battle_group_supply_demo::*;
 mod battalion;
 mod battle_groups;
-pub use battalion::{BattalionDefinition, BattalionType};
+pub use battalion::{ArtilleryDefinition, BattalionDefinition, BattalionType};
+pub use state::artillery::{
+    ArtilleryPhase, ArtilleryStatus, ArtilleryWork, FireSupportPolicy, FireSupportReport,
+};
 mod breakthrough;
 pub use battle_groups::*;
 mod clock;

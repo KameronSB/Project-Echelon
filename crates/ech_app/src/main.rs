@@ -1,3 +1,4 @@
+mod artillery_ui;
 mod battle_groups;
 mod battle_probe;
 mod camera;
@@ -118,6 +119,7 @@ fn main() {
             reachability::ReachabilityPlugin,
             command_lines::CommandLinesPlugin,
         ))
+        .add_plugins(artillery_ui::ArtilleryUiPlugin)
         .add_plugins(command_cards::CorpsCommandCardsPlugin)
         .add_plugins(command_tray::CommandTrayPlugin)
         .add_plugins(relocation::RelocationPlugin)

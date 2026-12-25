@@ -46,7 +46,7 @@ fn attach(
     let actor = state
         .unique_country_for_faction(side)
         .ok_or("ambiguous side")?;
-    let loan_units: Vec<_> = state
+    let mut loan_units: Vec<_> = state
         .player_order_units(donor.formation)
         .into_iter()
         .filter(|&id| {
@@ -55,8 +55,16 @@ fn attach(
                 .and_then(|unit| unit.battalion_type())
                 .is_some()
         })
-        .take(3)
         .collect();
+    // The original six-role fixture keeps its first three recipients.
+    // Artillery fixtures lend both support units and one manoeuvre unit.
+    loan_units.sort_by_key(|&id| state.artillery_status(id).is_none());
+    loan_units.truncate(3);
+    let guns = loan_units
+        .iter()
+        .copied()
+        .filter(|&id| state.artillery_status(id).is_some())
+        .collect::<Vec<_>>();
     let preview = state
         .preview_battle_group(&BattleGroupRequest {
             issuing_faction: side,
@@ -80,6 +88,9 @@ fn attach(
         CommandResult::BattleGroup(BattleGroupCommandResult::Created { .. })
     ) || state.player_order_units(host.formation).len() != 13
         || state.player_order_units(donor.formation).len() != 7
+        || guns
+            .iter()
+            .any(|&id| state.artillery_support_command(id) != Some(host.formation))
     {
         return Err(format!("bad loan {index}: {result:?}"));
     }

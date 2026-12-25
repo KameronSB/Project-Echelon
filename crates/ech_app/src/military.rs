@@ -51,6 +51,17 @@ impl BattalionHint {
             || format!("{} at establishment", profile.personnel.total()),
             |(current, total)| format!("{current}/{total} personnel"),
         );
+        if let Some(guns) = self.kind.artillery() {
+            return format!(
+                "{}\n{staff} · Supply {}%\n{} guns authorised · Range {} m\nDeploy {} ticks · {} ammo per round",
+                profile.label,
+                profile.supply_percent,
+                guns.authorised_guns,
+                guns.range_metres,
+                guns.deployment_ticks,
+                guns.ammunition_per_pulse
+            );
+        }
         format!(
             "{}\n{staff} · Supply {}%\nBase attack {} · Defence {}\nPlains / hills / mountains · {plain} / {hill} / {mountain} ticks",
             profile.label,
