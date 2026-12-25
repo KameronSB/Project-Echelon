@@ -9,6 +9,53 @@ use std::{
     process::{Command, Stdio},
 };
 
+#[test]
+#[ignore = "requires an Artillery V1 native reload lesson save from the previous client"]
+fn previous_artillery_client_checkpoint_matches_live_fire_and_continuation() {
+    let bytes = std::fs::read(env::var_os("ECH_ARTILLERY_V18_SAMPLE").unwrap()).unwrap();
+    assert_eq!(
+        u32::from_le_bytes(bytes[8..12].try_into().unwrap()),
+        ARTILLERY_SAVE_FORMAT_VERSION
+    );
+    let (metadata, saved) = decode_save(&bytes).unwrap();
+    let map = template();
+    let mut live =
+        build_artillery_northern_italy_free_play(map.map().clone(), map.river_crossings().clone())
+            .unwrap();
+    live.prepare_fire_review(FireReview::Reload).unwrap();
+    let mut loaded = saved
+        .restore_with_supply_environment(
+            map.map().clone(),
+            map.river_crossings().clone(),
+            free_play_supply_config(),
+        )
+        .unwrap();
+    let initial = FrozenSimulation::capture(&loaded).unwrap();
+    assert_eq!(encode_save(&metadata, &initial).unwrap(), bytes);
+    let gun = UnitId::new(1061);
+    let before = loaded.artillery_status(gun).unwrap();
+    assert!(before.combat.is_some());
+    for tick in 0..=24 {
+        let expected = FrozenSimulation::capture(&live)
+            .unwrap()
+            .canonical_digest()
+            .unwrap();
+        assert_eq!(
+            FrozenSimulation::capture(&loaded)
+                .unwrap()
+                .canonical_digest()
+                .unwrap(),
+            expected,
+            "diverged after {tick} ticks"
+        );
+        if tick < 24 {
+            live.advance_one_tick();
+            loaded.advance_one_tick();
+        }
+    }
+    assert!(loaded.artillery_status(gun).unwrap().pulses > before.pulses);
+}
+
 fn template() -> GameState {
     let root = env::var_os("ECH_V3_ASSET_DIR").map_or_else(
         || {
