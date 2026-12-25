@@ -57,14 +57,34 @@ fn attach(
         })
         .collect();
     // The original six-role fixture keeps its first three recipients.
-    // Artillery fixtures lend both support units and one manoeuvre unit.
-    loan_units.sort_by_key(|&id| state.artillery_status(id).is_none());
+    // Artillery fixtures lend both guns and one manoeuvre unit. The
+    // specialist fixture lends one of each local duty instead.
+    loan_units.sort_by_key(
+        |&id| match state.unit(id).and_then(|unit| unit.battalion_type()) {
+            Some(kind) if kind.support().is_some() => 0,
+            Some(kind) if kind.artillery().is_some() => 1,
+            _ => 2,
+        },
+    );
     loan_units.truncate(3);
-    let guns = loan_units
+    let support = loan_units
         .iter()
         .copied()
-        .filter(|&id| state.artillery_status(id).is_some())
+        .filter(|&id| {
+            state
+                .unit(id)
+                .and_then(|u| u.battalion_type())
+                .is_some_and(|kind| kind.artillery().is_some() || kind.support().is_some())
+        })
         .collect::<Vec<_>>();
+    if support
+        .iter()
+        .any(|&id| state.support_command(id) != Some(donor.formation))
+    {
+        return Err(format!(
+            "missing initial support recipient for loan {index}"
+        ));
+    }
     let preview = state
         .preview_battle_group(&BattleGroupRequest {
             issuing_faction: side,
@@ -88,9 +108,9 @@ fn attach(
         CommandResult::BattleGroup(BattleGroupCommandResult::Created { .. })
     ) || state.player_order_units(host.formation).len() != 13
         || state.player_order_units(donor.formation).len() != 7
-        || guns
+        || support
             .iter()
-            .any(|&id| state.artillery_support_command(id) != Some(host.formation))
+            .any(|&id| state.support_command(id) != Some(host.formation))
     {
         return Err(format!("bad loan {index}: {result:?}"));
     }

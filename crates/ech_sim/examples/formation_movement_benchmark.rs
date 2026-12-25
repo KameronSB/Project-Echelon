@@ -41,6 +41,7 @@ struct Options {
     strategic: Option<strategic::Case>,
     roles: bool,
     artillery: bool,
+    support: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -69,6 +70,7 @@ impl Options {
             strategic: None,
             roles: false,
             artillery: false,
+            support: false,
         };
         for argument in std::env::args().skip(1) {
             if let Some(value) = argument.strip_prefix("--divisions=") {
@@ -81,9 +83,10 @@ impl Options {
                 options.strategic = Some(strategic::Case::parse(value)?);
             } else if argument == "--roles" {
                 options.roles = true;
-            } else if argument == "--artillery" {
+            } else if argument == "--artillery" || argument == "--support" {
                 options.roles = true;
                 options.artillery = true;
+                options.support |= argument == "--support";
             } else if let Some(value) = argument.strip_prefix("--total-divisions=") {
                 let count = value.parse().map_err(|_| "invalid --total-divisions")?;
                 if !(1..=2000).contains(&count) {
@@ -137,11 +140,11 @@ impl Options {
                 || options.read_checkpoint.is_some()
             {
                 return Err(
-                    "use --strategic with --divisions, --repeats, --ticks, --roles, --artillery and --output only".into(),
+                    "use --strategic with --divisions, --repeats, --ticks, --roles, --artillery, --support and --output only".into(),
                 );
             }
         } else if options.roles {
-            return Err("--roles and --artillery require --strategic".into());
+            return Err("--roles, --artillery and --support require --strategic".into());
         } else if options.divisions.iter().any(|&count| count > 400) {
             return Err("legacy workloads support up to 400 active Divisions".into());
         }
@@ -635,6 +638,36 @@ fn fixture(
                     true,
                 ));
                 let position = MicroHexCoord::new(q + cohort as i32 - 1, r + member as i32 - 2);
+                let front = if faction == FactionId::SideA { 2 } else { 0 };
+                if options.support && (cohort == front || (cohort == 1 && member == 2)) {
+                    use ech_sim::BattalionType::*;
+                    // Keep all specialists out of the direct engagement. The
+                    // defender's AT and engineer share an adjacent stack.
+                    let heavy = slot / 2 % 2 == 1;
+                    let attacker = (slot % 2 == 0) == (faction == FactionId::SideA);
+                    let kind = match (cohort, member) {
+                        (1, _) if heavy => HeavyAntiAir,
+                        (1, _) => LightAntiAir,
+                        (_, 0) if attacker => LightArmour,
+                        (_, 0) => Infantry,
+                        (_, 1) if heavy => HeavyAntiTank,
+                        (_, 1) => LightAntiTank,
+                        _ => CombatEngineer,
+                    };
+                    let position = if contact && kind == CombatEngineer {
+                        MicroHexCoord::new(position.q(), r - 1)
+                    } else {
+                        position
+                    };
+                    units.push(Unit::new_battalion(
+                        id,
+                        faction,
+                        "Battalion",
+                        position,
+                        kind,
+                    ));
+                    continue;
+                }
                 units.push(if options.artillery && cohort == 1 && member < 2 {
                     use ech_sim::BattalionType::*;
                     // Keep the original direct participants (+7 and +11)
