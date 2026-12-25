@@ -545,6 +545,24 @@ impl FrozenSimulation {
         self.state
             .validate_artillery_records()
             .map_err(SaveError::InvalidState)?;
+        // A Battalion converts at most one delivered point per distribution.
+        // The supply binding, unlike the frozen state's empty cache, retains
+        // the validated cadence. Supply-off games have no deliveries.
+        let cycles = self
+            .supply_binding
+            .as_ref()
+            .map_or(0, crate::SupplyState::completed_cycles);
+        if self
+            .state
+            .artillery
+            .records
+            .values()
+            .any(|record| record.supply_spent > cycles)
+        {
+            return Err(SaveError::InvalidState(
+                "artillery replenishment exceeds completed supply cycles".into(),
+            ));
+        }
         if self.oob.formations.len() > 65_536
             || self.oob.operational_assignments.len() > 65_536
             || self
@@ -1645,6 +1663,79 @@ mod supply_tests {
             objective_demo: None,
         };
         (state, config, metadata)
+    }
+
+    #[test]
+    fn artillery_refills_require_a_completed_distribution_even_when_ledgers_balance() {
+        let at = MicroHexCoord::new(0, 0);
+        let side = FactionId::SideA;
+        let id = UnitId::new(1);
+        let config = SupplyConfig::v1(vec![SupplySource {
+            id: SupplySourceId::new(1),
+            faction: side,
+            location: at,
+            output_per_cycle: 8,
+            range_cost: 5,
+        }]);
+        for supply_enabled in [false, true] {
+            let mut map = ech_core::MicroHexMap::new();
+            map.insert(ech_core::MicroHexTile::new(
+                at,
+                ech_core::TerrainClass::Plains,
+                ech_core::Elevation::new(0),
+                true,
+            ))
+            .unwrap();
+            let mut game = GameState::new(map);
+            game.set_control(at, TerritorialControl::Controlled(side))
+                .unwrap();
+            game.insert_unit(Unit::new_battalion(
+                id,
+                side,
+                "Artillery",
+                at,
+                crate::BattalionType::LightArtillery,
+            ))
+            .unwrap();
+            let record = game.artillery.records.get_mut(&id).unwrap();
+            record.initial_ammunition = 1;
+            record.ammunition = 1;
+            if supply_enabled {
+                game.enable_supply(config.clone()).unwrap();
+            }
+            game.advance_ticks(config.cycle_ticks);
+            let metadata = SaveMetadata {
+                name: "Ammunition".into(),
+                scenario: "artillery-supply-test".into(),
+                map_fingerprint: map_fingerprint(game.map()),
+                content_fingerprint: config.fingerprint(),
+                player_faction: None,
+                objective_demo: None,
+            };
+            let snapshot = FrozenSimulation::capture(&game).unwrap();
+            let bytes = encode_save(&metadata, &snapshot).unwrap();
+            let (_, mut decoded) = decode_save(&bytes).unwrap();
+            let restored = if supply_enabled {
+                decoded.clone().restore_with_supply_environment(
+                    game.map().clone(),
+                    crate::RiverCrossings::default(),
+                    config.clone(),
+                )
+            } else {
+                decoded.clone().restore(game.map().clone())
+            }
+            .unwrap();
+            assert!(restored == game);
+            let record = decoded.state.artillery.records.get_mut(&id).unwrap();
+            assert_eq!(record.ammunition_resupplied, u64::from(supply_enabled));
+            // Keep material conservation intact while inventing one extra delivery.
+            record.ammunition += 1;
+            record.ammunition_resupplied += 1;
+            record.supply_spent += 1;
+            assert!(decoded.state.validate_artillery_records().is_ok());
+            assert!(matches!(encode_save(&metadata, &decoded),
+                Err(SaveError::InvalidState(reason)) if reason.contains("completed supply cycles")));
+        }
     }
 
     #[test]
