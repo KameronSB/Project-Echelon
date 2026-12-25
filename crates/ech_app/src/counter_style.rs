@@ -165,52 +165,65 @@ pub(crate) enum CounterSymbol {
     MotorisedRecon,
     ArmouredCarRecon,
     LightArmour,
-    Artillery(GunMark),
-    RegionalArtillery(GunMark),
+    Support(SupportMark),
+    RegionalSupport(SupportMark),
     Headquarters,
     ForceTotal,
     #[default]
     Mixed,
 }
 
-/// The dot identifies indirect fire. An adjacent letter identifies the class,
-/// or a plus sign for a presence also containing other Battalion types.
+/// The dot identifies indirect fire, the chevron anti-tank, the arc air
+/// defence and the bridge engineers. A plus marks mixed local presence.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub(crate) enum GunMark {
+pub(crate) enum SupportMark {
     Light,
     Medium,
     Heavy,
     SuperHeavy,
+    LightAntiTank,
+    HeavyAntiTank,
+    LightAntiAir,
+    HeavyAntiAir,
+    Engineers,
     Mixed,
+    MixedSpecialists,
 }
 
-/// Read cached physical profiles only. A mixed roster can change its artillery
+/// Read cached physical profiles only. A mixed roster can change its support
 /// classes while keeping exactly the same numerator and denominator.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub(crate) struct GunCaption {
+pub(crate) struct SupportCaption {
     classes: [bool; 4],
-    pub(crate) mark: Option<GunMark>,
+    specialists: [bool; 5],
+    pub(crate) mark: Option<SupportMark>,
 }
 
-impl GunCaption {
+impl SupportCaption {
     pub(crate) fn read(profiles: &BTreeMap<ech_sim::CombatProfileId, usize>) -> Self {
         let mut result = Self::default();
         for profile in profiles.keys() {
-            if let Some(CounterSymbol::Artillery(mark)) =
+            if let Some(CounterSymbol::Support(mark)) =
                 profile.battalion_type().map(CounterSymbol::from)
             {
-                let index = match mark {
-                    GunMark::Light => 0,
-                    GunMark::Medium => 1,
-                    GunMark::Heavy => 2,
-                    GunMark::SuperHeavy => 3,
-                    GunMark::Mixed => continue,
-                };
-                result.classes[index] = true;
+                match mark {
+                    SupportMark::Light => result.classes[0] = true,
+                    SupportMark::Medium => result.classes[1] = true,
+                    SupportMark::Heavy => result.classes[2] = true,
+                    SupportMark::SuperHeavy => result.classes[3] = true,
+                    SupportMark::LightAntiTank => result.specialists[0] = true,
+                    SupportMark::HeavyAntiTank => result.specialists[1] = true,
+                    SupportMark::LightAntiAir => result.specialists[2] = true,
+                    SupportMark::HeavyAntiAir => result.specialists[3] = true,
+                    SupportMark::Engineers => result.specialists[4] = true,
+                    SupportMark::Mixed | SupportMark::MixedSpecialists => continue,
+                }
                 result.mark = Some(if profiles.len() == 1 {
                     mark
+                } else if result.classes.contains(&true) {
+                    SupportMark::Mixed
                 } else {
-                    GunMark::Mixed
+                    SupportMark::MixedSpecialists
                 });
             }
         }
@@ -218,7 +231,33 @@ impl GunCaption {
     }
 
     pub(crate) fn label(self) -> Option<String> {
-        self.mark?;
+        let mark = self.mark?;
+        if self.specialists.contains(&true) {
+            if !matches!(mark, SupportMark::Mixed | SupportMark::MixedSpecialists) {
+                return Some(CounterSymbol::Support(mark).label().to_owned());
+            }
+            // Fit all nine classes into the 31-character hover line.
+            let mut labels = Vec::new();
+            let [lt_at, hv_at, lt_aa, hv_aa, engineers] = self.specialists;
+            for (label, present, letters) in [
+                ("Art", &self.classes[..], "LMHS"),
+                ("AT", &[lt_at, hv_at][..], "LH"),
+                ("AA", &[lt_aa, hv_aa][..], "LH"),
+            ] {
+                let classes: String = letters
+                    .chars()
+                    .zip(present)
+                    .filter_map(|(c, &p)| p.then_some(c))
+                    .collect();
+                if !classes.is_empty() {
+                    labels.push(format!("{label} {classes}"));
+                }
+            }
+            if engineers {
+                labels.push("Eng".into());
+            }
+            return Some(labels.join(" · "));
+        }
         let names = self
             .classes
             .into_iter()
@@ -237,24 +276,50 @@ impl GunCaption {
     }
 }
 
-impl GunMark {
+impl SupportMark {
     fn strokes(self) -> Vec<Stroke> {
-        let mut strokes = vec![
-            (4.5, 4., 6., 4.),
-            (3.5, 5., 7., 5.),
-            (3., 6., 7.5, 6.),
-            (3.5, 7., 7., 7.),
-            (4.5, 8., 6., 8.),
-        ];
+        let mut strokes = match self {
+            Self::Engineers => {
+                return vec![
+                    (3., 9., 3., 3.),
+                    (3., 5., 15., 5.),
+                    (9., 5., 9., 9.),
+                    (15., 3., 15., 9.),
+                ];
+            }
+            Self::MixedSpecialists => {
+                vec![(2.5, 9., 5.5, 3.), (5.5, 3., 8.5, 9.), (2.5, 9., 8.5, 9.)]
+            }
+            Self::LightAntiTank | Self::HeavyAntiTank => {
+                vec![(2.5, 9., 5.5, 3.), (5.5, 3., 8.5, 9.)]
+            }
+            Self::LightAntiAir | Self::HeavyAntiAir => vec![
+                (2.5, 3., 3., 7.),
+                (3., 7., 5.5, 9.),
+                (5.5, 9., 8., 7.),
+                (8., 7., 8.5, 3.),
+            ],
+            _ => vec![
+                (4.5, 4., 6., 4.),
+                (3.5, 5., 7., 5.),
+                (3., 6., 7.5, 6.),
+                (3.5, 7., 7., 7.),
+                (4.5, 8., 6., 8.),
+            ],
+        };
         strokes.extend(match self {
-            Self::Light => vec![(10., 3., 10., 9.), (10., 9., 15., 9.)],
+            Self::Light | Self::LightAntiTank | Self::LightAntiAir => {
+                vec![(11., 3., 11., 9.), (11., 9., 15., 9.)]
+            }
             Self::Medium => vec![
                 (9.5, 9., 9.5, 3.),
                 (9.5, 3., 12.5, 6.),
                 (12.5, 6., 15.5, 3.),
                 (15.5, 3., 15.5, 9.),
             ],
-            Self::Heavy => vec![(10., 3., 10., 9.), (10., 6., 15., 6.), (15., 3., 15., 9.)],
+            Self::Heavy | Self::HeavyAntiTank | Self::HeavyAntiAir => {
+                vec![(11., 3., 11., 9.), (11., 6., 15., 6.), (15., 3., 15., 9.)]
+            }
             Self::SuperHeavy => vec![
                 (15., 3., 10., 3.),
                 (10., 3., 10., 6.),
@@ -262,7 +327,10 @@ impl GunMark {
                 (15., 6., 15., 9.),
                 (15., 9., 10., 9.),
             ],
-            Self::Mixed => vec![(10., 6., 15., 6.), (12.5, 3.5, 12.5, 8.5)],
+            Self::Mixed | Self::MixedSpecialists => {
+                vec![(10., 6., 15., 6.), (12.5, 3.5, 12.5, 8.5)]
+            }
+            Self::Engineers => Vec::new(),
         });
         strokes
     }
@@ -278,17 +346,22 @@ impl From<ech_sim::BattalionType> for CounterSymbol {
             BattalionType::MotorisedRecon => Self::MotorisedRecon,
             BattalionType::ArmouredCarRecon => Self::ArmouredCarRecon,
             BattalionType::LightArmour => Self::LightArmour,
-            BattalionType::LightArtillery => Self::Artillery(GunMark::Light),
-            BattalionType::MediumArtillery => Self::Artillery(GunMark::Medium),
-            BattalionType::HeavyArtillery => Self::Artillery(GunMark::Heavy),
-            BattalionType::SuperHeavyArtillery => Self::Artillery(GunMark::SuperHeavy),
+            BattalionType::LightArtillery => Self::Support(SupportMark::Light),
+            BattalionType::MediumArtillery => Self::Support(SupportMark::Medium),
+            BattalionType::HeavyArtillery => Self::Support(SupportMark::Heavy),
+            BattalionType::SuperHeavyArtillery => Self::Support(SupportMark::SuperHeavy),
+            BattalionType::LightAntiTank => Self::Support(SupportMark::LightAntiTank),
+            BattalionType::HeavyAntiTank => Self::Support(SupportMark::HeavyAntiTank),
+            BattalionType::LightAntiAir => Self::Support(SupportMark::LightAntiAir),
+            BattalionType::HeavyAntiAir => Self::Support(SupportMark::HeavyAntiAir),
+            BattalionType::CombatEngineer => Self::Support(SupportMark::Engineers),
         }
     }
 }
 
 impl CounterSymbol {
     pub(crate) fn force_total(self) -> bool {
-        matches!(self, Self::ForceTotal | Self::RegionalArtillery(_))
+        matches!(self, Self::ForceTotal | Self::RegionalSupport(_))
     }
 
     pub(crate) fn for_unit(unit: &ech_sim::Unit) -> Self {
@@ -303,12 +376,18 @@ impl CounterSymbol {
             Self::MotorisedRecon => "motorised recon",
             Self::ArmouredCarRecon => "armoured car recon",
             Self::LightArmour => "light armour",
-            Self::Artillery(mark) | Self::RegionalArtillery(mark) => match mark {
-                GunMark::Light => "light artillery",
-                GunMark::Medium => "medium artillery",
-                GunMark::Heavy => "heavy artillery",
-                GunMark::SuperHeavy => "super-heavy artillery",
-                GunMark::Mixed => "mixed with artillery",
+            Self::Support(mark) | Self::RegionalSupport(mark) => match mark {
+                SupportMark::Light => "light artillery",
+                SupportMark::Medium => "medium artillery",
+                SupportMark::Heavy => "heavy artillery",
+                SupportMark::SuperHeavy => "super-heavy artillery",
+                SupportMark::Mixed => "mixed with artillery",
+                SupportMark::LightAntiTank => "light anti-tank",
+                SupportMark::HeavyAntiTank => "heavy anti-tank",
+                SupportMark::LightAntiAir => "light anti-air",
+                SupportMark::HeavyAntiAir => "heavy anti-air",
+                SupportMark::Engineers => "combat engineers",
+                SupportMark::MixedSpecialists => "mixed with specialists",
             },
             Self::Headquarters => "HQ",
             Self::Mixed | Self::ForceTotal => "mixed/unknown type",
@@ -429,7 +508,7 @@ fn symbol_strokes(symbol: CounterSymbol) -> Vec<Stroke> {
             }
             track
         }
-        CounterSymbol::Artillery(mark) | CounterSymbol::RegionalArtillery(mark) => mark.strokes(),
+        CounterSymbol::Support(mark) | CounterSymbol::RegionalSupport(mark) => mark.strokes(),
         CounterSymbol::Headquarters => vec![
             (3., 3., 3., 9.),
             (7., 3., 7., 9.),

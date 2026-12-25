@@ -474,8 +474,67 @@ struct CombatParticipantView {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
+struct GroundSupportView {
+    summary: String,
+    tooltip: String,
+}
+
+/// Report the last actual supported exchange. Hover disambiguates the
+/// source and effect of AT and keeps unit identities out of hidden sides.
+fn ground_support_view(
+    report: &ech_sim::CombatSupportReport,
+    attackers_visible: bool,
+    defenders_visible: bool,
+) -> Option<GroundSupportView> {
+    let mut summary = Vec::new();
+    let mut details = Vec::new();
+    for (visible, side, short, reduction, source) in [
+        (
+            attackers_visible,
+            "Attacker",
+            "Atk",
+            report.attacker_at,
+            report.attacker_specialist,
+        ),
+        (
+            defenders_visible,
+            "Defender",
+            "Def",
+            report.defender_at,
+            report.defender_specialist,
+        ),
+    ] {
+        if visible && reduction > 0 {
+            summary.push(format!("{short} AT {reduction}"));
+            let provider = source.map_or_else(
+                || "organic".to_owned(),
+                |id| format!("with U{}", id.value()),
+            );
+            details.push(format!(
+                "{side} AT ({provider}) cuts enemy armour fire by {reduction}."
+            ));
+        }
+    }
+    if defenders_visible && report.prepared_defence > 0 {
+        summary.push(format!("Eng +{}", report.prepared_defence));
+        let source = report
+            .engineer
+            .map_or_else(String::new, |id| format!(" U{}", id.value()));
+        details.push(format!(
+            "Engineers{source} add {} prepared defence.",
+            report.prepared_defence
+        ));
+    }
+    (!summary.is_empty()).then(|| GroundSupportView {
+        summary: format!("t{} · {}", report.tick, summary.join(" · ")),
+        tooltip: format!("Support at tick {}\n{}", report.tick, details.join("\n")),
+    })
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
 struct CombatDetailView {
     artillery: Option<String>,
+    ground_support: Option<GroundSupportView>,
     id: CombatId,
     target: MicroHexCoord,
     terrain_label: String,
@@ -1173,6 +1232,10 @@ fn build_visible_combat_detail_view(
     };
     let terrain = simulation.tile(combat.target()).map(|tile| tile.terrain());
     CombatDetailView {
+        ground_support: simulation
+            .state()
+            .combat_support_report(combat.id())
+            .and_then(|report| ground_support_view(report, attackers_visible, defenders_visible)),
         artillery: simulation
             .state()
             .fire_support_report(combat.id())
@@ -1837,6 +1900,29 @@ mod tests {
                 ui
             ));
         }
+    }
+
+    #[test]
+    fn combat_support_summary_hides_unobserved_sources_and_retains_true_tick() {
+        let report = ech_sim::CombatSupportReport {
+            tick: 33,
+            attacker_at: 2,
+            defender_at: 7,
+            prepared_defence: 4,
+            attacker_specialist: None,
+            defender_specialist: Some(UnitId::new(1081)),
+            engineer: Some(UnitId::new(1083)),
+        };
+        let own = ground_support_view(&report, true, false).unwrap();
+        assert_eq!(own.summary, "t33 · Atk AT 2");
+        assert!(own.tooltip.contains("organic"));
+        assert!(!own.tooltip.contains("108"));
+        let defence = ground_support_view(&report, false, true).unwrap();
+        assert_eq!(defence.summary, "t33 · Def AT 7 · Eng +4");
+        assert!(defence.tooltip.contains("U1081") && defence.tooltip.contains("U1083"));
+        assert!(!defence.tooltip.contains("organic"));
+        assert!(ground_support_view(&report, false, false).is_none());
+        assert!(ground_support_view(&Default::default(), true, true).is_none());
     }
 
     #[test]

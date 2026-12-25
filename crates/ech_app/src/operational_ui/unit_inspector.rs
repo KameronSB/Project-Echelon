@@ -531,12 +531,19 @@ pub(super) fn section_text(
                     && let Some(cost) = state.adjacent_travel_cost(unit, record.position(), next)
                 {
                     text.push_str(&format!(
-                        "\nNext edge ({}, {}) -> ({}, {}): {} ticks\nTerrain/elevation {} + contact {} + river {}\nRiver: {} | edge remaining {} ticks",
+                        "\nNext edge ({}, {}) -> ({}, {})\nIf starting now · {} ticks\nTerrain/elevation {} + contact {} + river {}\nRiver: {} | edge remaining {} ticks",
                         record.position().q(), record.position().r(), next.q(), next.r(),
                         cost.total.value(), cost.terrain_and_elevation.value(),
                         cost.contact_friction.value(), cost.river_crossing.value(),
                         river_presence_label(cost.river_presence), leg.ticks_remaining_on_edge().value()
                     ));
+                    if let Some(engineer) = cost.engineer {
+                        text.push_str(&format!(
+                            "\nEngineers U{} reduce the river delay by {} ticks",
+                            engineer.value(),
+                            cost.engineering_saving.value()
+                        ));
+                    }
                 }
                 if let Some(combat) = state
                     .engagement_for_unit(unit)

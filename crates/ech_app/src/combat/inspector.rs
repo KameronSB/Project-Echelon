@@ -1020,6 +1020,18 @@ fn row_tooltip(
     cursor: Option<Vec2>,
 ) -> Option<String> {
     let local = cursor? - rect.min;
+    if widget_rect(BattleWidget::Summary, rect).contains(local)
+        && let Some(view) = cache.view.as_ref()
+        && let Some(ground) = &view.ground_support
+    {
+        return Some(format!(
+            "{} · ({}, {})\n{}",
+            view.terrain_label,
+            view.target.q(),
+            view.target.r(),
+            ground.tooltip
+        ));
+    }
     for side in 0..2 {
         if compact(rect) && side != panel.browse_side {
             continue;
@@ -1042,6 +1054,22 @@ fn row_tooltip(
     None
 }
 
+fn battle_summary(view: &CombatDetailView, fallback: &str, compact: bool) -> String {
+    let tag = if compact { "" } else { "Microhex " };
+    let location = format!(
+        "{}  |  {tag}({}, {})",
+        view.terrain_label,
+        view.target.q(),
+        view.target.r()
+    );
+    if let Some(ground) = &view.ground_support {
+        let first = view.artillery.as_deref().unwrap_or(&location);
+        return format!("{first}\n{}", ground.summary);
+    }
+    let detail = view.artillery.as_deref().unwrap_or(fallback);
+    format!("{location}\n{detail}")
+}
+
 fn widget_label(
     widget: BattleWidget,
     view: Option<&CombatDetailView>,
@@ -1054,8 +1082,7 @@ fn widget_label(
     Some(match widget {
         BattleWidget::Title => format!("  BATTLE {}  |  {}", selected.map_or_else(|| "?".to_owned(), |id| id.to_string()), view.map_or("UNAVAILABLE", |view| if view.status == CombatStatus::Active { "ENGAGEMENT" } else { "ENDED" })),
         BattleWidget::Summary => view.map_or_else(|| "Engagement unavailable\nThis window retains its selected battle identity.".to_owned(), |view| {
-            let detail = view.artillery.clone().unwrap_or_else(|| format!("Started {}", view.started));
-            format!("{}  |  Microhex ({}, {})\n{detail}", view.terrain_label, view.target.q(), view.target.r())
+            battle_summary(view, &format!("Started {}", view.started), false)
         }),
         BattleWidget::Side(side) => view.map_or_else(|| "Information unavailable".to_owned(), |view| side_label(view, side)),
         BattleWidget::RowIcon(..) => item.map(|row| row.icon.to_owned())?,
@@ -1505,13 +1532,7 @@ pub(super) fn update_battle_inspector(
                     |v| {
                         let detail = timeline(v, elapsed, short);
                         if short {
-                            let detail = v.artillery.as_ref().unwrap_or(&detail);
-                            format!(
-                                "{}  |  ({}, {})\n{detail}",
-                                v.terrain_label,
-                                v.target.q(),
-                                v.target.r()
-                            )
+                            battle_summary(v, &detail, true)
                         } else {
                             detail
                         }
