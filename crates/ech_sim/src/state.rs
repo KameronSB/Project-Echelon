@@ -1,4 +1,5 @@
 mod army_operations;
+pub(crate) mod artillery;
 mod battle_groups;
 mod cohesion;
 mod command_hierarchy;
@@ -613,9 +614,13 @@ pub struct GameState {
     #[serde(skip)]
     pub(crate) lifecycle: CommandLifecycle,
     #[serde(skip)]
+    pub(crate) artillery: artillery::ArtilleryState,
+    #[serde(skip)]
+    artillery_index: NonAuthoritative<artillery::ArtilleryIndex>,
+    #[serde(skip)]
     pub(crate) tactical_advance_scopes: BTreeMap<FrontLineOrderId, TacticalAdvanceScope>,
     #[serde(skip)]
-    composition: NonAuthoritative<BTreeMap<FormationId, [u32; 6]>>,
+    composition: NonAuthoritative<BTreeMap<FormationId, [u32; crate::BattalionType::ALL.len()]>>,
     #[serde(skip)]
     strength: NonAuthoritative<strength::StrengthCache>,
     #[serde(skip)]
@@ -852,6 +857,8 @@ impl GameState {
             transport: Default::default(),
             composition: Default::default(),
             lifecycle: Default::default(),
+            artillery: Default::default(),
+            artillery_index: Default::default(),
             tactical_advance_scopes: Default::default(),
             strength: Default::default(),
             frontage_missions: Default::default(),
@@ -1421,6 +1428,7 @@ impl GameState {
         self.occupancy_revision = self.occupancy_revision.saturating_add(1);
         self.contact.add_influence(coordinate, unit.faction());
         self.units.insert(id, unit);
+        self.initialise_artillery(id);
         self.refresh_personnel_summary_cache(&[id]);
         if self.next_unit_id.is_some_and(|next| id >= next) {
             self.next_unit_id = id.value().checked_add(1).map(UnitId::new);
@@ -2214,6 +2222,9 @@ impl GameState {
                 *decision,
                 *approve,
             )),
+            GameCommand::SetFireSupportPolicy { unit_id, policy } => {
+                self.set_fire_policy(actor, *unit_id, *policy)
+            }
             GameCommand::SetCommandRetention { formation, retain } => {
                 self.command_lifecycle_action(actor, *formation, Some(*retain))
             }
@@ -9400,6 +9411,10 @@ fn destination_contact_changed_units(unit_id: UnitId, result: &AttackOrderResult
 
 fn unit_represents_manoeuvre_strength(unit: &Unit) -> bool {
     unit.role() == crate::UnitRole::Battalion
+        && unit
+            .battalion_type()
+            .and_then(crate::BattalionType::artillery)
+            .is_none()
         && unit.may_initiate_combat()
         && unit.is_on_map()
         && unit.strength().value() > 0

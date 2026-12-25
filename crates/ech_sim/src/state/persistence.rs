@@ -1623,6 +1623,8 @@ impl GameState {
             transport: self.transport.clone(),
             composition: Default::default(),
             lifecycle: self.lifecycle.clone(),
+            artillery: self.artillery.clone(),
+            artillery_index: Default::default(),
             tactical_advance_scopes: self.tactical_advance_scopes.clone(),
             strength: Default::default(),
             frontage_missions: self.frontage_missions.clone(),
