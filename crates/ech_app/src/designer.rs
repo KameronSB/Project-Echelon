@@ -28,6 +28,7 @@ impl Plugin for DesignerPlugin {
                 PreUpdate,
                 input
                     .after(crate::ui_theme::route_ui_input)
+                    .run_if(crate::industry::inactive)
                     .before(crate::clock::AuthoritativeFrameBoundary)
                     .before(crate::session::interact)
                     .run_if(crate::session::playing),

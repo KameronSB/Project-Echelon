@@ -166,6 +166,9 @@ pub(crate) fn control_help(
                     "Inspect effective reporting lines and delegated responsibilities."
                 }
                 Page::Advanced => "Read additional command and readiness diagnostics.",
+                Page::Equipment => {
+                    "Inspect authorised, held and operational equipment. Set replacement priority for this unit or its organic command."
+                }
                 Page::Intelligence => "Inspect this commander's permissions and pending decisions.",
             },
             E::OperationLink(_) => "Follow this operation to its responsible command or objective.",
@@ -2696,6 +2699,9 @@ pub(crate) fn attack_rejection_text(reason: AttackUnitFailureReason) -> String {
         AttackUnitFailureReason::UnknownUnit => "Cannot attack: Unknown unit".to_owned(),
         AttackUnitFailureReason::WrongFaction | AttackUnitFailureReason::AuthorityRejected => {
             "Cannot attack: Wrong faction or authority".to_owned()
+        }
+        AttackUnitFailureReason::NoOperationalWeapons => {
+            "Cannot attack without operational weapons".to_owned()
         }
         AttackUnitFailureReason::NonCombatUnit => "Cannot attack: Non-combat unit".to_owned(),
         AttackUnitFailureReason::Defeated => "Cannot attack: Defeated".to_owned(),

@@ -154,6 +154,11 @@ impl SimulationResource {
         }
     }
 
+    pub(crate) fn enable_equipment(&mut self) -> Result<(), String> {
+        self.state
+            .enable_equipment(&ech_sim::EquipmentSetup::default())
+    }
+
     pub(crate) fn enable_free_play_opponent(
         &mut self,
         human: FactionId,
@@ -199,6 +204,14 @@ impl SimulationResource {
             Opening::Counterattack => {
                 self.state.advance_ticks(192);
                 ech_sim::prepare_counteroffensive_demo(&mut self.state)?;
+            }
+            Opening::Industry(review) => {
+                let (game, owner) = review.build(
+                    self.state.map().clone(),
+                    self.state.river_crossings().clone(),
+                )?;
+                self.state = game;
+                focus = Some(owner);
             }
             Opening::Support(review) => {
                 let mut game = ech_sim::build_support_northern_italy_free_play(

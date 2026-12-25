@@ -300,6 +300,7 @@ pub(crate) fn switch_controlled_faction(world: &mut World, faction: ech_sim::Fac
     world.insert_resource(crate::relocation::RelocationUi::default());
     world.insert_resource(crate::battle_groups::BattleGroupUi::default());
     crate::designer::reset(world);
+    crate::industry::reset(world);
     world.insert_resource(crate::frontline_objective::ObjectiveTool::default());
     world.insert_resource(crate::combat::CombatPanelState::default());
     world.insert_resource(crate::oob_panel::OobPanelState::for_player(faction));
@@ -402,7 +403,10 @@ impl SessionAppExt for App {
         } else {
             self.add_systems(
                 schedule,
-                systems.run_if(playing).run_if(crate::designer::inactive),
+                systems
+                    .run_if(playing)
+                    .run_if(crate::designer::inactive)
+                    .run_if(crate::industry::inactive),
             )
         }
     }
@@ -467,6 +471,7 @@ impl Plugin for SessionPlugin {
             (review_search_input, interact)
                 .chain()
                 .run_if(crate::designer::inactive)
+                .run_if(crate::industry::inactive)
                 .after(bevy::ui::UiSystems::Focus)
                 .after(crate::ui_theme::route_ui_input)
                 .before(crate::clock::AuthoritativeFrameBoundary),
@@ -1211,6 +1216,9 @@ fn finish_load(
                 review = Some(Review::from_launch(&key, player, ai)?);
             }
         }
+        if choice == Scenario::ItalyFreePlay && review.is_none() {
+            simulation.enable_equipment()?;
+        }
         if choice == Scenario::ItalyFreePlay && ai {
             if let Some(start) = review {
                 simulation.enable_free_play_opponent(player, start.legacy_opponent())?;
@@ -1249,6 +1257,12 @@ fn finish_load(
                 (focus, review.map(|start| start.opening))
             {
                 focus_march_review(world, owner, march);
+            } else if let (
+                Some(owner),
+                Some(crate::scenario_catalogue::reviews::Opening::Industry(_)),
+            ) = (focus, review.map(|start| start.opening))
+            {
+                focus_march_review(world, owner, ech_sim::MarchReview::TransportComparison);
             } else if let (
                 Some(owner),
                 Some(crate::scenario_catalogue::reviews::Opening::Roles(roles)),

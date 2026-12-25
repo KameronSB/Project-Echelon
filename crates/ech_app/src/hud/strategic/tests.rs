@@ -152,10 +152,67 @@ fn resource_keyboard_focus_shows_exact_value_and_activates_the_country_dock() {
 }
 
 #[test]
+fn equipment_shortcuts_follow_the_current_account_and_restore_legacy_destinations() {
+    use crate::industry::{self, Action};
+    let state = ech_sim::build_national_resources_demo(
+        ech_core::generate_synthetic_map(ech_core::SyntheticMapConfig::demonstration()).unwrap(),
+    )
+    .unwrap();
+    let mut world = World::new();
+    world.init_resource::<NationalToolbar>();
+    world.init_resource::<Notifications>();
+    world.init_resource::<HudLayout>();
+    world.init_resource::<OperationalUiTheme>();
+    let mut game = state.clone();
+    game.enable_equipment(&ech_sim::EquipmentSetup::default())
+        .unwrap();
+    world.insert_resource(SimulationResource::for_player(
+        game,
+        ech_sim::FactionId::SideA,
+    ));
+    let pairs = [
+        (ResourceKind::Civilian, Action::Inspect),
+        (ResourceKind::Military, Action::Open),
+    ]
+    .map(|(kind, action)| {
+        let id = world
+            .spawn((
+                Button,
+                StrategicControl::Resource(kind),
+                HudAction::Details(kind.destination()),
+                UiButtonEnabled(false),
+                BackgroundColor::default(),
+            ))
+            .id();
+        (id, action)
+    });
+    world.run_system_once(refresh).unwrap();
+    world.run_system_once(display).unwrap();
+    for (id, action) in pairs {
+        assert_eq!(industry::button(&mut world, action), Some(id));
+        assert!(world.get::<HudAction>(id).is_none());
+    }
+    world.insert_resource(SimulationResource::for_player(
+        state,
+        ech_sim::FactionId::SideA,
+    ));
+    world.run_system_once(refresh).unwrap();
+    world.run_system_once(display).unwrap();
+    for (id, action) in pairs {
+        assert!(industry::button(&mut world, action).is_none());
+        assert!(matches!(
+            world.get::<HudAction>(id),
+            Some(HudAction::Details(HudDetails::Personnel))
+        ));
+    }
+}
+
+#[test]
 fn industry_alerts_need_sustained_draw_and_clear_after_interruption() {
     let mut p = ech_sim::ProductionReport {
         capacity: 4,
         assigned: 3,
+        equipment_assigned: 0,
         daily_rate: 600,
         total_produced: 1800,
         recent: ech_sim::SupplyFlow {

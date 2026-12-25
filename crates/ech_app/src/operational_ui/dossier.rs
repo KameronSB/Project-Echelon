@@ -8,6 +8,10 @@ use crate::{
     ui_theme::{OperationalUiTheme, UiButtonEnabled, widgets},
 };
 mod directives;
+mod equipment;
+pub(crate) use equipment::{
+    EquipmentBinding, equipment_action, inspected_equipment, open_equipment,
+};
 mod intelligence;
 mod model;
 mod responsibility;
@@ -31,6 +35,7 @@ pub(crate) enum Page {
     Operations,
     Personnel,
     Logistics,
+    Equipment,
     Command,
     Advanced,
     Intelligence,
@@ -43,6 +48,7 @@ impl Page {
             Self::Operations => "Operations",
             Self::Personnel => "Personnel",
             Self::Logistics => "Logistics",
+            Self::Equipment => "Equipment",
             Self::Command => "Command",
             Self::Advanced => "Advanced",
             Self::Intelligence => "Commander intelligence",
@@ -78,6 +84,7 @@ impl Page {
                         }
                     }
             }
+            Self::Equipment => equipment::eligible(simulation, subject),
             Self::Logistics => state.supply_config().is_some(),
             _ => true,
         }
@@ -109,6 +116,7 @@ impl Subject {
 pub(super) struct Navigation {
     pub(super) subject: Option<Subject>,
     pub(super) page: Page,
+    equipment_parent: Option<FormationId>,
     delegated_front: Option<ech_sim::FrontLineOrderId>,
     join_front: Option<ech_sim::FrontLineOrderId>,
     actor: Option<ech_sim::CountryId>,
@@ -249,6 +257,7 @@ pub(super) fn prepare(
         || old.actor != actor
         || old.delegated_front != delegated_front
         || (old.page == Page::Intelligence && formations.iter().len() != 1)
+        || (old.page == Page::Equipment && !equipment::single(subject, &selection, &formations))
         || subject.is_some_and(|s| !old.page.available(s, &simulation))
     {
         inspector.dossier = Navigation {
@@ -256,6 +265,7 @@ pub(super) fn prepare(
             actor,
             delegated_front,
             join_front,
+            equipment_parent: None,
             detail: default(),
             highlight: None,
             responsibility_page: 0,
@@ -512,6 +522,7 @@ pub(super) fn input(
             break;
         } else if let Some(page) = page.filter(|p| p.available(subject, &simulation)) {
             inspector.dossier.page = *page;
+            inspector.dossier.equipment_parent = None;
             inspector.dossier.highlight = None;
             inspector.dossier.responsibility_page = 0;
             inspector.dossier.detail = default();
@@ -574,6 +585,7 @@ const ROWS: usize = 18;
 #[derive(Component, Clone, Copy)]
 pub(super) enum Element {
     FirePanel,
+    Equipment,
     FirePolicy(FireSupportPolicy),
     Root,
     Portrait,
@@ -792,6 +804,34 @@ pub(super) fn spawn(viewport: &mut ChildSpawnerCommands, theme: &OperationalUiTh
                     }
                 });
             }
+            body.spawn((
+                Element::Tab(Page::Equipment),
+                Button,
+                Page::Equipment,
+                UiButtonEnabled(false),
+                Node {
+                    display: Display::None,
+                    flex_basis: Val::Auto,
+                    flex_grow: 0.,
+                    flex_shrink: 0.,
+                    ..button()
+                },
+                BorderColor::all(Color::NONE),
+                BackgroundColor(theme.button_normal),
+            ))
+            .with_child((
+                Element::TabLabel(Page::Equipment),
+                Text::new(Page::Equipment.label()),
+                widgets::label(13., 600),
+                TextColor(theme.accent),
+            ));
+            body.spawn((
+                Element::Equipment,
+                Node {
+                    display: Display::None,
+                    ..column()
+                },
+            ));
             body.spawn((
                 Element::Tab(Page::Intelligence),
                 intelligence::Control::Open,
@@ -1055,6 +1095,7 @@ pub(super) fn spawn(viewport: &mut ChildSpawnerCommands, theme: &OperationalUiTh
 
 #[derive(Default)]
 pub(super) struct Retained {
+    equipment: equipment::Panel,
     stamp: Option<(Navigation, u64, bool, bool, Option<UnitId>, Entity)>,
     display: (Option<Focus>, usize),
     handoff: Option<crate::personnel_ui::InspectorHandoff>,
@@ -1065,6 +1106,7 @@ pub(super) struct Retained {
 
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 pub(super) fn sync(
+    mut commands: Commands,
     selection: Res<MapSelection>,
     hud: Option<Res<HudLayout>>,
     inspector: Res<InspectorState>,
@@ -1187,6 +1229,15 @@ pub(super) fn sync(
         if root.display != desired {
             root.display = desired;
         }
+        if nav.page == Page::Equipment
+            && let Some((id, ..)) = fields
+                .iter_mut()
+                .find(|(_, e, ..)| matches!(e, Element::Equipment))
+        {
+            retained
+                .equipment
+                .sync(&mut commands, id, nav, &simulation, &theme);
+        }
     }
     let Some((sheet, subject)) = retained.sheet.as_ref().zip(nav.subject) else {
         return;
@@ -1296,6 +1347,11 @@ pub(super) fn sync(
                         .is_some_and(|row| row.inspect.is_some())
             }
             Element::Tab(Page::Intelligence) => eligible,
+            Element::Tab(Page::Equipment) => {
+                equipment::single(Some(subject), &selection, &formations)
+                    && Page::Equipment.available(subject, &simulation)
+            }
+            Element::Equipment => nav.page == Page::Equipment,
             Element::Tab(page) => page.available(subject, &simulation),
             Element::Intelligence(part) => briefing.is_some_and(|view| view.shown(part)),
             Element::Row(slot) => slot < sheet.rows.len(),

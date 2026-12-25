@@ -168,7 +168,7 @@ impl Notifications {
                     } else {
                         (
                             format!("Military idle  {}", industry.idle),
-                            "Military factories are available for supply production.",
+                            "Military factories are available for assignment.",
                         )
                     };
                     self.visible.push(Notification {
@@ -255,6 +255,11 @@ impl StrategicControl {
         notifications: &'a Notifications,
     ) -> Option<(&'a str, &'a str)> {
         match self {
+            Self::Resource(ResourceKind::Civilian) if resources.equipment_counter().is_some() => {
+                resources
+                    .equipment_counter()
+                    .map(|c| (c.value.as_str(), c.tooltip.as_str()))
+            }
             Self::Resource(kind) => resources
                 .counter(kind)
                 .map(|c| (c.value.as_str(), c.tooltip.as_str())),
@@ -397,6 +402,8 @@ impl StripGeometry {
 #[derive(Component)]
 struct CounterText(StrategicControl);
 #[derive(Component)]
+struct CounterTitle(ResourceKind);
+#[derive(Component)]
 struct CountryColour;
 #[derive(Component)]
 struct AccountIcon;
@@ -461,6 +468,7 @@ pub(super) fn spawn_controls(
                             ResourceKind::Military => "MILITARY",
                         };
                         p.spawn((
+                            CounterTitle(kind),
                             Text::new(title),
                             crate::ui_theme::widgets::label(10.5, 650),
                             TextColor(theme.secondary),
@@ -660,16 +668,21 @@ fn refresh(
     }
 }
 
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn display(
+    mut commands: Commands,
     resources: Res<NationalToolbar>,
     notifications: Res<Notifications>,
     hud: Res<HudLayout>,
     theme: Res<OperationalUiTheme>,
-    mut labels: Query<(&CounterText, &mut Text)>,
+    mut labels: Query<(&CounterText, &mut Text), Without<CounterTitle>>,
+    mut titles: Query<(&CounterTitle, &mut Text)>,
     mut colours: Query<&mut BackgroundColor, With<CountryColour>>,
     mut buttons: Query<
         (
+            Entity,
             &StrategicControl,
+            Has<crate::industry::Action>,
             &Interaction,
             &mut UiButtonEnabled,
             &mut BackgroundColor,
@@ -678,7 +691,20 @@ fn display(
         Without<CountryColour>,
     >,
 ) {
+    let industry = resources.equipment_counter().is_some();
     if resources.is_changed() || notifications.is_changed() {
+        for (kind, mut title) in &mut titles {
+            let label = match (kind.0, industry) {
+                (ResourceKind::Civilian, true) => "EQUIPMENT",
+                (ResourceKind::Military, true) => "PRODUCTION",
+                (ResourceKind::Civilian, false) => "CIV · IDLE",
+                (ResourceKind::Military, false) => "MILITARY",
+                _ => continue,
+            };
+            if title.as_str() != label {
+                title.0 = label.into();
+            }
+        }
         for (key, mut text) in &mut labels {
             let label = key
                 .0
@@ -696,7 +722,28 @@ fn display(
                 .map_or(theme.accent, crate::counter_style::faction_color),
         ));
     }
-    for (key, interaction, mut enabled, mut colour, mut node) in &mut buttons {
+    for (id, key, bound, interaction, mut enabled, mut colour, mut node) in &mut buttons {
+        let shortcut = match key {
+            StrategicControl::Resource(ResourceKind::Civilian) => {
+                Some(crate::industry::Action::Inspect)
+            }
+            StrategicControl::Resource(ResourceKind::Military) => {
+                Some(crate::industry::Action::Open)
+            }
+            _ => None,
+        };
+        if let Some(action) = shortcut
+            && industry != bound
+        {
+            if industry {
+                commands.entity(id).remove::<HudAction>().insert(action);
+            } else {
+                commands
+                    .entity(id)
+                    .remove::<crate::industry::Action>()
+                    .insert(HudAction::Details(key.destination()));
+            }
+        }
         let visible = key.text(&resources, &notifications).is_some();
         let display = if visible {
             Display::Flex
@@ -710,6 +757,7 @@ fn display(
             enabled.0 = visible;
         }
         let selected = match key {
+            _ if shortcut.is_some() && industry => false,
             StrategicControl::Notification(NotificationKind::IndependentCommands) => {
                 hud.visible(HudPanel::Assignment) || hud.visible(HudPanel::CommandTray)
             }

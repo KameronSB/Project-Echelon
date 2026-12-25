@@ -42,6 +42,9 @@ fn describe(target: &EntityRef) -> Option<Help> {
         relocation::RelocationAction as Move,
         session::{Action as Menu, guided::Control as Guide},
     };
+    if let Some(action) = target.get::<crate::industry::Action>() {
+        return Some(action.help());
+    }
     if let Some(action) = target.get::<crate::designer::Action>() {
         return Some(action.help());
     }

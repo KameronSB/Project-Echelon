@@ -14,6 +14,7 @@ pub(crate) enum Opening {
     March(MarchReview),
     Roles(ech_sim::RoleReview),
     Fire(ech_sim::FireReview),
+    Industry(ech_sim::EquipmentReview),
     Support(ech_sim::SupportReview),
 }
 
@@ -35,6 +36,13 @@ impl Review {
         }
     }
 
+    const fn industry(
+        key: &'static str,
+        title: &'static str,
+        review: ech_sim::EquipmentReview,
+    ) -> Self {
+        Self::new(key, title, review.tick(), Opening::Industry(review))
+    }
     const fn support(
         key: &'static str,
         title: &'static str,
@@ -88,6 +96,56 @@ use FrontageDemo::{
 use Opening::{Adaptive, Counterattack, Manual, Observe};
 
 pub(crate) const REVIEWS: &[Review] = &[
+    Review::industry(
+        "industry-line",
+        "Create production line",
+        ech_sim::EquipmentReview::Line,
+    ),
+    Review::industry(
+        "industry-factories",
+        "Allocate factories",
+        ech_sim::EquipmentReview::Factories,
+    ),
+    Review::industry(
+        "industry-switch",
+        "Efficiency growth and switching",
+        ech_sim::EquipmentReview::Switch,
+    ),
+    Review::industry(
+        "industry-steel",
+        "Resource shortage",
+        ech_sim::EquipmentReview::Steel,
+    ),
+    Review::industry(
+        "industry-guns",
+        "Replace artillery guns",
+        ech_sim::EquipmentReview::Guns,
+    ),
+    Review::industry(
+        "industry-infantry",
+        "Reinforce under-equipped infantry",
+        ech_sim::EquipmentReview::Infantry,
+    ),
+    Review::industry(
+        "industry-army",
+        "Prioritise one Army",
+        ech_sim::EquipmentReview::Army,
+    ),
+    Review::industry(
+        "industry-company",
+        "Regimental support equipment",
+        ech_sim::EquipmentReview::Company,
+    ),
+    Review::industry(
+        "industry-ai",
+        "AI production",
+        ech_sim::EquipmentReview::Opponent,
+    ),
+    Review::industry(
+        "industry-reload",
+        "Save and reload",
+        ech_sim::EquipmentReview::Reload,
+    ),
     Review::support(
         "design-regiment",
         "Create Infantry Regiment",
@@ -575,6 +633,7 @@ pub(crate) const REVIEWS: &[Review] = &[
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Category {
     Essential,
+    Industry,
     Designer,
     Support,
     Fire,
@@ -592,8 +651,9 @@ pub(crate) enum Category {
 }
 
 impl Category {
-    pub(crate) const ALL: [Self; 15] = [
+    pub(crate) const ALL: [Self; 16] = [
         Self::Essential,
+        Self::Industry,
         Self::Designer,
         Self::Support,
         Self::Fire,
@@ -613,6 +673,7 @@ impl Category {
     pub(crate) const fn label(self) -> &'static str {
         match self {
             Self::Essential => "Essential tests",
+            Self::Industry => "Equipment and Production V1",
             Self::Designer => "Formation Designer V1",
             Self::Support => "Combat Support V2",
             Self::Fire => "Artillery and Fire Support V1",
@@ -645,6 +706,86 @@ impl Review {
     pub(crate) fn guide(self) -> Guide {
         use Category::*;
         let (category, milestone, start, controls, expected, minutes) = match self.key {
+            "industry-line" => (
+                Industry,
+                Industry.label(),
+                "All four factories supply the Army.",
+                "Open Production, choose New line and pick infantry equipment.",
+                "The new line waits for an available factory.",
+                2,
+            ),
+            "industry-factories" => (
+                Industry,
+                Industry.label(),
+                "An infantry line has no factories.",
+                "Release one supply factory, add it to the line and run for two hours.",
+                "The first finished kit reaches the national stockpile.",
+                2,
+            ),
+            "industry-switch" => (
+                Industry,
+                Industry.label(),
+                "One factory produces infantry equipment.",
+                "Run for two hours. Switch the line to light artillery.",
+                "Efficiency falls to 25%. Completed kits stay in stock.",
+                2,
+            ),
+            "industry-steel" => (
+                Industry,
+                Industry.label(),
+                "Two artillery factories have no steel.",
+                "Run for one hour and inspect Production.",
+                "Both factories are short of steel. No guns are made.",
+                2,
+            ),
+            "industry-guns" => (
+                Industry,
+                Industry.label(),
+                "One light gun is missing and one is damaged.",
+                "Inspect Equipment, then run four hours.",
+                "All twelve are held. Only eleven are operational.",
+                2,
+            ),
+            "industry-infantry" => (
+                Industry,
+                Industry.label(),
+                "A Battalion lacks twelve kits. Eight are in stock.",
+                "Inspect Equipment, then run four hours.",
+                "The reserve and four new kits fill the gap.",
+                2,
+            ),
+            "industry-army" => (
+                Industry,
+                Industry.label(),
+                "Two Armies lack twelve kits each. Eight are in stock.",
+                "Inspect Equipment, choose High for the selected Army and run one hour.",
+                "The selected Army gets eight. The other still needs twelve.",
+                2,
+            ),
+            "industry-company" => (
+                Industry,
+                Industry.label(),
+                "A distributed anti-tank company is missing two guns.",
+                "Inspect the Regiment and run one hour.",
+                "The three Battalions hold four guns each. HQ keeps the radios.",
+                2,
+            ),
+            "industry-ai" => (
+                Industry,
+                Industry.label(),
+                "You have taken over A after two national reviews.",
+                "Inspect the AI line and its result, then run another hour.",
+                "The retained infantry line continues to equip A.",
+                2,
+            ),
+            "industry-reload" => (
+                Industry,
+                Industry.label(),
+                "One hour of work is already in the line.",
+                "Check progress, save, load the same file and run one hour.",
+                "The first kit finishes using the saved 25 points.",
+                2,
+            ),
             "design-regiment" => (
                 Designer,
                 Designer.label(),
@@ -1849,6 +1990,7 @@ mod tests {
                         && !review.key.starts_with("roles-")
                         && !review.key.starts_with("fire-")
                         && !review.key.starts_with("design-")
+                        && !review.key.starts_with("industry-")
                         && !review.key.starts_with("support-")
                 })
                 .copied()
