@@ -109,11 +109,13 @@ impl GameState {
                     .chain(battle.active_defenders())
                     .map(CombatParticipant::unit_id)
                     .collect();
-                if !self
-                    .artillery_index
-                    .by_cell
-                    .get(&battle.target())
-                    .is_some_and(|c| c.contains(&id))
+                if self.engagement_for_unit(id).is_some()
+                    || (record.policy == FireSupportPolicy::Automatic && self.has_player_order(id))
+                    || !self
+                        .artillery_index
+                        .by_cell
+                        .get(&battle.target())
+                        .is_some_and(|c| c.contains(&id))
                     || !self.artillery_supports(id, &participants)
                 {
                     return Err("ineligible or out-of-range artillery commitment".into());

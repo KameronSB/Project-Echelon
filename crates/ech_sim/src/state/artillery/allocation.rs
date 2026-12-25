@@ -65,16 +65,24 @@ impl GameState {
         let Some(record) = self.artillery.records.get_mut(&id) else {
             return;
         };
-        if let Some(combat) = record.combat.take()
-            && let Some(ids) = self.artillery_index.by_combat.get_mut(&combat)
-        {
-            ids.remove(&id);
-        }
+        let combat = record.combat.take();
         self.artillery_index.deadlines.remove(&(record.until, id));
         record.until = 0;
         record.phase = ArtilleryPhase::Ready;
         record.operational_guns = 0;
+        if let Some(combat) = combat {
+            self.unlink_fire_support(combat, id);
+        }
         self.clear_artillery_range(id);
+    }
+
+    pub(in crate::state) fn unlink_fire_support(&mut self, combat: CombatId, id: UnitId) {
+        if let Some(ids) = self.artillery_index.by_combat.get_mut(&combat) {
+            ids.remove(&id);
+            if ids.is_empty() {
+                self.artillery_index.by_combat.remove(&combat);
+            }
+        }
     }
 
     pub(in crate::state) fn release_fire_support(&mut self, combat: CombatId) {
@@ -88,25 +96,37 @@ impl GameState {
     /// Recheck only actual commitments at a command or membership boundary.
     /// A loan expiry cannot extend the host's fire mission.
     pub(in crate::state) fn refresh_fire_support_membership(&mut self) {
-        if self.artillery_index.by_combat.is_empty() {
+        for combat in self
+            .artillery_index
+            .by_combat
+            .keys()
+            .copied()
+            .collect::<Vec<_>>()
+        {
+            self.refresh_fire_support_for_combat(combat);
+        }
+    }
+
+    /// A partial rout or withdrawal can leave a live battle without any
+    /// active Battalion belonging to a particular gun's supported command.
+    pub(in crate::state) fn refresh_fire_support_for_combat(&mut self, combat: CombatId) {
+        let Some(ids) = self.artillery_index.by_combat.get(&combat) else {
             return;
-        }
-        let mut release = Vec::new();
-        for (&combat, ids) in &self.artillery_index.by_combat {
-            let Some(active) = self.combat(combat) else {
-                continue;
-            };
-            let participants: Vec<_> = active
-                .active_attackers()
-                .chain(active.active_defenders())
-                .map(CombatParticipant::unit_id)
-                .collect();
-            release.extend(
-                ids.iter()
-                    .copied()
-                    .filter(|&id| !self.artillery_supports(id, &participants)),
-            );
-        }
+        };
+        let Some(active) = self.combat(combat) else {
+            self.release_fire_support(combat);
+            return;
+        };
+        let participants: Vec<_> = active
+            .active_attackers()
+            .chain(active.active_defenders())
+            .map(CombatParticipant::unit_id)
+            .collect();
+        let release: Vec<_> = ids
+            .iter()
+            .copied()
+            .filter(|&id| !self.artillery_supports(id, &participants))
+            .collect();
         for id in release {
             self.artillery_recovery(id);
         }

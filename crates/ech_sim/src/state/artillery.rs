@@ -2,6 +2,8 @@
 //! Batteries are establishment records. Only the Battalion occupies a cell.
 pub(super) mod allocation;
 mod restore;
+#[cfg(test)]
+mod tests;
 use super::*;
 use serde::{Deserialize, Serialize};
 
@@ -135,6 +137,9 @@ impl GameState {
                 ArtilleryPhase::Moving => Some("Moving"),
                 ArtilleryPhase::Deploying => Some("Deploying"),
                 ArtilleryPhase::Recovering => Some("Recovering"),
+                _ if record.policy == FireSupportPolicy::Automatic && self.defensive_manual(id) => {
+                    Some("Manual order")
+                }
                 _ => None,
             }
         };

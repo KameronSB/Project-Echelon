@@ -49,11 +49,7 @@ impl GameState {
         let Some(record) = self.artillery.records.get_mut(&id) else {
             return;
         };
-        if let Some(combat) = record.combat.take()
-            && let Some(ids) = self.artillery_index.by_combat.get_mut(&combat)
-        {
-            ids.remove(&id);
-        }
+        let combat = record.combat.take();
         if record.until != 0 {
             self.artillery_index.deadlines.remove(&(record.until, id));
         }
@@ -65,6 +61,9 @@ impl GameState {
         };
         if record.until != 0 {
             self.artillery_index.deadlines.insert((record.until, id));
+        }
+        if let Some(combat) = combat {
+            self.unlink_fire_support(combat, id);
         }
         self.unit_state_revision = self.unit_state_revision.saturating_add(1);
     }
@@ -246,7 +245,7 @@ mod tests {
         game.apply_command(&march(3));
         assert_eq!(phase(&game), ArtilleryPhase::Moving);
         assert_eq!(game.artillery_status(ID).unwrap().combat, None);
-        assert!(!game.artillery_index.by_combat[&combat].contains(&ID));
+        assert!(!game.artillery_index.by_combat.contains_key(&combat));
         game.artillery_recovery(ID);
         assert_eq!(phase(&game), ArtilleryPhase::Moving);
         game.apply_command(&GameCommand::ClearMovementPlan { unit_id: ID });

@@ -142,6 +142,9 @@ impl GameState {
         );
         if status == HandoffStatus::Completed {
             self.finish_reporting_transfer(preview);
+        } else {
+            // A waiting branch is ineligible even before its parent changes.
+            self.refresh_fire_support_membership();
         }
         result
     }

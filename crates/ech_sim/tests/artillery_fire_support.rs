@@ -410,10 +410,12 @@ fn continue_from_opening(mut game: GameState) -> String {
         if tick == 13 {
             let status = game.artillery_status(AUTO).unwrap();
             assert_eq!((status.phase, status.pulses), (ArtilleryPhase::Ready, 1));
-            policy(&mut game, side, AUTO, FireSupportPolicy::HoldFire);
+            assert!(game.has_player_order(AUTO));
+            assert_eq!(status.unavailable, Some("Manual order"));
         }
         if tick == 17 {
             assert_eq!(game.artillery_status(AUTO).unwrap().pulses, 1);
+            policy(&mut game, side, AUTO, FireSupportPolicy::Priority);
             policy(
                 &mut game,
                 side.opposite(),
@@ -435,6 +437,8 @@ fn continue_from_opening(mut game: GameState) -> String {
         game.advance_one_tick();
     }
     assert!(game.artillery_status(HELD).unwrap().pulses > 0);
+    assert!(game.has_player_order(AUTO));
+    assert!(game.artillery_status(AUTO).unwrap().pulses > 1);
     trace.finalize().to_hex().to_string()
 }
 

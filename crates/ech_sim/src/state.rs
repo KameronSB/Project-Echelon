@@ -6191,9 +6191,7 @@ impl GameState {
                     DestinationIntentCancellationReason::ReplacedByAttack,
                 );
             }
-            self.engagements.insert(unit_id, combat_id);
-            self.recovery_candidates.remove(&unit_id);
-            self.mark_assigned_front_line_pending(unit_id);
+            self.admit_engagement(unit_id, combat_id);
         }
         for unit_id in new_defender_ids {
             self.clear_order_for_engagement(unit_id);
@@ -6201,9 +6199,7 @@ impl GameState {
                 unit_id,
                 DestinationIntentCancellationReason::ReplacedByAttack,
             );
-            self.engagements.insert(unit_id, combat_id);
-            self.recovery_candidates.remove(&unit_id);
-            self.mark_assigned_front_line_pending(unit_id);
+            self.admit_engagement(unit_id, combat_id);
         }
         if existing_id.is_some() {
             if let Some(combat) = self.combats.get_mut(&combat_id) {
@@ -6267,6 +6263,17 @@ impl GameState {
             defenders,
             status,
         }
+    }
+
+    fn admit_engagement(&mut self, unit_id: UnitId, combat_id: CombatId) {
+        // Only admitted direct participants surrender their prior support.
+        // This includes reserves and units suddenly attacked at their origin.
+        if !self.artillery.records.is_empty() {
+            self.artillery_recovery(unit_id);
+        }
+        self.engagements.insert(unit_id, combat_id);
+        self.recovery_candidates.remove(&unit_id);
+        self.mark_assigned_front_line_pending(unit_id);
     }
 
     fn clear_order_for_engagement(&mut self, unit_id: UnitId) {
@@ -8131,6 +8138,9 @@ impl GameState {
             .map(CombatParticipant::unit_id)
             .collect::<Vec<_>>();
         self.combats.insert(combat_id, combat);
+        if !released.is_empty() {
+            self.refresh_fire_support_for_combat(combat_id);
+        }
         self.record_work(crate::WorkMetric::OffensiveCombatWakeups, 1);
         let mut changed_coordinates = vec![target];
         for unit_id in released {
@@ -8614,6 +8624,8 @@ impl GameState {
             self.headquarters_retry_regions.remove(&formation_id);
             self.headquarters_manual_preferences.remove(&formation_id);
             self.refresh_personnel_command_indexes();
+            // A defeated HQ can invalidate support without an OOB revision.
+            self.refresh_fire_support_membership();
         } else {
             self.note_independent_battalion_loss(unit_id);
         }
