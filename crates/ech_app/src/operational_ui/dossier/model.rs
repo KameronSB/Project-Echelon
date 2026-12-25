@@ -1130,6 +1130,14 @@ impl Sheet {
                             |battle| format!("{assignment} · Battle {battle}"),
                         ),
                     );
+                    if let Some(battle) = state.artillery_target(id) {
+                        result.row(
+                            "Fire order",
+                            format!("Battle {battle} | Choose any fire policy to release."),
+                        );
+                    } else {
+                        result.row("Indirect fire", "Right-click a gold battle marker within range. Attack orders direct combat.");
+                    }
                     if let Some(reason) = status
                         .unavailable
                         .or_else(|| status.assignment.is_none().then_some("No eligible command"))

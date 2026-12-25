@@ -333,15 +333,19 @@ impl StripGeometry {
         }
         x = map_x;
         for (i, (role, w)) in [
-            (TopControl::View, 164.),
-            (TopControl::Tint, 143.),
+            (
+                TopControl::View,
+                if wide || width < 425. { 138. } else { 164. },
+            ),
+            (TopControl::Tint, if width < 425. { 132. } else { 143. }),
+            (TopControl::Designer, if width < 425. { 97. } else { 104. }),
             (TopControl::Supply, 164.),
             (TopControl::Objectives, 206.),
         ]
         .into_iter()
         .enumerate()
         {
-            if wide && i == 2 {
+            if wide && i == 3 {
                 x = map_x;
                 y += 30.;
             }

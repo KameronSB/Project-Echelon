@@ -383,7 +383,10 @@ fn hud_supply_control_fits_existing_top_strip_and_keeps_scale() {
                 );
                 rects.push(rect);
             }
-            assert_eq!(rects.len(), 12);
+            assert_eq!(rects.len(), 13);
+            let open = crate::designer::button(&mut world, crate::designer::Action::Open)
+                .expect("The designer is reachable from the top strip.");
+            assert_eq!(world.get::<TopControl>(open), Some(&TopControl::Designer));
             update_text(&mut world);
             assert!(
                 world

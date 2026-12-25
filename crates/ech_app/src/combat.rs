@@ -92,6 +92,7 @@ impl Plugin for CombatPresentationPlugin {
                     .chain()
                     .after(bevy::camera::CameraUpdateSystems)
                     .before(bevy::ui::UiSystems::Layout)
+                    .before(crate::units::micro_stacks::MicroCountersResolved)
                     .before(MapHoverResolved)
                     .in_set(PointerUiGeometryResolved),
             )
@@ -244,6 +245,10 @@ pub(crate) struct CombatPointerCapture {
 }
 
 impl CombatPointerCapture {
+    pub(crate) fn marker_under_pointer(&self) -> Option<CombatId> {
+        self.hovered.filter(|_| !self.panel_hovered)
+    }
+
     pub(crate) const fn blocks_map_pointer(&self) -> bool {
         self.hovered.is_some() || self.panel_hovered
     }
@@ -684,7 +689,7 @@ fn update_combat_marker_positions_and_input(
     transform_helper: TransformHelper,
     ui_scale: Option<Res<bevy::ui::UiScale>>,
     command_cards: Option<Res<crate::command_cards::CorpsCommandCardPointerCapture>>,
-    shared_capture: Option<Res<crate::ui_theme::UiInputCapture>>,
+    mut shared_capture: Option<ResMut<crate::ui_theme::UiInputCapture>>,
     simulation: Res<SimulationResource>,
     policy: Res<CombatVisibilityPolicy>,
     overlay: Res<CombatOverlaySettings>,
@@ -693,6 +698,7 @@ fn update_combat_marker_positions_and_input(
     selection: MarkerSelection,
     mut markers: Query<(
         &CombatMarker,
+        &mut BorderColor,
         &mut Node,
         &mut Visibility,
         &mut BackgroundColor,
@@ -727,14 +733,14 @@ fn update_combat_marker_positions_and_input(
             .is_some_and(crate::relocation::RelocationUi::blocks_map_orders)
         && !shared_capture
             .as_deref()
-            .is_some_and(crate::ui_theme::UiInputCapture::blocks_map_pointer)
+            .is_some_and(crate::ui_theme::UiInputCapture::blocks_counter_click)
         && combat_markers_own_input(*map_tool)
         && !corps_front_line_assignment_gesture(&keyboard, simulation.state(), &front_line)
         && !command_cards
             .as_deref()
             .is_some_and(crate::command_cards::CorpsCommandCardPointerCapture::blocks_map_pointer);
     let mut regions = Vec::new();
-    for (marker, mut node, mut visibility, _) in &mut markers {
+    for (marker, _, mut node, mut visibility, _) in &mut markers {
         if !overlay.enabled {
             *visibility = Visibility::Hidden;
             continue;
@@ -787,6 +793,9 @@ fn update_combat_marker_positions_and_input(
         && let Some(combat_id) =
             next_marker_at_cursor(window.cursor_position(), &regions, selected.selected())
     {
+        if let Some(input) = shared_capture.as_deref_mut() {
+            input.capture_battle_press();
+        }
         selected.select(combat_id);
         if let Some(combat) = simulation.state().combat(combat_id) {
             let ids = combat
@@ -808,9 +817,28 @@ fn update_combat_marker_positions_and_input(
         toolbar.activate(crate::toolbar::ToolbarContext::CombatSelection);
     }
 
-    for (marker, mut node, _, mut background) in &mut markers {
+    let gun = units.single_selected_unit().filter(|&gun| {
+        *map_tool == crate::toolbar::ActiveMapTool::None
+            && crate::artillery_ui::controlled_guns(&simulation, gun).is_some()
+    });
+    for (marker, mut color, mut node, _, mut background) in &mut markers {
         let focused = selected.selected() == Some(marker.id);
-        let border = if focused {
+        let assigned =
+            gun.is_some_and(|id| simulation.state().artillery_target(id) == Some(marker.id));
+        let eligible = gun.is_some_and(|id| {
+            simulation
+                .state()
+                .artillery_target_eligibility(id, marker.id)
+                .is_ok()
+        });
+        color.set_if_neq(BorderColor::all(if assigned {
+            Color::srgb(0.36, 0.95, 0.75)
+        } else if eligible {
+            Color::srgb(1., 0.78, 0.2)
+        } else {
+            crate::ui_theme::BRASS
+        }));
+        let border = if focused || eligible || assigned {
             UiRect::all(px(2.))
         } else {
             UiRect::bottom(px(2.))
