@@ -506,6 +506,21 @@ impl GameState {
                         stock.stock += credit;
                         stock.last_refill = credit;
                         delivered += u64::from(credit);
+                        // Convert a point of this delivery, never a second
+                        // claim against the source. Keep a stationary ration
+                        // available before assigning anything to ammunition.
+                        if credit > 0
+                            && let Some(record) = self.artillery.records.get_mut(&id)
+                            && let Some(unit) = self.units.get(&id)
+                            && let Some(class) = unit
+                                .battalion_type()
+                                .and_then(crate::BattalionType::artillery)
+                            && stock.stock > config.demand_for(unit, false, false)
+                            && record.accept_ammunition_point(class.ammunition_capacity)
+                        {
+                            stock.stock -= 1;
+                            self.supply.cache.work.consumed += 1;
+                        }
                     }
                 }
                 if let Some((owner, country)) = funding {
