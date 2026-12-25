@@ -168,7 +168,7 @@ mod tests {
         );
         let valid = encode_save(&metadata(&state), &snapshot).unwrap();
         let mut bytes = valid.clone();
-        let unsupported = crate::BATTALION_SAVE_FORMAT_VERSION + 1;
+        let unsupported = crate::ARTILLERY_SAVE_FORMAT_VERSION + 1;
         bytes[8..12].copy_from_slice(&unsupported.to_le_bytes());
         assert!(matches!(
             decode_save(&bytes),

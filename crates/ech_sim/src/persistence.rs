@@ -45,6 +45,9 @@ pub const PLAYER_ORDER_SAVE_FORMAT_VERSION: u32 = 15;
 pub const REDEPLOYMENT_SAVE_FORMAT_VERSION: u32 = 16;
 /// V1 immutable capability catalogue, mixed pace, command retention and HQ returns.
 pub const BATTALION_SAVE_FORMAT_VERSION: u32 = 17;
+/// Physical artillery, policy, live support, finite stores and geographic binding.
+pub const ARTILLERY_SAVE_FORMAT_VERSION: u32 = 18;
+const ARTILLERY_RULES_VERSION: u16 = 1;
 const CATALOGUE_VERSION: u16 = 1;
 const MAGIC: &[u8; 8] = b"ECHSAVE1";
 const HEADER_BYTES: usize = 8 + 4 + 8 + 32;
@@ -112,6 +115,8 @@ pub struct FrozenSimulation {
     pub(crate) state: GameState,
     pub(crate) oob: OrderOfBattleDefinition,
     map_fingerprint: String,
+    #[serde(skip)]
+    artillery_geography: Option<[u8; 32]>,
     #[serde(skip)]
     river_binding: Option<RiverSaveBinding>,
     #[serde(skip)]
@@ -222,6 +227,7 @@ impl FrozenSimulation {
                     &state.player_orders,
                     &state.transport,
                     &state.lifecycle,
+                    &state.artillery,
                 ),
             ))
             .map_err(codec_error)?
@@ -233,6 +239,9 @@ impl FrozenSimulation {
             state: state.freeze_persistence_state(),
             oob: state.oob().definition().clone(),
             map_fingerprint: map_fingerprint(state.map()),
+            artillery_geography: state
+                .has_artillery()
+                .then(|| artillery_geography(state.map())),
             river_binding: state
                 .river_crossings()
                 .rules()
@@ -363,6 +372,12 @@ impl FrozenSimulation {
             return Err(SaveError::MapMismatch);
         }
         self.validate()?;
+        if self
+            .artillery_geography
+            .is_some_and(|key| key != artillery_geography(&map))
+        {
+            return Err(SaveError::MapMismatch);
+        }
         let national_personnel = self.country_binding.take().and_then(|binding| {
             self.state.countries = binding.registry;
             binding.personnel
@@ -401,6 +416,9 @@ impl FrozenSimulation {
                 .restore_named_commanders(binding.command)
                 .map_err(SaveError::InvalidState)?;
         }
+        self.state
+            .restore_artillery_indexes()
+            .map_err(SaveError::InvalidState)?;
         self.state.validate_persistence()?;
         self.state.reset_intelligence_diagnostics();
         self.state.refresh_strength();
@@ -506,6 +524,14 @@ impl FrozenSimulation {
             return Err(SaveError::InvalidState("invalid map fingerprint".into()));
         }
         self.state.validate_persistence_bounds()?;
+        if self.artillery_geography.is_some() != self.state.has_artillery() {
+            return Err(SaveError::InvalidState(
+                "missing or unexpected artillery geography".into(),
+            ));
+        }
+        self.state
+            .validate_artillery_records()
+            .map_err(SaveError::InvalidState)?;
         if self.oob.formations.len() > 65_536
             || self.oob.operational_assignments.len() > 65_536
             || self
@@ -582,7 +608,25 @@ impl FrozenSimulation {
     /// Deterministic authority-only encoding suitable for continuation evidence.
     pub fn canonical_bytes(&self) -> Result<Vec<u8>, SaveError> {
         let legacy = self.legacy_canonical_bytes()?;
-        if self.needs_battalion_envelope() {
+        if let Some(geography) = self.artillery_geography {
+            codec()
+                .serialize(&(
+                    ARTILLERY_SAVE_FORMAT_VERSION,
+                    legacy,
+                    &self.state.frontage_missions,
+                    &self.state.offensive_recovery,
+                    &self.state.force_policy,
+                    &self.state.tactical_advance_scopes,
+                    &self.state.player_orders,
+                    &self.state.transport,
+                    CATALOGUE_VERSION,
+                    &self.state.lifecycle,
+                    ARTILLERY_RULES_VERSION,
+                    geography,
+                    &self.state.artillery,
+                ))
+                .map_err(codec_error)
+        } else if self.needs_battalion_envelope() {
             codec()
                 .serialize(&(
                     BATTALION_SAVE_FORMAT_VERSION,
@@ -797,6 +841,7 @@ pub fn encode_save(
     }
     let roles = snapshot.needs_battalion_envelope();
     let (version, payload) = if roles
+        || snapshot.artillery_geography.is_some()
         || snapshot.state.transport.present()
         || !snapshot.state.player_orders.is_empty()
         || !snapshot.state.tactical_advance_scopes.is_empty()
@@ -825,7 +870,25 @@ pub fn encode_save(
             &snapshot.state.frontage_missions,
             &snapshot.state.offensive_recovery,
         );
-        if roles {
+        if let Some(geography) = snapshot.artillery_geography {
+            (
+                ARTILLERY_SAVE_FORMAT_VERSION,
+                codec()
+                    .serialize(&(
+                        operational,
+                        &snapshot.state.force_policy,
+                        &snapshot.state.tactical_advance_scopes,
+                        &snapshot.state.player_orders,
+                        &snapshot.state.transport,
+                        CATALOGUE_VERSION,
+                        &snapshot.state.lifecycle,
+                        ARTILLERY_RULES_VERSION,
+                        geography,
+                        &snapshot.state.artillery,
+                    ))
+                    .map_err(codec_error)?,
+            )
+        } else if roles {
             (
                 BATTALION_SAVE_FORMAT_VERSION,
                 codec()
@@ -1080,6 +1143,7 @@ pub fn decode_save(bytes: &[u8]) -> Result<(SaveMetadata, FrozenSimulation), Sav
         PLAYER_ORDER_SAVE_FORMAT_VERSION,
         REDEPLOYMENT_SAVE_FORMAT_VERSION,
         BATTALION_SAVE_FORMAT_VERSION,
+        ARTILLERY_SAVE_FORMAT_VERSION,
     ]
     .contains(&version)
     {
@@ -1105,12 +1169,40 @@ pub fn decode_save(bytes: &[u8]) -> Result<(SaveMetadata, FrozenSimulation), Sav
             | PLAYER_ORDER_SAVE_FORMAT_VERSION
             | REDEPLOYMENT_SAVE_FORMAT_VERSION
             | BATTALION_SAVE_FORMAT_VERSION
+            | ARTILLERY_SAVE_FORMAT_VERSION
     ) {
         let mut player_orders = std::collections::BTreeSet::new();
         let mut transport = crate::state::redeployment::Transport::default();
         let mut lifecycle = crate::state::CommandLifecycle::default();
-        let (decoded, force_policy, scopes, canonical) = if version == BATTALION_SAVE_FORMAT_VERSION
+        let mut artillery = Default::default();
+        let mut geography = None;
+        let (decoded, force_policy, scopes, canonical) = if version == ARTILLERY_SAVE_FORMAT_VERSION
         {
+            let envelope: (
+                FrontageMissionSavePayload,
+                crate::state::intelligence::ForcePolicyState,
+                std::collections::BTreeMap<FrontLineOrderId, crate::state::TacticalAdvanceScope>,
+                std::collections::BTreeSet<crate::UnitId>,
+                crate::state::redeployment::Transport,
+                u16,
+                crate::state::CommandLifecycle,
+                u16,
+                [u8; 32],
+                crate::state::artillery::ArtilleryState,
+            ) = codec().deserialize(payload).map_err(codec_error)?;
+            if envelope.5 != CATALOGUE_VERSION || envelope.7 != ARTILLERY_RULES_VERSION {
+                return Err(SaveError::InvalidState(
+                    "unknown artillery or Battalion rules".into(),
+                ));
+            }
+            let canonical = codec().serialize(&envelope).map_err(codec_error)?;
+            transport = envelope.4;
+            player_orders = envelope.3;
+            lifecycle = envelope.6;
+            geography = Some(envelope.8);
+            artillery = envelope.9;
+            (envelope.0, envelope.1, envelope.2, canonical)
+        } else if version == BATTALION_SAVE_FORMAT_VERSION {
             let envelope: (
                 FrontageMissionSavePayload,
                 crate::state::intelligence::ForcePolicyState,
@@ -1211,7 +1303,7 @@ pub fn decode_save(bytes: &[u8]) -> Result<(SaveMetadata, FrozenSimulation), Sav
             missions,
             recovery,
         ) = decoded;
-        if (version != BATTALION_SAVE_FORMAT_VERSION
+        if (version < BATTALION_SAVE_FORMAT_VERSION
             && !transport.present()
             && player_orders.is_empty()
             && scopes.is_empty()
@@ -1243,6 +1335,8 @@ pub fn decode_save(bytes: &[u8]) -> Result<(SaveMetadata, FrozenSimulation), Sav
         snapshot.state.player_orders = player_orders;
         snapshot.state.transport = transport;
         snapshot.state.lifecycle = lifecycle;
+        snapshot.state.artillery = artillery;
+        snapshot.artillery_geography = geography;
         (metadata, snapshot, canonical)
     } else if matches!(
         version,
@@ -1414,7 +1508,10 @@ pub fn decode_save(bytes: &[u8]) -> Result<(SaveMetadata, FrozenSimulation), Sav
             .map_err(codec_error)?;
         (metadata, snapshot, canonical)
     };
-    if (version == BATTALION_SAVE_FORMAT_VERSION) != snapshot.needs_battalion_envelope() {
+    if (version >= BATTALION_SAVE_FORMAT_VERSION)
+        != (snapshot.needs_battalion_envelope() || snapshot.state.has_artillery())
+        || (version == ARTILLERY_SAVE_FORMAT_VERSION) != snapshot.state.has_artillery()
+    {
         return Err(SaveError::InvalidState(
             "Battalion authority envelope mismatch".into(),
         ));
@@ -1456,6 +1553,23 @@ pub fn map_fingerprint(map: &MicroHexMap) -> String {
         ]);
     }
     hash.finalize().to_hex().to_string()
+}
+
+// Only V18 binds physical centres. Earlier terrain-only fingerprints remain byte-identical.
+fn artillery_geography(map: &MicroHexMap) -> [u8; 32] {
+    let mut hash = blake3::Hasher::new();
+    hash.update(b"ech-physical-geography-v1");
+    for tile in map.iter() {
+        let cell = tile.coordinate();
+        if let Some(key) = map.geography_key(cell) {
+            hash.update(&cell.q().to_le_bytes());
+            hash.update(&cell.r().to_le_bytes());
+            for n in key {
+                hash.update(&n.to_le_bytes());
+            }
+        }
+    }
+    *hash.finalize().as_bytes()
 }
 
 fn valid_digest(s: &str) -> bool {

@@ -98,6 +98,7 @@ impl GameState {
             .retain(|id, _| self.oob.formation(*id).is_some());
         self.command.graph_revision = Some(self.operational_membership_revision);
         self.rebuild_battalion_composition();
+        self.refresh_fire_support_membership();
         self.refresh_personnel_summary_cache(&[]);
     }
 

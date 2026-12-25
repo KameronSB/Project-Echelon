@@ -1,5 +1,7 @@
 //! Physical guns, their current orders and the latest indirect combat evidence.
 //! Batteries are establishment records. Only the Battalion occupies a cell.
+pub(super) mod allocation;
+mod restore;
 use super::*;
 use serde::{Deserialize, Serialize};
 
@@ -108,6 +110,7 @@ impl GameState {
                 ..Default::default()
             },
         );
+        self.publish_artillery_range(id);
     }
 
     #[must_use]
@@ -125,8 +128,8 @@ impl GameState {
             Some("Insufficient ammunition")
         } else if self.engagement_for_unit(id).is_some() {
             Some("In direct combat")
-        } else if !unit.is_organised_combat_unit() {
-            Some("Unready crew")
+        } else if let Some(reason) = self.artillery_crew_block(unit) {
+            Some(reason)
         } else {
             match record.phase {
                 ArtilleryPhase::Moving => Some("Moving"),
@@ -143,11 +146,7 @@ impl GameState {
             policy: record.policy,
             combat: record.combat,
             pulses: record.pulses,
-            assignment: self
-                .oob
-                .battalion_formation_for_unit(id)
-                .and_then(|f| self.oob.effective_parent(f.id(), self.clock.elapsed()))
-                .map(FormationRecord::id),
+            assignment: self.artillery_support_command(id),
             unavailable,
         })
     }
@@ -188,6 +187,7 @@ impl GameState {
         };
         if record.policy != policy {
             record.policy = policy;
+            self.artillery_recovery(id);
             self.unit_state_revision = self.unit_state_revision.saturating_add(1);
         }
         CommandResult::FireSupportPolicySet {

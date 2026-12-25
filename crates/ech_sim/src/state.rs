@@ -1,9 +1,12 @@
 mod army_operations;
 pub(crate) mod artillery;
+mod artillery_combat;
+mod artillery_readiness;
 mod battle_groups;
 mod cohesion;
 mod command_hierarchy;
 mod command_lifecycle;
+mod fire_support;
 pub(crate) use command_lifecycle::CommandLifecycle;
 mod command_summaries;
 mod containment;
@@ -1241,6 +1244,7 @@ impl GameState {
         }
         let previous_tick = self.clock.elapsed();
         self.clock.advance();
+        let artillery_changes = self.process_artillery_readiness();
         let battle_group_changes = self.process_battle_groups();
         let commander_changes = self.process_encounter_commander();
         self.refresh_front_line_operational_revision();
@@ -1255,6 +1259,7 @@ impl GameState {
         self.process_operational_reintegration();
         let mut changed_units = self.reconcile_pending_front_lines();
         changed_units.extend(battle_group_changes);
+        changed_units.extend(artillery_changes);
         changed_units.extend(self.refresh_frontline_objective_lifecycle());
         changed_units.extend(self.process_frontage_missions());
         changed_units.extend(commander_changes);
@@ -1635,6 +1640,7 @@ impl GameState {
         } else {
             self.active_movement_order_ids.remove(&unit_id);
         }
+        self.artillery_order_changed(unit_id);
     }
 
     /// Stable IDs of active movement plans with this final waypoint.
@@ -8054,6 +8060,10 @@ impl GameState {
         let attacker_defence = aggregate_combat_value(&self.units, &attackers, false);
         let defender_attack = self.aggregate_unit_combat_value(&defenders, true);
         let defender_defence = aggregate_combat_value(&self.units, &defenders, false);
+        let (attack_support, defence_support, guns) =
+            self.support_combat_pulse(&combat, &attackers, &defenders);
+        let attacker_attack = attacker_attack.saturating_add(attack_support);
+        let defender_attack = defender_attack.saturating_add(defence_support);
         let (defender_org_loss, defender_strength_loss) =
             crate::combat::loss_budget(attacker_attack, defender_defence, self.combat_rules);
         let (attacker_org_loss, attacker_strength_loss) =
@@ -8062,6 +8072,7 @@ impl GameState {
         self.apply_loss_budget(&defenders, defender_org_loss, defender_strength_loss);
         let mut changed = attackers.clone();
         changed.extend(defenders.iter().copied());
+        changed.extend(guns);
 
         participant_changed |= self.refresh_combat_participants(&mut combat);
         participant_changed |= self.promote_combat_reserves(&mut combat);
@@ -8321,6 +8332,7 @@ impl GameState {
                 unit_id,
                 strength_loss.min(u32::from(u16::MAX)) as u16,
             );
+            self.apply_artillery_gun_losses(unit_id, strength_loss.min(u32::from(u16::MAX)) as u16);
             if let Some(position) = readiness_position {
                 // A nearby unassigned attacker can stop providing cohesion at
                 // its origin while fighting a target outside the lane's shell.
@@ -8582,6 +8594,9 @@ impl GameState {
             }
         }
         self.remove_from_composition(unit_id);
+        if !self.artillery.records.is_empty() {
+            self.remove_artillery(unit_id);
+        }
         if disband {
             self.return_hq_resources(unit_id);
         } else {
@@ -8635,6 +8650,7 @@ impl GameState {
             self.mark_assigned_front_line_pending(unit_id);
         }
         self.active_combat_ids.remove(&combat_id);
+        self.release_fire_support(combat_id);
         self.combat_revision = self.combat_revision.saturating_add(1);
         self.wake_offensives_at(&changed_coordinates);
         debug_assert!(
@@ -9372,6 +9388,13 @@ impl GameState {
         self.contact.add_influence(destination, faction);
         if let Some(unit) = self.units.get_mut(&unit_id) {
             unit.set_position(destination);
+        }
+        if !self.artillery.records.is_empty() && self.artillery.records.contains_key(&unit_id) {
+            self.artillery_entered(unit_id);
+            if !self.active_movement_order_ids.contains(&unit_id) {
+                self.clear_artillery_range(unit_id);
+                self.publish_artillery_range(unit_id);
+            }
         }
         self.wake_front_lines_waiting_on_occupancy(&[actual_origin, destination]);
         self.mark_assigned_front_line_occupancy_pending(unit_id);
