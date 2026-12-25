@@ -16,6 +16,7 @@ impl Opponent {
                         // A root without a current legal superior can still
                         // participate in creating a new command.
                         r.battalions > 0
+                            && !game.artillery_regiment(r.formation)
                             && game
                                 .validate_army_sources(issuing_faction, &[r.formation])
                                 .is_ok()
@@ -229,7 +230,7 @@ impl Opponent {
                     || game.artillery_status(unit).is_none_or(|status| {
                         status.policy != crate::FireSupportPolicy::Automatic
                             || status.combat.is_some()
-                            || game.artillery_support_command(unit).is_some()
+                            || status.assignment.is_some()
                     })
                 {
                     return false;

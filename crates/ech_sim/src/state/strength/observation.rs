@@ -1,7 +1,8 @@
 use super::*;
+use crate::state::artillery::allocation::{MAX_SOURCES_PER_SIDE, PREPARATION_PERCENT};
 use crate::{
-    CountryId, EnemyStrengthEstimate, FrontComponentKind, FrontageCoverageCondition,
-    OffensiveExecutionPhase as Phase, ReserveFormationState,
+    CountryId, EnemyStrengthEstimate, FireSupportPolicy, FrontComponentKind,
+    FrontageCoverageCondition, OffensiveExecutionPhase as Phase, ReserveFormationState,
 };
 
 // Each position contributes at most a four-hex disk (61 cells). Overlapping
@@ -98,7 +99,6 @@ impl FriendlyObservation {
         if unit.local && unit.supports_current_operation && (!unit.reserve || unit.deployed_reserve)
         {
             self.summary.deployed_ready.include(unit.effective);
-            self.deployed.push(unit.id);
         }
         if unit.committed {
             self.summary.committed.include(unit.effective);
@@ -380,24 +380,48 @@ impl GameState {
         if scope.roster.guns.is_empty() {
             return;
         }
-        let mut attack = 0;
-        let mut sustained = 0;
-        for &(gun, power) in &scope.roster.guns {
-            let covers = |members: &[UnitId]| {
-                scope.edges.iter().take(MAX_SUPPORT_EDGES).any(|edge| {
-                    self.artillery_covers(gun, edge.opposing())
+        // Use combat's finite slots, policy order and stable tie-break.
+        scope.roster.guns.sort_unstable_by_key(|&(gun, _)| {
+            let order = match self.artillery.records.get(&gun).map(|r| r.policy) {
+                Some(FireSupportPolicy::Priority) => 0,
+                Some(FireSupportPolicy::Preparation) => 1,
+                _ => 2,
+            };
+            (order, gun)
+        });
+        let estimate = |members: &[UnitId], opening: bool| {
+            let mut occupied = BTreeMap::new();
+            let mut total = 0;
+            for &(gun, mut power) in &scope.roster.guns {
+                if self
+                    .artillery
+                    .records
+                    .get(&gun)
+                    .is_some_and(|r| r.policy == FireSupportPolicy::Preparation)
+                {
+                    if !opening {
+                        continue;
+                    }
+                    power = (power * u64::from(PREPARATION_PERCENT)).div_ceil(100);
+                }
+                for edge in scope.edges.iter().take(MAX_SUPPORT_EDGES) {
+                    let target = edge.opposing();
+                    if occupied.get(&target).copied().unwrap_or(0) < MAX_SOURCES_PER_SIDE
+                        && self.artillery_covers(gun, target)
                         && self.occupants_at(edge.friendly()).iter().any(|unit| {
                             members.contains(unit) && self.artillery_supports(gun, &[*unit])
                         })
-                })
-            };
-            if covers(&scope.roster.candidates) {
-                attack += power;
+                    {
+                        *occupied.entry(target).or_default() += 1;
+                        total += power;
+                        break;
+                    }
+                }
             }
-            if covers(&scope.roster.deployed) {
-                sustained += power;
-            }
-        }
+            total
+        };
+        let attack = estimate(&scope.roster.candidates, true);
+        let sustained = estimate(&scope.roster.deployed, false);
         for summary in [&mut scope.roster.summary, &mut overall.summary] {
             summary.artillery_attack += attack;
             summary.local_available.attack += attack;
@@ -557,6 +581,14 @@ impl GameState {
                         transferring,
                         false,
                     );
+                    if !self.artillery.records.is_empty()
+                        && sector_unit.ready
+                        && sector_unit.local
+                        && sector_unit.supports_current_operation
+                        && (!sector_unit.reserve || sector_unit.deployed_reserve)
+                    {
+                        scopes[index].roster.deployed.push(unit.id());
+                    }
                     if !transferring
                         && scopes[index].roster.guns.len() < MAX_GUNS_PER_SECTOR
                         && sector_unit.effective.attack > 0

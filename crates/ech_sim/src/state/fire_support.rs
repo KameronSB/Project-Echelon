@@ -76,7 +76,7 @@ impl GameState {
                         .unit()
                         .and_then(|unit| self.unit(unit))
                         .and_then(Unit::battalion_type)
-                        .and_then(|kind| kind.artillery())
+                        .and_then(crate::BattalionType::artillery)
                         .is_some()
             })
     }
@@ -121,12 +121,6 @@ impl GameState {
             || self.defensive_manual(id)
             || self.coherent_reserve_holds(id)
             || self.mission_owns_unit(id)
-            || (self.supply_config().is_some()
-                && self
-                    .supply
-                    .stocks
-                    .get(&id)
-                    .is_none_or(|stock| stock.stock == 0))
         {
             return 0;
         }
@@ -142,6 +136,158 @@ mod tests {
         RiverCrossings, build_northern_italy_free_play,
     };
     use ech_core::{SyntheticMapConfig, generate_synthetic_map};
+
+    #[test]
+    fn artillery_assessment_requires_ready_supplied_uncommitted_owned_support() {
+        let map = generate_synthetic_map(SyntheticMapConfig::demonstration()).unwrap();
+        let rivers = RiverCrossings::test_environment(&map, &[]);
+        let game = crate::build_artillery_northern_italy_free_play(map, rivers).unwrap();
+        let gun = UnitId::new(1061);
+        let country = game.unique_country_for_faction(FactionId::SideA).unwrap();
+        assert_eq!(
+            game.artillery_support_command(gun),
+            Some(FormationId::new(110))
+        );
+        assert!(game.artillery_supports(gun, &[UnitId::new(1001)]));
+        assert!(!game.artillery_supports(gun, &[UnitId::new(1020), UnitId::new(2001)]));
+        assert!(game.available_artillery_power(gun) > 0);
+        assert_eq!(
+            game.available_artillery_power(gun),
+            game.artillery_attack_value(gun)
+        );
+        for policy in [FireSupportPolicy::Defensive, FireSupportPolicy::HoldFire] {
+            let mut restricted = game.clone();
+            restricted
+                .apply_country_command(
+                    country,
+                    &GameCommand::SetFireSupportPolicy {
+                        unit_id: gun,
+                        policy,
+                    },
+                )
+                .unwrap();
+            assert_eq!(restricted.available_artillery_power(gun), 0);
+        }
+        for phase in [
+            ArtilleryPhase::Moving,
+            ArtilleryPhase::Deploying,
+            ArtilleryPhase::Supporting,
+            ArtilleryPhase::Recovering,
+        ] {
+            let mut busy = game.clone();
+            busy.artillery.records.get_mut(&gun).unwrap().phase = phase;
+            assert_eq!(busy.available_artillery_power(gun), 0);
+        }
+        let mut held = game.clone();
+        held.player_orders.insert(gun);
+        assert_eq!(held.available_artillery_power(gun), 0);
+        let mut depleted = game.clone();
+        depleted.artillery.records.get_mut(&gun).unwrap().ammunition = 0;
+        assert_eq!(depleted.available_artillery_power(gun), 0);
+        let mut unsupplied = game;
+        unsupplied.supply.stocks.get_mut(&gun).unwrap().stock = 0;
+        assert_eq!(unsupplied.available_artillery_power(gun), 0);
+    }
+
+    #[test]
+    #[ignore = "requires Northern Italy V3 assets"]
+    fn artillery_opponent_assigns_one_finite_reserve_and_respects_explicit_policy() {
+        let directory = std::env::var_os("ECH_V3_ASSET_DIR").map_or_else(
+            || {
+                std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                    .join("../../map-generation/output/northern-italy-v3")
+            },
+            std::path::PathBuf::from,
+        );
+        let data = ech_core::imported_map::ImportedMap::load(&directory).unwrap();
+        let rivers =
+            RiverCrossings::from_imported(&data.rivers, &data.map, crate::RiverCrossingRules::v1())
+                .unwrap();
+        let initial = crate::build_artillery_northern_italy_free_play(data.map, rivers).unwrap();
+        for (side, base) in [(FactionId::SideA, 1), (FactionId::SideB, 2)] {
+            let reserve = FormationId::new(base * 100 + 80);
+            let gun = UnitId::new(base * 1000 + 71);
+            let owner = initial.unique_country_for_faction(side).unwrap();
+            let mut game = initial.clone();
+            let mut held = initial.clone();
+            assert_eq!(game.artillery_support_command(gun), None);
+            let hold = GameCommand::SetFireSupportPolicy {
+                unit_id: gun,
+                policy: FireSupportPolicy::HoldFire,
+            };
+            assert!(matches!(
+                held.apply_country_command(owner, &hold),
+                Ok(CommandResult::FireSupportPolicySet { .. })
+            ));
+            for state in [&mut game, &mut held] {
+                state
+                    .enable_free_play_opponent_v31(side.opposite(), crate::ForcePosture::Balanced)
+                    .unwrap();
+                assert!(state.apply_country_command(owner, &hold).is_err());
+                for _ in 0..12 {
+                    let before = state.opponent().unwrap().submissions;
+                    state.advance_one_tick();
+                    let ai = state.opponent().unwrap();
+                    assert!(ai.submissions <= before + 1);
+                    assert_ne!(ai.reserve, Some(reserve));
+                    assert_eq!(ai.rejections, 0);
+                    if ai.source.is_some() {
+                        break;
+                    }
+                }
+                assert!(state.opponent().unwrap().source.is_some());
+                state.validate_opponent().unwrap();
+            }
+            assert_eq!(held.artillery_support_command(gun), None);
+            assert_eq!(
+                held.artillery_status(gun).unwrap().policy,
+                FireSupportPolicy::HoldFire
+            );
+            let command = game
+                .artillery_support_command(gun)
+                .expect("reserve assigned to a Corps");
+            let policy = game.opponent().unwrap();
+            assert!(policy.corps.contains(&command));
+            assert_eq!(policy.submissions, held.opponent().unwrap().submissions + 1);
+            let roster = game
+                .oob
+                .effective_descendant_unit_ids(reserve, game.clock.elapsed());
+            assert_eq!(roster.len(), 2);
+            for unit in roster {
+                assert_eq!(game.artillery_support_command(unit), Some(command));
+                assert_eq!(
+                    game.artillery.records[&unit],
+                    initial.artillery.records[&unit]
+                );
+                assert!(
+                    !game
+                        .effective_operational_manoeuvre_battalion_ids(command)
+                        .contains(&unit)
+                );
+            }
+            let mut resumed = crate::persistence::FrozenSimulation::capture(&game)
+                .unwrap()
+                .restore_with_supply_environment(
+                    game.map().clone(),
+                    game.river_crossings().clone(),
+                    game.supply_config().unwrap().clone(),
+                )
+                .unwrap();
+            for _ in 0..24 {
+                assert_eq!(
+                    game.advance_one_tick_detailed(),
+                    resumed.advance_one_tick_detailed()
+                );
+            }
+            assert!(game == resumed);
+            assert_eq!(game.artillery_support_command(gun), Some(command));
+            game.validate_combat_indexes().unwrap();
+            println!(
+                "{side:?} assigned {reserve} to {command}, replayed to tick {}",
+                game.clock.elapsed().value()
+            );
+        }
+    }
 
     #[test]
     fn artillery_timed_loan_changes_only_effective_support_and_returns_to_current_parent() {

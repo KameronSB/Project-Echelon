@@ -50,7 +50,9 @@ During a force assessment, each complete Corps sector can count up to 32
 ready artillery Battalions against its first 16 primary edges. For each
 gun the assessment checks reach and a friendly manoeuvre recipient on that
 edge. Launch and retention assess their own eligible participants. Each
-comparison counts a gun at most once. The indirect share in
+comparison counts a gun at most once and reserves at most two support
+slots per target. Priority wins first choice. Preparation contributes its
+opening bonus to launch only. The indirect share in
 `FriendlyStrength::artillery_attack` is already included in local attack.
 The estimate does not spend ammunition or promise a future shot.
 Movement, depletion, commitments, hold fire, defensive-only orders and
