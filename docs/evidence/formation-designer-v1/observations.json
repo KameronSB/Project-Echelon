@@ -1,0 +1,1028 @@
+{
+  "executable_sha256": {
+    "base-app": "1333a3a7a36e08f65bf859a7082100e94e74187bd220ef01a92863c44738a790",
+    "base-move": "bef50635c6a8f59f07985e3b4d41076fe5b301efbefbcee7632f14950ac3d633",
+    "base-replay": "719ca9a718393e2d8bc37164e4e0985ae4f5fcd67ded31545b765185cf504885",
+    "trainer": "d89ec41e30cf6fac958743235c85153336ea3d221ae2c8e1d94896e426ca7039",
+    "candidate-app": "27798d6ba61f212e409e99ed9ead53ce050e2e49a2a64429b99b7bb729129960",
+    "candidate-move": "143b8b10c340df775cd64c1d838ff3cb2575436873bea60009bb8fa576267144",
+    "candidate-replay": "ff1cdf8ac4d9c5f779f0cfadb2cd188f30358896574bcb4b6b94e2b9ae53d1d1",
+    "debug-client": "94e68388f1ea1c37a511ed2554708432e0262a169c67b79074dc6d2f69f4cdb4",
+    "second": "58551f3e00701f5c529243726943d0ea5b17b24409fc91b3f5b3695559d66542",
+    "designer-desktop": "58551f3e00701f5c529243726943d0ea5b17b24409fc91b3f5b3695559d66542",
+    "scale-client": "27798d6ba61f212e409e99ed9ead53ce050e2e49a2a64429b99b7bb729129960",
+    "review-client": "dd45d34bc50c6700a4aae5184daa8e42a07faa2a33ca2780c2959fd7db667976"
+  },
+  "test_results_including_children": {
+    "workspace2": {
+      "passed": 2105,
+      "failed": 0,
+      "ignored": 191,
+      "result_lines": 61
+    },
+    "workspace3": {
+      "passed": 2106,
+      "failed": 0,
+      "ignored": 191,
+      "result_lines": 61
+    },
+    "marker-check": {
+      "passed": 1,
+      "failed": 0,
+      "ignored": 0,
+      "result_lines": 1
+    },
+    "workspace4": {
+      "passed": 2106,
+      "failed": 0,
+      "ignored": 191,
+      "result_lines": 61
+    },
+    "marker-suite": {
+      "passed": 8,
+      "failed": 0,
+      "ignored": 0,
+      "result_lines": 1
+    },
+    "macro": {
+      "passed": 42,
+      "failed": 0,
+      "ignored": 0,
+      "result_lines": 1
+    },
+    "overview": {
+      "passed": 33,
+      "failed": 0,
+      "ignored": 1,
+      "result_lines": 1
+    },
+    "guided": {
+      "passed": 30,
+      "failed": 0,
+      "ignored": 0,
+      "result_lines": 1
+    },
+    "app-opt": {
+      "passed": 36,
+      "failed": 0,
+      "ignored": 0,
+      "result_lines": 1
+    },
+    "lib1": {
+      "passed": 14,
+      "failed": 0,
+      "ignored": 0,
+      "result_lines": 1
+    },
+    "ff2": {
+      "passed": 7,
+      "failed": 0,
+      "ignored": 0,
+      "result_lines": 1
+    },
+    "replay": {
+      "passed": 9,
+      "failed": 0,
+      "ignored": 0,
+      "result_lines": 3
+    },
+    "v20-opt": {
+      "passed": 164,
+      "failed": 0,
+      "ignored": 0,
+      "result_lines": 87
+    },
+    "v20-transport": {
+      "passed": 16,
+      "failed": 0,
+      "ignored": 0,
+      "result_lines": 3
+    },
+    "v20-corridor": {
+      "passed": 1,
+      "failed": 0,
+      "ignored": 0,
+      "result_lines": 1
+    }
+  },
+  "legacy_trace_sha256": {
+    "uncommanded": "e8bb9202e8d1ebacc73ed397489bfc090980cacb3206bc821a7cb5dfb3973e42",
+    "hold": "c2b10dd6c879474bf4f6539ecf293e98ff6ddf2e0478c135e6ee6e029a26d708",
+    "capture-and-hold": "345806415df6e56434a4e51eadba8991dceec1b6c7346996db8e642302fcdf42"
+  },
+  "restart": {
+    "authority_trace": [],
+    "checkpoint_authority_bytes": 1665391,
+    "checkpoint_read_from_existing_file": true,
+    "checkpoint_save_bytes": 1665665,
+    "exact_continuation_ticks": 256,
+    "final_authority_digest": "de5e470fb15af00b1ef6bd2d332c21909a817f7e4946b56deffba9df96e6496d",
+    "friendly_adjacent_movement_and_capacity_checked": true,
+    "tick": 24
+  },
+  "outcome": {
+    "arrivals_digest": "f03eb487539f3d26eb86848b6562e6ca0388e3cba5de9a2fba64cd2fcfd0c387",
+    "arrived_members": 1000,
+    "ending_movement_backlog": 0,
+    "first_empty_movement_tick": 200,
+    "maximum_movement_backlog": 1000,
+    "planning_and_tick_work": {
+      "largest_proposal_route_nodes": 366,
+      "proposal_candidates": 10780,
+      "proposal_route_nodes": 34600,
+      "proposal_route_searches": 250,
+      "shared_routing": {
+        "fallback_nodes": 0,
+        "fallback_searches": 0,
+        "inbound_orders_examined": 0,
+        "local_nodes": 6000,
+        "local_searches": 150,
+        "shared_nodes": 28600,
+        "shared_routes": 1000,
+        "shared_searches": 100
+      },
+      "tick_route_nodes": 0,
+      "tick_route_searches": 0
+    },
+    "total_planned_travel_ticks": 175960
+  },
+  "client_runs": {
+    "native-guide-design-regiment": [
+      "Project Echelon guide step 0 Design(Edit(Open, 0)) tick=0 admitted=[]",
+      "Project Echelon guide step 1 Design(Edit(New(Regiment), 0)) tick=0 admitted=[]",
+      "Project Echelon guide step 2 Design(Edit(Add(Infantry), 1)) tick=0 admitted=[]",
+      "Project Echelon guide step 3 Design(Edit(Add(Infantry), 2)) tick=0 admitted=[]",
+      "Project Echelon guide step 4 Design(Edit(Add(Infantry), 3)) tick=0 admitted=[]",
+      "Project Echelon guide step 5 Design(Edit(Rename, 0)) tick=0 admitted=[]",
+      "Project Echelon guide step 6 Design(Named) tick=0 admitted=[]",
+      "Project Echelon guide step 7 Design(Publish(TemplateKey { id: TemplateId(1), version: 1 })) tick=0 admitted=[]",
+      "Project Echelon observed Saved #1 at v1. Total personnel required is 2750, including 50 for command staff. Nothing was deployed.",
+      "Project Echelon observed all 8 stages at tick 0 for []",
+      "Project Echelon guided design-regiment smoke PASS"
+    ],
+    "native-guide-design-division": [
+      "Project Echelon guide step 0 Design(Edit(Open, 0)) tick=0 admitted=[]",
+      "Project Echelon guide step 1 Design(Edit(New(Division), 0)) tick=0 admitted=[]",
+      "Project Echelon guide step 2 Design(Edit(Group(Regiment), 2)) tick=0 admitted=[]",
+      "Project Echelon guide step 3 Design(Edit(Add(Infantry), 1)) tick=0 admitted=[]",
+      "Project Echelon guide step 4 Design(Edit(Add(LightArmour), 2)) tick=0 admitted=[]",
+      "Project Echelon guide step 5 Design(Edit(Root, 0)) tick=0 admitted=[]",
+      "Project Echelon guide step 6 Design(Edit(Add(LightArtillery), 1)) tick=0 admitted=[]",
+      "Project Echelon guide step 7 Design(Publish(TemplateKey { id: TemplateId(1), version: 1 })) tick=0 admitted=[]",
+      "Project Echelon observed Saved #1 at v1. Total personnel required is 2300, including 250 for command staff. Nothing was deployed.",
+      "Project Echelon observed all 8 stages at tick 0 for []",
+      "Project Echelon guided design-division smoke PASS"
+    ],
+    "native-guide-design-guns": [
+      "Project Echelon guide step 0 Design(Edit(Open, 0)) tick=0 admitted=[]",
+      "Project Echelon guide step 1 Design(Edit(New(Division), 0)) tick=0 admitted=[]",
+      "Project Echelon guide step 2 Design(Edit(Group(Regiment), 2)) tick=0 admitted=[]",
+      "Project Echelon guide step 3 Design(Edit(Add(LightArtillery), 1)) tick=0 admitted=[]",
+      "Project Echelon guide step 4 Design(Edit(Add(LightArtillery), 2)) tick=0 admitted=[]",
+      "Project Echelon guide step 5 Design(Edit(Add(LightArtillery), 3)) tick=0 admitted=[]",
+      "Project Echelon guide step 6 Design(Edit(Add(LightArtillery), 4)) tick=0 admitted=[]",
+      "Project Echelon guide step 7 Design(Edit(Add(LightArtillery), 5)) tick=0 admitted=[]",
+      "Project Echelon guide step 8 Design(Edit(RepeatGroup, 3)) tick=0 admitted=[]",
+      "Project Echelon guide step 9 Design(Edit(RepeatGroup, 4)) tick=0 admitted=[]",
+      "Project Echelon guide step 10 Design(Edit(RepeatGroup, 5)) tick=0 admitted=[]",
+      "Project Echelon guide step 11 Design(Edit(RepeatGroup, 6)) tick=0 admitted=[]",
+      "Project Echelon guide step 12 Design(Publish(TemplateKey { id: TemplateId(1), version: 1 })) tick=0 admitted=[]",
+      "Project Echelon observed Saved 25 Battalions with 300 guns and 16700 personnel. Review supply and command warnings.",
+      "Project Echelon observed all 13 stages at tick 0 for []",
+      "Project Echelon guided design-guns smoke PASS"
+    ],
+    "native-guide-design-compare": [
+      "Project Echelon guide step 0 Design(Edit(Open, 0)) tick=0 admitted=[]",
+      "Project Echelon guide step 1 Design(Edit(New(Regiment), 0)) tick=0 admitted=[]",
+      "Project Echelon guide step 2 Design(Edit(Add(Infantry), 1)) tick=0 admitted=[]",
+      "Project Echelon guide step 3 Design(Edit(Add(Infantry), 2)) tick=0 admitted=[]",
+      "Project Echelon guide step 4 Design(Edit(Add(Infantry), 3)) tick=0 admitted=[]",
+      "Project Echelon guide step 5 Design(Publish(TemplateKey { id: TemplateId(1), version: 1 })) tick=0 admitted=[]",
+      "Project Echelon guide step 6 Design(Edit(Duplicate, 0)) tick=0 admitted=[]",
+      "Project Echelon guide step 7 Design(Edit(Support, 0)) tick=0 admitted=[]",
+      "Project Echelon guide step 8 Design(Edit(Company(Mortar), 1)) tick=0 admitted=[]",
+      "Project Echelon guide step 9 Design(Publish(TemplateKey { id: TemplateId(2), version: 2 })) tick=0 admitted=[]",
+      "Project Echelon observed Copy v2 needs 128 more people than the original. See Equipment for the additional mortars.",
+      "Project Echelon observed all 10 stages at tick 0 for []",
+      "Project Echelon guided design-compare smoke PASS"
+    ],
+    "native-guide-design-allocation": [
+      "Project Echelon guide step 0 Design(Edit(Open, 0)) tick=0 admitted=[]",
+      "Project Echelon guide step 1 Design(Edit(New(Regiment), 0)) tick=0 admitted=[]",
+      "Project Echelon guide step 2 Design(Edit(Add(Infantry), 1)) tick=0 admitted=[]",
+      "Project Echelon guide step 3 Design(Edit(Add(Infantry), 2)) tick=0 admitted=[]",
+      "Project Echelon guide step 4 Design(Edit(Add(Infantry), 3)) tick=0 admitted=[]",
+      "Project Echelon guide step 5 Design(Edit(Support, 0)) tick=0 admitted=[]",
+      "Project Echelon guide step 6 Design(Edit(Company(AntiTank), 1)) tick=0 admitted=[]",
+      "Project Echelon guide step 7 Design(Edit(Allocate(0), 0)) tick=0 admitted=[]",
+      "Project Echelon guide step 8 Design(Publish(TemplateKey { id: TemplateId(1), version: 1 })) tick=0 admitted=[]",
+      "Project Echelon observed Saved one company of 120 people. Select Support and Shares to inspect the split.",
+      "Project Echelon observed all 9 stages at tick 0 for []",
+      "Project Echelon guided design-allocation smoke PASS"
+    ],
+    "native-guide-design-brigade": [
+      "Project Echelon guide step 0 Design(Edit(Open, 0)) tick=0 admitted=[]",
+      "Project Echelon guide step 1 Design(Edit(New(Division), 0)) tick=0 admitted=[]",
+      "Project Echelon guide step 2 Design(Edit(Group(Brigade), 2)) tick=0 admitted=[]",
+      "Project Echelon guide step 3 Design(Edit(Group(Regiment), 3)) tick=0 admitted=[]",
+      "Project Echelon guide step 4 Design(Edit(Add(MotorisedInfantry), 1)) tick=0 admitted=[]",
+      "Project Echelon guide step 5 Design(Publish(TemplateKey { id: TemplateId(1), version: 1 })) tick=0 admitted=[]",
+      "Project Echelon observed Saved #1 at v1. Total personnel required is 1170, including 350 for command staff. Nothing was deployed.",
+      "Project Echelon observed all 6 stages at tick 0 for []",
+      "Project Echelon guided design-brigade smoke PASS"
+    ],
+    "native-guide-design-reload": [
+      "Project Echelon guide step 0 Design(Edit(Open, 0)) tick=0 admitted=[]",
+      "Project Echelon guide step 1 Design(Edit(New(Regiment), 0)) tick=0 admitted=[]",
+      "Project Echelon guide step 2 Design(Edit(Add(Infantry), 1)) tick=0 admitted=[]",
+      "Project Echelon guide step 3 Design(Publish(TemplateKey { id: TemplateId(1), version: 1 })) tick=0 admitted=[]",
+      "Project Echelon guide step 4 Design(Edit(Duplicate, 0)) tick=0 admitted=[]",
+      "Project Echelon guide step 5 Design(Edit(Close, 0)) tick=0 admitted=[]",
+      "Project Echelon guide step 6 Fire(Save) tick=0 admitted=[]",
+      "Project Echelon saved: name=\"Formation library\", tick=0, bytes=98529, encode_ms=0.621, write_ms=3.696",
+      "Project Echelon guide step 7 Fire(Load) tick=0 admitted=[]",
+      "Project Echelon loaded: name=\"Formation library\", tick=0, load_ms=49.368",
+      "Project Echelon guide step 8 Design(Edit(Open, 0)) tick=0 admitted=[]",
+      "Project Echelon guide step 9 Design(Edit(Load(TemplateKey { id: TemplateId(2), version: 1 }), 0)) tick=0 admitted=[]",
+      "Project Echelon observed Both IDs restored. The copy has the same slots and all 950 required personnel.",
+      "Project Echelon observed all 10 stages at tick 0 for []",
+      "Project Echelon guided design-reload smoke PASS"
+    ],
+    "native-guide-design-fire": [
+      "Project Echelon guide step 0 Select(UnitId(1061)) tick=164 admitted=[]",
+      "Project Echelon guide step 1 Fire(PolicySet(UnitId(1061), Automatic)) tick=164 admitted=[]",
+      "Project Echelon guide step 2 Design(Target) tick=164 admitted=[]",
+      "Project Echelon guide step 3 Fire(Support) tick=164 admitted=[]",
+      "Project Echelon observed At tick 168 the attack received 6 fire support. U1061 has 19 ammunition remaining.",
+      "Project Echelon observed all 4 stages at tick 168 for []",
+      "Project Echelon guided design-fire smoke PASS"
+    ],
+    "native-guide-design-halt": [
+      "Project Echelon guide step 0 Select(UnitId(1001)) tick=164 admitted=[]",
+      "Project Echelon guide step 1 Design(Halt) tick=164 admitted=[]",
+      "Project Echelon toolbar: Halt clicked; selected inspector unit=Some(UnitId(1001)); inspector focus=Unit; formation=None",
+      "Project Echelon guide step 2 Design(Held) tick=164 admitted=[]",
+      "Project Echelon observed At tick 168 U1001 is still at (0, 2) under manual control. Use Resume plan to release it.",
+      "Project Echelon observed all 3 stages at tick 168 for []",
+      "Project Echelon guided design-halt smoke PASS"
+    ],
+    "native-guide-design-marker": [
+      "Project Echelon guide step 0 Design(Inspect) tick=164 admitted=[]",
+      "Project Echelon observed Battle 1 opened at (1, 2). Switch sides in the inspector to see each roster.",
+      "Project Echelon observed all 1 stages at tick 164 for []",
+      "Project Echelon guided design-marker smoke PASS"
+    ],
+    "native-guide-support-at": [
+      "Project Echelon guide step 0 Select(UnitId(1081)) tick=164 admitted=[]",
+      "Project Echelon guide step 1 Support(Release) tick=164 admitted=[]",
+      "Project Echelon toolbar: Resume plan clicked; selected inspector unit=Some(UnitId(1081)); inspector focus=Unit; formation=None",
+      "Project Echelon guide step 2 Support(Assisted) tick=164 admitted=[]",
+      "Project Echelon observed all 3 stages at tick 168 for []",
+      "Project Echelon guided support-at smoke PASS"
+    ],
+    "native-guide-support-armour": [
+      "Project Echelon guide step 0 Select(UnitId(1001)) tick=160 admitted=[]",
+      "Project Echelon guide step 1 Support(Attack) tick=160 admitted=[]",
+      "Project Echelon guide step 2 Support(Organic) tick=160 admitted=[]",
+      "Project Echelon observed all 3 stages at tick 164 for []",
+      "Project Echelon guided support-armour smoke PASS"
+    ],
+    "native-guide-support-aa": [
+      "Project Echelon guide step 0 Support(Inspect(UnitId(1082))) tick=0 admitted=[]",
+      "Project Echelon guide step 1 Support(Inspect(UnitId(1086))) tick=0 admitted=[]",
+      "Project Echelon observed all 2 stages at tick 0 for []",
+      "Project Echelon guided support-aa smoke PASS"
+    ],
+    "native-guide-support-division": [
+      "Project Echelon guide step 0 Select(UnitId(1080)) tick=0 admitted=[]",
+      "Project Echelon guide step 1 Support(Inspect(UnitId(1081))) tick=0 admitted=[]",
+      "Project Echelon guide step 2 Support(Inspect(UnitId(1083))) tick=0 admitted=[]",
+      "Project Echelon guide step 3 Support(Inspect(UnitId(1061))) tick=0 admitted=[]",
+      "Project Echelon observed all 4 stages at tick 0 for []",
+      "Project Echelon guided support-division smoke PASS"
+    ],
+    "native-guide-support-defence": [
+      "Project Echelon guide step 0 Select(UnitId(1083)) tick=160 admitted=[]",
+      "Project Echelon guide step 1 Support(Prepared) tick=160 admitted=[]",
+      "Project Echelon observed all 2 stages at tick 164 for []",
+      "Project Echelon guided support-defence smoke PASS"
+    ],
+    "native-guide-support-crossing": [
+      "Project Echelon guide step 0 Support(Lead) tick=160 admitted=[]",
+      "Project Echelon guide step 1 Support(Both) tick=172 admitted=[]",
+      "Project Echelon observed all 2 stages at tick 178 for []",
+      "Project Echelon guided support-crossing smoke PASS"
+    ],
+    "native-guide-support-loan": [
+      "Project Echelon guide step 0 Select(UnitId(1085)) tick=0 admitted=[]",
+      "Project Echelon guide step 1 Lend tick=0 admitted=[]",
+      "Project Echelon guide step 2 Return tick=0 admitted=[]",
+      "Project Echelon observed all 3 stages at tick 0 for []",
+      "Project Echelon guided support-loan smoke PASS"
+    ],
+    "native-guide-support-reload": [
+      "Project Echelon guide step 0 Select(UnitId(1081)) tick=164 admitted=[]",
+      "Project Echelon guide step 1 Fire(Save) tick=164 admitted=[]",
+      "Project Echelon saved: name=\"Specialist continuation\", tick=164, bytes=112146, encode_ms=0.367, write_ms=6.180",
+      "Project Echelon guide step 2 Fire(Load) tick=164 admitted=[]",
+      "Project Echelon loaded: name=\"Specialist continuation\", tick=164, load_ms=45.781",
+      "Project Echelon guide step 3 Support(Continued) tick=164 admitted=[]",
+      "Project Echelon observed all 4 stages at tick 168 for []",
+      "Project Echelon guided support-reload smoke PASS"
+    ],
+    "native-guide-support-transport": [
+      "Project Echelon guide step 0 Select(UnitId(1085)) tick=0 admitted=[]",
+      "Project Echelon guide step 1 Journey(Mode) tick=0 admitted=[]",
+      "Project Echelon toolbar: Redeploy clicked; selected inspector unit=Some(UnitId(1085)); inspector focus=Unit; formation=None",
+      "Project Echelon guide step 2 Journey(Send(MicroHexCoord { q: -7, r: 6 })) tick=0 admitted=[]",
+      "Project Echelon guide step 3 Journey(Moving) tick=0 admitted=[(UnitId(1085), MicroHexCoord { q: -7, r: 6 })]",
+      "Project Echelon guide step 4 Journey(Assembled) tick=25 admitted=[(UnitId(1085), MicroHexCoord { q: -7, r: 6 })]",
+      "Project Echelon guide step 5 Support(Deployed) tick=75 admitted=[(UnitId(1085), MicroHexCoord { q: -7, r: 6 })]",
+      "Project Echelon observed all 6 stages at tick 80 for [(UnitId(1085), MicroHexCoord { q: -7, r: 6 })]",
+      "Project Echelon guided support-transport smoke PASS"
+    ],
+    "native-guide-fire-reserve": [
+      "Project Echelon guide step 0 Select(UnitId(1071)) tick=0 admitted=[]",
+      "Project Echelon guide step 1 Lend tick=0 admitted=[]",
+      "Project Echelon guide step 2 Return tick=0 admitted=[]",
+      "Project Echelon observed all 3 stages at tick 0 for []",
+      "Project Echelon guided fire-reserve smoke PASS"
+    ],
+    "native-guide-fire-organisation": [
+      "Project Echelon guide step 0 Select(UnitId(1061)) tick=0 admitted=[]",
+      "Project Echelon guide step 1 Fire(PolicySet(UnitId(1061), HoldFire)) tick=0 admitted=[]",
+      "Project Echelon guide step 2 Fire(PolicySet(UnitId(1061), Automatic)) tick=0 admitted=[]",
+      "Project Echelon observed all 3 stages at tick 0 for []",
+      "Project Echelon guided fire-organisation smoke PASS"
+    ],
+    "native-guide-fire-compare": [
+      "Project Echelon guide step 0 Select(UnitId(1061)) tick=164 admitted=[]",
+      "Project Echelon guide step 1 Fire(PolicySet(UnitId(1061), Priority)) tick=164 admitted=[]",
+      "Project Echelon guide step 2 Fire(Support) tick=164 admitted=[]",
+      "Project Echelon observed all 3 stages at tick 168 for []",
+      "Project Echelon guided fire-compare smoke PASS"
+    ],
+    "native-guide-fire-classes": [
+      "Project Echelon guide step 0 Select(UnitId(1061)) tick=0 admitted=[]",
+      "Project Echelon guide step 1 Select(UnitId(1064)) tick=0 admitted=[]",
+      "Project Echelon guide step 2 Select(UnitId(1071)) tick=0 admitted=[]",
+      "Project Echelon guide step 3 Select(UnitId(1072)) tick=0 admitted=[]",
+      "Project Echelon guide step 4 Fire(PolicySet(UnitId(1072), Defensive)) tick=0 admitted=[]",
+      "Project Echelon observed all 5 stages at tick 0 for []",
+      "Project Echelon guided fire-classes smoke PASS"
+    ],
+    "native-guide-fire-range": [
+      "Project Echelon guide step 0 Select(UnitId(1062)) tick=0 admitted=[]",
+      "Project Echelon guide step 1 Select(UnitId(1061)) tick=0 admitted=[]",
+      "Project Echelon guide step 2 Fire(PolicySet(UnitId(1061), Preparation)) tick=0 admitted=[]",
+      "Project Echelon observed all 3 stages at tick 0 for []",
+      "Project Echelon guided fire-range smoke PASS"
+    ],
+    "native-guide-fire-regiment": [
+      "Project Echelon guide step 0 Select(UnitId(1060)) tick=0 admitted=[]",
+      "Project Echelon guide step 1 Select(UnitId(1064)) tick=0 admitted=[]",
+      "Project Echelon guide step 2 Fire(PolicySet(UnitId(1064), Preparation)) tick=0 admitted=[]",
+      "Project Echelon observed all 3 stages at tick 0 for []",
+      "Project Echelon guided fire-regiment smoke PASS"
+    ],
+    "native-guide-fire-ammo": [
+      "Project Echelon guide step 0 Select(UnitId(1061)) tick=164 admitted=[]",
+      "Project Echelon guide step 1 Fire(Empty) tick=164 admitted=[]",
+      "Project Echelon observed all 2 stages at tick 168 for []",
+      "Project Echelon guided fire-ammo smoke PASS"
+    ],
+    "native-guide-fire-heavy": [
+      "Project Echelon guide step 0 Select(UnitId(1071)) tick=0 admitted=[]",
+      "Project Echelon guide step 1 Journey(Mode) tick=0 admitted=[]",
+      "Project Echelon toolbar: Redeploy clicked; selected inspector unit=Some(UnitId(1071)); inspector focus=Unit; formation=None",
+      "Project Echelon guide step 2 Journey(Send(MicroHexCoord { q: -7, r: 6 })) tick=0 admitted=[]",
+      "Project Echelon guide step 3 Journey(Moving) tick=0 admitted=[(UnitId(1071), MicroHexCoord { q: -7, r: 6 })]",
+      "Project Echelon guide step 4 Journey(Assembled) tick=13 admitted=[(UnitId(1071), MicroHexCoord { q: -7, r: 6 })]",
+      "Project Echelon guide step 5 Fire(Deployed) tick=46 admitted=[(UnitId(1071), MicroHexCoord { q: -7, r: 6 })]",
+      "Project Echelon observed all 6 stages at tick 54 for [(UnitId(1071), MicroHexCoord { q: -7, r: 6 })]",
+      "Project Echelon guided fire-heavy smoke PASS"
+    ],
+    "native-guide-fire-ai": [
+      "Project Echelon guide step 0 Fire(Allocated) tick=0 admitted=[]",
+      "Project Echelon observed all 1 stages at tick 4 for []",
+      "Project Echelon guided fire-ai smoke PASS"
+    ],
+    "native-guide-fire-reload": [
+      "Project Echelon guide step 0 Select(UnitId(1061)) tick=164 admitted=[]",
+      "Project Echelon guide step 1 Fire(Save) tick=164 admitted=[]",
+      "Project Echelon saved: name=\"Artillery continuation\", tick=164, bytes=103398, encode_ms=0.368, write_ms=6.347",
+      "Project Echelon guide step 2 Fire(Load) tick=164 admitted=[]",
+      "Project Echelon loaded: name=\"Artillery continuation\", tick=164, load_ms=43.907",
+      "Project Echelon guide step 3 Fire(Continued) tick=164 admitted=[]",
+      "Project Echelon observed all 4 stages at tick 168 for []",
+      "Project Echelon guided fire-reload smoke PASS"
+    ],
+    "native-guide-roles-division": [
+      "Project Echelon guide step 0 Order(FormationId(110), MicroHexCoord { q: -7, r: 8 }) tick=0 admitted=[]",
+      "Project Echelon guide step 1 Role(Column) tick=0 admitted=[]",
+      "Project Echelon observed all 2 stages at tick 222 for []",
+      "Project Echelon guided roles-division smoke PASS"
+    ],
+    "native-guide-roles-loan": [
+      "Project Echelon guide step 0 Select(UnitId(1020)) tick=0 admitted=[]",
+      "Project Echelon guide step 1 Lend tick=0 admitted=[]",
+      "Project Echelon guide step 2 Return tick=0 admitted=[]",
+      "Project Echelon observed all 3 stages at tick 0 for []",
+      "Project Echelon guided roles-loan smoke PASS"
+    ],
+    "native-guide-roles-transfer": [
+      "Project Echelon guide step 0 Role(Transfer) tick=0 admitted=[]",
+      "Project Echelon observed all 1 stages at tick 0 for []",
+      "Project Echelon guided roles-transfer smoke PASS"
+    ],
+    "native-guide-roles-transport": [
+      "Project Echelon guide step 0 Journey(Mode) tick=0 admitted=[]",
+      "Project Echelon toolbar: Redeploy clicked; selected inspector unit=None; inspector focus=Formation; formation=Some(FormationId(110))",
+      "Project Echelon guide step 1 Journey(Send(MicroHexCoord { q: -7, r: 6 })) tick=0 admitted=[]",
+      "Project Echelon guide step 2 Journey(Moving) tick=0 admitted=[(UnitId(1001), MicroHexCoord { q: -7, r: 3 }), (UnitId(1002), MicroHexCoord { q: -6, r: 5 }), (UnitId(1003), MicroHexCoord { q: -6, r: 4 }), (UnitId(1004), MicroHexCoord { q: -7, r: 8 }), (UnitId(1005), MicroHexCoord { q: -7, r: 7 }), (UnitId(1006), MicroHexCoord { q: -8, r: 8 }), (UnitId(1007), MicroHexCoord { q: -5, r: 4 }), (UnitId(1008), MicroHexCoord { q: -5, r: 6 }), (UnitId(1009), MicroHexCoord { q: -4, r: 5 }), (UnitId(1090), MicroHexCoord { q: -7, r: 6 })]",
+      "Project Echelon guide step 3 Journey(Assembled) tick=5 admitted=[(UnitId(1001), MicroHexCoord { q: -7, r: 3 }), (UnitId(1002), MicroHexCoord { q: -6, r: 5 }), (UnitId(1003), MicroHexCoord { q: -6, r: 4 }), (UnitId(1004), MicroHexCoord { q: -7, r: 8 }), (UnitId(1005), MicroHexCoord { q: -7, r: 7 }), (UnitId(1006), MicroHexCoord { q: -8, r: 8 }), (UnitId(1007), MicroHexCoord { q: -5, r: 4 }), (UnitId(1008), MicroHexCoord { q: -5, r: 6 }), (UnitId(1009), MicroHexCoord { q: -4, r: 5 }), (UnitId(1090), MicroHexCoord { q: -7, r: 6 })]",
+      "Project Echelon observed all 4 stages at tick 70 for [(UnitId(1001), MicroHexCoord { q: -7, r: 3 }), (UnitId(1002), MicroHexCoord { q: -6, r: 5 }), (UnitId(1003), MicroHexCoord { q: -6, r: 4 }), (UnitId(1004), MicroHexCoord { q: -7, r: 8 }), (UnitId(1005), MicroHexCoord { q: -7, r: 7 }), (UnitId(1006), MicroHexCoord { q: -8, r: 8 }), (UnitId(1007), MicroHexCoord { q: -5, r: 4 }), (UnitId(1008), MicroHexCoord { q: -5, r: 6 }), (UnitId(1009), MicroHexCoord { q: -4, r: 5 }), (UnitId(1090), MicroHexCoord { q: -7, r: 6 })]",
+      "Project Echelon guided roles-transport smoke PASS"
+    ],
+    "native-guide-roles-mobility": [
+      "Project Echelon guide step 0 Select(UnitId(1002)) tick=80 admitted=[]",
+      "Project Echelon guide step 1 Role(Race(UnitId(1002))) tick=80 admitted=[]",
+      "Project Echelon guide step 2 Role(Lead(UnitId(1002))) tick=80 admitted=[]",
+      "Project Echelon guide step 3 Role(Both(UnitId(1002))) tick=100 admitted=[]",
+      "Project Echelon observed all 4 stages at tick 110 for []",
+      "Project Echelon guided roles-mobility smoke PASS"
+    ],
+    "native-guide-roles-terrain": [
+      "Project Echelon guide step 0 Select(UnitId(1003)) tick=0 admitted=[]",
+      "Project Echelon guide step 1 Role(Race(UnitId(1003))) tick=0 admitted=[]",
+      "Project Echelon guide step 2 Role(Lead(UnitId(1003))) tick=0 admitted=[]",
+      "Project Echelon guide step 3 Role(Both(UnitId(1003))) tick=29 admitted=[]",
+      "Project Echelon observed all 4 stages at tick 64 for []",
+      "Project Echelon guided roles-terrain smoke PASS"
+    ],
+    "native-guide-roles-recon": [
+      "Project Echelon guide step 0 Role(Report) tick=52 admitted=[]",
+      "Project Echelon observed all 1 stages at tick 53 for []",
+      "Project Echelon guided roles-recon smoke PASS"
+    ],
+    "native-guide-roles-armour": [
+      "Project Echelon guide step 0 Select(UnitId(1004)) tick=80 admitted=[]",
+      "Project Echelon guide step 1 Role(Engage) tick=80 admitted=[]",
+      "Project Echelon guide step 2 Role(Secure) tick=80 admitted=[]",
+      "Project Echelon observed all 3 stages at tick 152 for []",
+      "Project Echelon guided roles-armour smoke PASS"
+    ],
+    "native-guide-redeploy-compare": [
+      "Project Echelon guide step 0 Select(UnitId(1002)) tick=0 admitted=[]",
+      "Project Echelon guide step 1 Journey(Mode) tick=0 admitted=[]",
+      "Project Echelon toolbar: Redeploy clicked; selected inspector unit=Some(UnitId(1002)); inspector focus=Unit; formation=None",
+      "Project Echelon guide step 2 Journey(Send(MicroHexCoord { q: -7, r: 6 })) tick=0 admitted=[]",
+      "Project Echelon guide step 3 Journey(Moving) tick=0 admitted=[(UnitId(1002), MicroHexCoord { q: -7, r: 6 })]",
+      "Project Echelon guide step 4 Journey(Faster) tick=9 admitted=[(UnitId(1002), MicroHexCoord { q: -7, r: 6 })]",
+      "Project Echelon guide step 5 Journey(Both) tick=44 admitted=[(UnitId(1002), MicroHexCoord { q: -7, r: 6 })]",
+      "Project Echelon observed all 6 stages at tick 108 for [(UnitId(1002), MicroHexCoord { q: -7, r: 6 })]",
+      "Project Echelon guided redeploy-compare smoke PASS"
+    ],
+    "native-guide-redeploy-division": [
+      "Project Echelon guide step 0 Journey(Mode) tick=0 admitted=[]",
+      "Project Echelon toolbar: Redeploy clicked; selected inspector unit=None; inspector focus=Formation; formation=Some(FormationId(110))",
+      "Project Echelon guide step 1 Journey(Send(MicroHexCoord { q: -7, r: 6 })) tick=0 admitted=[]",
+      "Project Echelon guide step 2 Journey(Moving) tick=0 admitted=[(UnitId(1001), MicroHexCoord { q: -7, r: 3 }), (UnitId(1002), MicroHexCoord { q: -7, r: 4 }), (UnitId(1003), MicroHexCoord { q: -6, r: 3 }), (UnitId(1004), MicroHexCoord { q: -7, r: 8 }), (UnitId(1005), MicroHexCoord { q: -7, r: 7 }), (UnitId(1006), MicroHexCoord { q: -8, r: 8 }), (UnitId(1007), MicroHexCoord { q: -5, r: 6 }), (UnitId(1008), MicroHexCoord { q: -5, r: 4 }), (UnitId(1009), MicroHexCoord { q: -4, r: 5 }), (UnitId(1090), MicroHexCoord { q: -7, r: 6 })]",
+      "Project Echelon guide step 3 Journey(Assembled) tick=7 admitted=[(UnitId(1001), MicroHexCoord { q: -7, r: 3 }), (UnitId(1002), MicroHexCoord { q: -7, r: 4 }), (UnitId(1003), MicroHexCoord { q: -6, r: 3 }), (UnitId(1004), MicroHexCoord { q: -7, r: 8 }), (UnitId(1005), MicroHexCoord { q: -7, r: 7 }), (UnitId(1006), MicroHexCoord { q: -8, r: 8 }), (UnitId(1007), MicroHexCoord { q: -5, r: 6 }), (UnitId(1008), MicroHexCoord { q: -5, r: 4 }), (UnitId(1009), MicroHexCoord { q: -4, r: 5 }), (UnitId(1090), MicroHexCoord { q: -7, r: 6 })]",
+      "Project Echelon observed all 4 stages at tick 55 for [(UnitId(1001), MicroHexCoord { q: -7, r: 3 }), (UnitId(1002), MicroHexCoord { q: -7, r: 4 }), (UnitId(1003), MicroHexCoord { q: -6, r: 3 }), (UnitId(1004), MicroHexCoord { q: -7, r: 8 }), (UnitId(1005), MicroHexCoord { q: -7, r: 7 }), (UnitId(1006), MicroHexCoord { q: -8, r: 8 }), (UnitId(1007), MicroHexCoord { q: -5, r: 6 }), (UnitId(1008), MicroHexCoord { q: -5, r: 4 }), (UnitId(1009), MicroHexCoord { q: -4, r: 5 }), (UnitId(1090), MicroHexCoord { q: -7, r: 6 })]",
+      "Project Echelon guided redeploy-division smoke PASS"
+    ],
+    "native-guide-redeploy-army": [
+      "Project Echelon guide step 0 Journey(Mode) tick=0 admitted=[]",
+      "Project Echelon toolbar: Redeploy clicked; selected inspector unit=None; inspector focus=Formation; formation=Some(FormationId(20049))",
+      "Project Echelon guide step 1 Journey(Send(MicroHexCoord { q: -7, r: 6 })) tick=0 admitted=[]",
+      "Project Echelon guide step 2 Journey(Moving) tick=0 admitted=[(UnitId(1001), MicroHexCoord { q: -4, r: 1 }), (UnitId(1002), MicroHexCoord { q: -5, r: 2 }), (UnitId(1003), MicroHexCoord { q: -3, r: 1 }), (UnitId(1004), MicroHexCoord { q: -3, r: 5 }), (UnitId(1005), MicroHexCoord { q: -2, r: 4 }), (UnitId(1006), MicroHexCoord { q: -3, r: 4 }), (UnitId(1007), MicroHexCoord { q: -1, r: 3 }), (UnitId(1008), MicroHexCoord { q: -1, r: 2 }), (UnitId(1009), MicroHexCoord { q: -1, r: 1 }), (UnitId(1010), MicroHexCoord { q: -5, r: 8 }), (UnitId(1011), MicroHexCoord { q: -6, r: 8 }), (UnitId(1012), MicroHexCoord { q: -7, r: 10 }), (UnitId(1013), MicroHexCoord { q: -9, r: 6 }), (UnitId(1014), MicroHexCoord { q: -9, r: 7 }), (UnitId(1015), MicroHexCoord { q: -8, r: 8 }), (UnitId(1016), MicroHexCoord { q: -9, r: 9 }), (UnitId(1020), MicroHexCoord { q: -8, r: 1 }), (UnitId(1021), MicroHexCoord { q: -9, r: 2 }), (UnitId(1022), MicroHexCoord { q: -10, r: 3 }), (UnitId(1023), MicroHexCoord { q: -12, r: 6 }), (UnitId(1024), MicroHexCoord { q: -13, r: 7 }), (UnitId(1025), MicroHexCoord { q: -13, r: 8 }), (UnitId(1026), MicroHexCoord { q: -12, r: 7 }), (UnitId(1027), MicroHexCoord { q: -10, r: 7 }), (UnitId(1028), MicroHexCoord { q: -12, r: 8 }), (UnitId(1090), MicroHexCoord { q: -5, r: 3 }), (UnitId(1190), MicroHexCoord { q: -6, r: 9 }), (UnitId(1290), MicroHexCoord { q: -10, r: 9 }), (UnitId(1490), MicroHexCoord { q: -13, r: 6 }), (UnitId(2591), MicroHexCoord { q: -7, r: 6 }), (UnitId(2592), MicroHexCoord { q: -10, r: 5 }), (UnitId(2593), MicroHexCoord { q: -5, r: 6 })]",
+      "Project Echelon guide step 3 Journey(Assembled) tick=6 admitted=[(UnitId(1001), MicroHexCoord { q: -4, r: 1 }), (UnitId(1002), MicroHexCoord { q: -5, r: 2 }), (UnitId(1003), MicroHexCoord { q: -3, r: 1 }), (UnitId(1004), MicroHexCoord { q: -3, r: 5 }), (UnitId(1005), MicroHexCoord { q: -2, r: 4 }), (UnitId(1006), MicroHexCoord { q: -3, r: 4 }), (UnitId(1007), MicroHexCoord { q: -1, r: 3 }), (UnitId(1008), MicroHexCoord { q: -1, r: 2 }), (UnitId(1009), MicroHexCoord { q: -1, r: 1 }), (UnitId(1010), MicroHexCoord { q: -5, r: 8 }), (UnitId(1011), MicroHexCoord { q: -6, r: 8 }), (UnitId(1012), MicroHexCoord { q: -7, r: 10 }), (UnitId(1013), MicroHexCoord { q: -9, r: 6 }), (UnitId(1014), MicroHexCoord { q: -9, r: 7 }), (UnitId(1015), MicroHexCoord { q: -8, r: 8 }), (UnitId(1016), MicroHexCoord { q: -9, r: 9 }), (UnitId(1020), MicroHexCoord { q: -8, r: 1 }), (UnitId(1021), MicroHexCoord { q: -9, r: 2 }), (UnitId(1022), MicroHexCoord { q: -10, r: 3 }), (UnitId(1023), MicroHexCoord { q: -12, r: 6 }), (UnitId(1024), MicroHexCoord { q: -13, r: 7 }), (UnitId(1025), MicroHexCoord { q: -13, r: 8 }), (UnitId(1026), MicroHexCoord { q: -12, r: 7 }), (UnitId(1027), MicroHexCoord { q: -10, r: 7 }), (UnitId(1028), MicroHexCoord { q: -12, r: 8 }), (UnitId(1090), MicroHexCoord { q: -5, r: 3 }), (UnitId(1190), MicroHexCoord { q: -6, r: 9 }), (UnitId(1290), MicroHexCoord { q: -10, r: 9 }), (UnitId(1490), MicroHexCoord { q: -13, r: 6 }), (UnitId(2591), MicroHexCoord { q: -7, r: 6 }), (UnitId(2592), MicroHexCoord { q: -10, r: 5 }), (UnitId(2593), MicroHexCoord { q: -5, r: 6 })]",
+      "Project Echelon observed all 4 stages at tick 60 for [(UnitId(1001), MicroHexCoord { q: -4, r: 1 }), (UnitId(1002), MicroHexCoord { q: -5, r: 2 }), (UnitId(1003), MicroHexCoord { q: -3, r: 1 }), (UnitId(1004), MicroHexCoord { q: -3, r: 5 }), (UnitId(1005), MicroHexCoord { q: -2, r: 4 }), (UnitId(1006), MicroHexCoord { q: -3, r: 4 }), (UnitId(1007), MicroHexCoord { q: -1, r: 3 }), (UnitId(1008), MicroHexCoord { q: -1, r: 2 }), (UnitId(1009), MicroHexCoord { q: -1, r: 1 }), (UnitId(1010), MicroHexCoord { q: -5, r: 8 }), (UnitId(1011), MicroHexCoord { q: -6, r: 8 }), (UnitId(1012), MicroHexCoord { q: -7, r: 10 }), (UnitId(1013), MicroHexCoord { q: -9, r: 6 }), (UnitId(1014), MicroHexCoord { q: -9, r: 7 }), (UnitId(1015), MicroHexCoord { q: -8, r: 8 }), (UnitId(1016), MicroHexCoord { q: -9, r: 9 }), (UnitId(1020), MicroHexCoord { q: -8, r: 1 }), (UnitId(1021), MicroHexCoord { q: -9, r: 2 }), (UnitId(1022), MicroHexCoord { q: -10, r: 3 }), (UnitId(1023), MicroHexCoord { q: -12, r: 6 }), (UnitId(1024), MicroHexCoord { q: -13, r: 7 }), (UnitId(1025), MicroHexCoord { q: -13, r: 8 }), (UnitId(1026), MicroHexCoord { q: -12, r: 7 }), (UnitId(1027), MicroHexCoord { q: -10, r: 7 }), (UnitId(1028), MicroHexCoord { q: -12, r: 8 }), (UnitId(1090), MicroHexCoord { q: -5, r: 3 }), (UnitId(1190), MicroHexCoord { q: -6, r: 9 }), (UnitId(1290), MicroHexCoord { q: -10, r: 9 }), (UnitId(1490), MicroHexCoord { q: -13, r: 6 }), (UnitId(2591), MicroHexCoord { q: -7, r: 6 }), (UnitId(2592), MicroHexCoord { q: -10, r: 5 }), (UnitId(2593), MicroHexCoord { q: -5, r: 6 })]",
+      "Project Echelon guided redeploy-army smoke PASS"
+    ],
+    "native-guide-redeploy-front": [
+      "Project Echelon guide step 0 Journey(Mode) tick=600 admitted=[]",
+      "Project Echelon toolbar: Redeploy clicked; selected inspector unit=None; inspector focus=Formation; formation=Some(FormationId(140))",
+      "Project Echelon guide step 1 Journey(Send(MicroHexCoord { q: -7, r: 6 })) tick=600 admitted=[]",
+      "Project Echelon guide step 2 Journey(Moving) tick=600 admitted=[(UnitId(1040), MicroHexCoord { q: -5, r: 6 }), (UnitId(1041), MicroHexCoord { q: -4, r: 5 }), (UnitId(1042), MicroHexCoord { q: -6, r: 7 }), (UnitId(1043), MicroHexCoord { q: -8, r: 7 }), (UnitId(1044), MicroHexCoord { q: -9, r: 8 }), (UnitId(1045), MicroHexCoord { q: -9, r: 7 }), (UnitId(1046), MicroHexCoord { q: -5, r: 4 }), (UnitId(1047), MicroHexCoord { q: -4, r: 3 }), (UnitId(1048), MicroHexCoord { q: -5, r: 3 }), (UnitId(1590), MicroHexCoord { q: -7, r: 6 })]",
+      "Project Echelon guide step 3 Journey(HeldLine) tick=606 admitted=[(UnitId(1040), MicroHexCoord { q: -5, r: 6 }), (UnitId(1041), MicroHexCoord { q: -4, r: 5 }), (UnitId(1042), MicroHexCoord { q: -6, r: 7 }), (UnitId(1043), MicroHexCoord { q: -8, r: 7 }), (UnitId(1044), MicroHexCoord { q: -9, r: 8 }), (UnitId(1045), MicroHexCoord { q: -9, r: 7 }), (UnitId(1046), MicroHexCoord { q: -5, r: 4 }), (UnitId(1047), MicroHexCoord { q: -4, r: 3 }), (UnitId(1048), MicroHexCoord { q: -5, r: 3 }), (UnitId(1590), MicroHexCoord { q: -7, r: 6 })]",
+      "Project Echelon observed all 4 stages at tick 646 for [(UnitId(1040), MicroHexCoord { q: -5, r: 6 }), (UnitId(1041), MicroHexCoord { q: -4, r: 5 }), (UnitId(1042), MicroHexCoord { q: -6, r: 7 }), (UnitId(1043), MicroHexCoord { q: -8, r: 7 }), (UnitId(1044), MicroHexCoord { q: -9, r: 8 }), (UnitId(1045), MicroHexCoord { q: -9, r: 7 }), (UnitId(1046), MicroHexCoord { q: -5, r: 4 }), (UnitId(1047), MicroHexCoord { q: -4, r: 3 }), (UnitId(1048), MicroHexCoord { q: -5, r: 3 }), (UnitId(1590), MicroHexCoord { q: -7, r: 6 })]",
+      "Project Echelon guided redeploy-front smoke PASS"
+    ],
+    "native-guide-redeploy-redirect": [
+      "Project Echelon guide step 0 Journey(Mode) tick=0 admitted=[]",
+      "Project Echelon toolbar: Redeploy clicked; selected inspector unit=None; inspector focus=Formation; formation=Some(FormationId(110))",
+      "Project Echelon guide step 1 Journey(Send(MicroHexCoord { q: -7, r: 6 })) tick=0 admitted=[]",
+      "Project Echelon guide step 2 Journey(Moving) tick=0 admitted=[(UnitId(1001), MicroHexCoord { q: -7, r: 3 }), (UnitId(1002), MicroHexCoord { q: -7, r: 4 }), (UnitId(1003), MicroHexCoord { q: -6, r: 3 }), (UnitId(1004), MicroHexCoord { q: -7, r: 8 }), (UnitId(1005), MicroHexCoord { q: -7, r: 7 }), (UnitId(1006), MicroHexCoord { q: -8, r: 8 }), (UnitId(1007), MicroHexCoord { q: -5, r: 6 }), (UnitId(1008), MicroHexCoord { q: -5, r: 4 }), (UnitId(1009), MicroHexCoord { q: -4, r: 5 }), (UnitId(1090), MicroHexCoord { q: -7, r: 6 })]",
+      "Project Echelon guide step 3 Journey(Redirect) tick=9 admitted=[(UnitId(1001), MicroHexCoord { q: -7, r: 3 }), (UnitId(1002), MicroHexCoord { q: -7, r: 4 }), (UnitId(1003), MicroHexCoord { q: -6, r: 3 }), (UnitId(1004), MicroHexCoord { q: -7, r: 8 }), (UnitId(1005), MicroHexCoord { q: -7, r: 7 }), (UnitId(1006), MicroHexCoord { q: -8, r: 8 }), (UnitId(1007), MicroHexCoord { q: -5, r: 6 }), (UnitId(1008), MicroHexCoord { q: -5, r: 4 }), (UnitId(1009), MicroHexCoord { q: -4, r: 5 }), (UnitId(1090), MicroHexCoord { q: -7, r: 6 })]",
+      "Project Echelon guide step 4 Journey(Assembled) tick=9 admitted=[(UnitId(1001), MicroHexCoord { q: -5, r: -9 }), (UnitId(1002), MicroHexCoord { q: -4, r: -9 }), (UnitId(1003), MicroHexCoord { q: -4, r: -10 }), (UnitId(1004), MicroHexCoord { q: -7, r: -7 }), (UnitId(1005), MicroHexCoord { q: -7, r: -6 }), (UnitId(1006), MicroHexCoord { q: -6, r: -8 }), (UnitId(1007), MicroHexCoord { q: -3, r: -7 }), (UnitId(1008), MicroHexCoord { q: -2, r: -7 }), (UnitId(1009), MicroHexCoord { q: -2, r: -8 }), (UnitId(1090), MicroHexCoord { q: -5, r: -7 })]",
+      "Project Echelon observed all 5 stages at tick 60 for [(UnitId(1001), MicroHexCoord { q: -5, r: -9 }), (UnitId(1002), MicroHexCoord { q: -4, r: -9 }), (UnitId(1003), MicroHexCoord { q: -4, r: -10 }), (UnitId(1004), MicroHexCoord { q: -7, r: -7 }), (UnitId(1005), MicroHexCoord { q: -7, r: -6 }), (UnitId(1006), MicroHexCoord { q: -6, r: -8 }), (UnitId(1007), MicroHexCoord { q: -3, r: -7 }), (UnitId(1008), MicroHexCoord { q: -2, r: -7 }), (UnitId(1009), MicroHexCoord { q: -2, r: -8 }), (UnitId(1090), MicroHexCoord { q: -5, r: -7 })]",
+      "Project Echelon guided redeploy-redirect smoke PASS"
+    ],
+    "native-guide-redeploy-recover": [
+      "Project Echelon guide step 0 Select(UnitId(1002)) tick=0 admitted=[]",
+      "Project Echelon guide step 1 Journey(Mode) tick=0 admitted=[]",
+      "Project Echelon toolbar: Redeploy clicked; selected inspector unit=Some(UnitId(1002)); inspector focus=Unit; formation=None",
+      "Project Echelon guide step 2 Journey(Send(MicroHexCoord { q: -7, r: 6 })) tick=0 admitted=[]",
+      "Project Echelon guide step 3 Journey(Moving) tick=0 admitted=[(UnitId(1002), MicroHexCoord { q: -7, r: 6 })]",
+      "Project Echelon guide step 4 Journey(Assembled) tick=9 admitted=[(UnitId(1002), MicroHexCoord { q: -7, r: 6 })]",
+      "Project Echelon guide step 5 Journey(Recovered) tick=44 admitted=[(UnitId(1002), MicroHexCoord { q: -7, r: 6 })]",
+      "Project Echelon observed all 6 stages at tick 48 for [(UnitId(1002), MicroHexCoord { q: -7, r: 6 })]",
+      "Project Echelon guided redeploy-recover smoke PASS"
+    ],
+    "native-guide-redeploy-interrupt": [
+      "Project Echelon guide step 0 Select(UnitId(1002)) tick=0 admitted=[]",
+      "Project Echelon guide step 1 Journey(Mode) tick=0 admitted=[]",
+      "Project Echelon toolbar: Redeploy clicked; selected inspector unit=Some(UnitId(1002)); inspector focus=Unit; formation=None",
+      "Project Echelon guide step 2 Journey(Send(MicroHexCoord { q: 0, r: 2 })) tick=0 admitted=[]",
+      "Project Echelon guide step 3 Journey(Moving) tick=0 admitted=[(UnitId(1002), MicroHexCoord { q: 0, r: 2 })]",
+      "Project Echelon guide step 4 Journey(Stopped) tick=6 admitted=[(UnitId(1002), MicroHexCoord { q: 0, r: 2 })]",
+      "Project Echelon observed all 5 stages at tick 35 for [(UnitId(1002), MicroHexCoord { q: 0, r: 2 })]",
+      "Project Echelon guided redeploy-interrupt smoke PASS"
+    ],
+    "native-guide-redeploy-group": [
+      "Project Echelon guide step 0 Journey(Mode) tick=0 admitted=[]",
+      "Project Echelon toolbar: Redeploy clicked; selected inspector unit=None; inspector focus=Formation; formation=Some(FormationId(110))",
+      "Project Echelon guide step 1 Journey(Send(MicroHexCoord { q: -7, r: 6 })) tick=0 admitted=[]",
+      "Project Echelon guide step 2 Journey(Moving) tick=0 admitted=[(UnitId(1001), MicroHexCoord { q: -7, r: 3 }), (UnitId(1002), MicroHexCoord { q: -7, r: 4 }), (UnitId(1003), MicroHexCoord { q: -6, r: 3 }), (UnitId(1004), MicroHexCoord { q: -7, r: 8 }), (UnitId(1005), MicroHexCoord { q: -7, r: 7 }), (UnitId(1006), MicroHexCoord { q: -8, r: 8 }), (UnitId(1007), MicroHexCoord { q: -5, r: 6 }), (UnitId(1008), MicroHexCoord { q: -5, r: 5 }), (UnitId(1009), MicroHexCoord { q: -4, r: 5 }), (UnitId(1020), MicroHexCoord { q: -7, r: 5 }), (UnitId(1090), MicroHexCoord { q: -7, r: 6 })]",
+      "Project Echelon guide step 3 Journey(LoanArrived) tick=7 admitted=[(UnitId(1001), MicroHexCoord { q: -7, r: 3 }), (UnitId(1002), MicroHexCoord { q: -7, r: 4 }), (UnitId(1003), MicroHexCoord { q: -6, r: 3 }), (UnitId(1004), MicroHexCoord { q: -7, r: 8 }), (UnitId(1005), MicroHexCoord { q: -7, r: 7 }), (UnitId(1006), MicroHexCoord { q: -8, r: 8 }), (UnitId(1007), MicroHexCoord { q: -5, r: 6 }), (UnitId(1008), MicroHexCoord { q: -5, r: 5 }), (UnitId(1009), MicroHexCoord { q: -4, r: 5 }), (UnitId(1020), MicroHexCoord { q: -7, r: 5 }), (UnitId(1090), MicroHexCoord { q: -7, r: 6 })]",
+      "Project Echelon observed all 4 stages at tick 51 for [(UnitId(1001), MicroHexCoord { q: -7, r: 3 }), (UnitId(1002), MicroHexCoord { q: -7, r: 4 }), (UnitId(1003), MicroHexCoord { q: -6, r: 3 }), (UnitId(1004), MicroHexCoord { q: -7, r: 8 }), (UnitId(1005), MicroHexCoord { q: -7, r: 7 }), (UnitId(1006), MicroHexCoord { q: -8, r: 8 }), (UnitId(1007), MicroHexCoord { q: -5, r: 6 }), (UnitId(1008), MicroHexCoord { q: -5, r: 5 }), (UnitId(1009), MicroHexCoord { q: -4, r: 5 }), (UnitId(1020), MicroHexCoord { q: -7, r: 5 }), (UnitId(1090), MicroHexCoord { q: -7, r: 6 })]",
+      "Project Echelon guided redeploy-group smoke PASS"
+    ],
+    "native-guide-v12-loan": [
+      "Project Echelon guided 10 Regiment recipients=[UnitId(1020), UnitId(1021), UnitId(1022), UnitId(1023), UnitId(1024), UnitId(1025), UnitId(1026), UnitId(1027), UnitId(1028), UnitId(1490)]",
+      "Project Echelon guided 11 Division recipients=[UnitId(1020), UnitId(1021), UnitId(1022), UnitId(1023), UnitId(1024), UnitId(1025), UnitId(1026), UnitId(1027), UnitId(1028), UnitId(1490)]",
+      "Project Echelon guided 12 Corps recipients=[UnitId(1020), UnitId(1021), UnitId(1022), UnitId(1023), UnitId(1024), UnitId(1025), UnitId(1026), UnitId(1027), UnitId(1028), UnitId(1490)]",
+      "Project Echelon guided 13 Regional recipients=[UnitId(1020), UnitId(1021), UnitId(1022), UnitId(1023), UnitId(1024), UnitId(1025), UnitId(1026), UnitId(1027), UnitId(1028), UnitId(1490)]",
+      "Project Echelon guided 14 Corps recipients=[UnitId(1020), UnitId(1021), UnitId(1022), UnitId(1023), UnitId(1024), UnitId(1025), UnitId(1026), UnitId(1027), UnitId(1028), UnitId(1490)]",
+      "Project Echelon guided 15 Division recipients=[UnitId(1020), UnitId(1021), UnitId(1022), UnitId(1023), UnitId(1024), UnitId(1025), UnitId(1026), UnitId(1027), UnitId(1028), UnitId(1490)]",
+      "Project Echelon guided 16 Regiment recipients=[UnitId(1020), UnitId(1021), UnitId(1022), UnitId(1023), UnitId(1024), UnitId(1025), UnitId(1026), UnitId(1027), UnitId(1028), UnitId(1490)]",
+      "Project Echelon guided 17 Tactical recipients=[UnitId(1020), UnitId(1021), UnitId(1022), UnitId(1023), UnitId(1024), UnitId(1025), UnitId(1026), UnitId(1027), UnitId(1028), UnitId(1490)]",
+      "Project Echelon toolbar: Parent clicked; selected inspector unit=Some(UnitId(1090)); inspector focus=Unit; formation=None",
+      "Project Echelon guided Auto, stack and Parent smoke PASS"
+    ],
+    "native-guide-march-direct": [
+      "Project Echelon guided march-direct initial fronts=[]",
+      "Project Echelon guided box selection UnitSelection { selected: [UnitId(1002), UnitId(1003), UnitId(1008)], primary: Some(UnitId(1008)), faction: Some(SideA) }",
+      "Project Echelon guided march-direct tick=77 occupants=[UnitId(1006)]",
+      "Project Echelon guided smoke PASS"
+    ],
+    "native-guide-v12-defended": [
+      "Project Echelon guided v12-defended initial fronts=[]",
+      "Project Echelon guided v12-defended tick=86 occupants=[UnitId(1004), UnitId(1006), UnitId(1008)]",
+      "Project Echelon guided smoke PASS"
+    ],
+    "old-guide-fire-compare": [
+      "Project Echelon guide step 0 Select(UnitId(1061)) tick=164 admitted=[]",
+      "Project Echelon guide step 1 Fire(PolicySet(UnitId(1061), Priority)) tick=164 admitted=[]",
+      "Project Echelon guide step 2 Fire(Support) tick=164 admitted=[]",
+      "Project Echelon observed all 3 stages at tick 168 for []",
+      "Project Echelon guided fire-compare smoke PASS"
+    ],
+    "old-guide-support-reload": [
+      "Project Echelon guide step 0 Select(UnitId(1081)) tick=164 admitted=[]",
+      "Project Echelon guide step 1 Fire(Save) tick=164 admitted=[]",
+      "Project Echelon saved: name=\"Specialist continuation\", tick=164, bytes=112146, encode_ms=2.636, write_ms=9.678",
+      "Project Echelon guide step 2 Fire(Load) tick=164 admitted=[]",
+      "Project Echelon loaded: name=\"Specialist continuation\", tick=164, load_ms=59.308",
+      "Project Echelon guide step 3 Support(Continued) tick=164 admitted=[]",
+      "Project Echelon observed all 4 stages at tick 168 for []",
+      "Project Echelon guided support-reload smoke PASS"
+    ],
+    "old-guide-redeploy-division": [
+      "Project Echelon guide step 0 Journey(Mode) tick=0 admitted=[]",
+      "Project Echelon toolbar: Redeploy clicked; selected inspector unit=None; inspector focus=Formation; formation=Some(FormationId(110))",
+      "Project Echelon guide step 1 Journey(Send(MicroHexCoord { q: -7, r: 6 })) tick=0 admitted=[]",
+      "Project Echelon guide step 2 Journey(Moving) tick=0 admitted=[(UnitId(1001), MicroHexCoord { q: -7, r: 3 }), (UnitId(1002), MicroHexCoord { q: -7, r: 4 }), (UnitId(1003), MicroHexCoord { q: -6, r: 3 }), (UnitId(1004), MicroHexCoord { q: -7, r: 8 }), (UnitId(1005), MicroHexCoord { q: -7, r: 7 }), (UnitId(1006), MicroHexCoord { q: -8, r: 8 }), (UnitId(1007), MicroHexCoord { q: -5, r: 6 }), (UnitId(1008), MicroHexCoord { q: -5, r: 4 }), (UnitId(1009), MicroHexCoord { q: -4, r: 5 }), (UnitId(1090), MicroHexCoord { q: -7, r: 6 })]",
+      "Project Echelon guide step 3 Journey(Assembled) tick=7 admitted=[(UnitId(1001), MicroHexCoord { q: -7, r: 3 }), (UnitId(1002), MicroHexCoord { q: -7, r: 4 }), (UnitId(1003), MicroHexCoord { q: -6, r: 3 }), (UnitId(1004), MicroHexCoord { q: -7, r: 8 }), (UnitId(1005), MicroHexCoord { q: -7, r: 7 }), (UnitId(1006), MicroHexCoord { q: -8, r: 8 }), (UnitId(1007), MicroHexCoord { q: -5, r: 6 }), (UnitId(1008), MicroHexCoord { q: -5, r: 4 }), (UnitId(1009), MicroHexCoord { q: -4, r: 5 }), (UnitId(1090), MicroHexCoord { q: -7, r: 6 })]",
+      "Project Echelon observed all 4 stages at tick 55 for [(UnitId(1001), MicroHexCoord { q: -7, r: 3 }), (UnitId(1002), MicroHexCoord { q: -7, r: 4 }), (UnitId(1003), MicroHexCoord { q: -6, r: 3 }), (UnitId(1004), MicroHexCoord { q: -7, r: 8 }), (UnitId(1005), MicroHexCoord { q: -7, r: 7 }), (UnitId(1006), MicroHexCoord { q: -8, r: 8 }), (UnitId(1007), MicroHexCoord { q: -5, r: 6 }), (UnitId(1008), MicroHexCoord { q: -5, r: 4 }), (UnitId(1009), MicroHexCoord { q: -4, r: 5 }), (UnitId(1090), MicroHexCoord { q: -7, r: 6 })]",
+      "Project Echelon guided redeploy-division smoke PASS"
+    ],
+    "gates-A-assigned": [
+      "Project Echelon toolbar: Front Line clicked; selected inspector unit=None; inspector focus=Formation; formation=Some(FormationId(20049))",
+      "Project Echelon toolbar: + Confirm clicked; selected inspector unit=None; inspector focus=Formation; formation=Some(FormationId(20049))",
+      "Project Echelon gate assigned=true passive=false side=SideA owner=110 hq=1090 target=MicroHexCoord { q: 1, r: 2 }",
+      "Project Echelon admission [UnitId(1001), UnitId(1002), UnitId(1003), UnitId(1004), UnitId(1005), UnitId(1006), UnitId(1007), UnitId(1008), UnitId(1009), UnitId(1090)] target=MicroHexCoord { q: 1, r: 2 }",
+      "Project Echelon contact at MicroHexCoord { q: 1, r: 2 } tick=46",
+      "Project Echelon capture tick=86 holder=1004 control=SideA",
+      "Project Echelon hold tick=134 holder=Some(UnitId(1004)) control=SideA",
+      "Project Echelon gate PASS"
+    ],
+    "gates-B-assigned": [
+      "Project Echelon toolbar: Front Line clicked; selected inspector unit=None; inspector focus=Formation; formation=Some(FormationId(20049))",
+      "Project Echelon toolbar: + Confirm clicked; selected inspector unit=None; inspector focus=Formation; formation=Some(FormationId(20049))",
+      "Project Echelon gate assigned=true passive=false side=SideB owner=210 hq=2090 target=MicroHexCoord { q: -1, r: -2 }",
+      "Project Echelon admission [UnitId(2001), UnitId(2002), UnitId(2003), UnitId(2004), UnitId(2005), UnitId(2006), UnitId(2007), UnitId(2008), UnitId(2009), UnitId(2090)] target=MicroHexCoord { q: -1, r: -2 }",
+      "Project Echelon contact at MicroHexCoord { q: -1, r: -2 } tick=44",
+      "Project Echelon capture tick=88 holder=2005 control=SideB",
+      "Project Echelon hold tick=136 holder=Some(UnitId(2001)) control=SideB",
+      "Project Echelon gate PASS"
+    ],
+    "gates-A-unassigned": [
+      "Project Echelon gate assigned=false passive=false side=SideA owner=110 hq=1090 target=MicroHexCoord { q: 1, r: 2 }",
+      "Project Echelon admission [UnitId(1001), UnitId(1002), UnitId(1003), UnitId(1004), UnitId(1005), UnitId(1006), UnitId(1007), UnitId(1008), UnitId(1009), UnitId(1090)] target=MicroHexCoord { q: 1, r: 2 }",
+      "Project Echelon contact at MicroHexCoord { q: 1, r: 2 } tick=46",
+      "Project Echelon capture tick=86 holder=1004 control=SideA",
+      "Project Echelon hold tick=134 holder=Some(UnitId(1004)) control=SideA",
+      "Project Echelon gate PASS"
+    ],
+    "gates-B-unassigned": [
+      "Project Echelon gate assigned=false passive=false side=SideB owner=210 hq=2090 target=MicroHexCoord { q: -1, r: -2 }",
+      "Project Echelon admission [UnitId(2001), UnitId(2002), UnitId(2003), UnitId(2004), UnitId(2005), UnitId(2006), UnitId(2007), UnitId(2008), UnitId(2009), UnitId(2090)] target=MicroHexCoord { q: -1, r: -2 }",
+      "Project Echelon contact at MicroHexCoord { q: -1, r: -2 } tick=44",
+      "Project Echelon capture tick=84 holder=2001 control=SideB",
+      "Project Echelon hold tick=132 holder=Some(UnitId(2001)) control=SideB",
+      "Project Echelon gate PASS"
+    ],
+    "gates-A-stacked": [
+      "Project Echelon toolbar: Front Line clicked; selected inspector unit=None; inspector focus=Formation; formation=Some(FormationId(20049))",
+      "Project Echelon toolbar: + Confirm clicked; selected inspector unit=None; inspector focus=Formation; formation=Some(FormationId(20049))",
+      "Project Echelon gate assigned=true passive=false side=SideA owner=130 hq=1490 target=MicroHexCoord { q: 1, r: 2 }",
+      "Project Echelon admission [UnitId(1020), UnitId(1021), UnitId(1022), UnitId(1023), UnitId(1024), UnitId(1025), UnitId(1026), UnitId(1027), UnitId(1028), UnitId(1490)] target=MicroHexCoord { q: 1, r: 2 }",
+      "Project Echelon contact at MicroHexCoord { q: 1, r: 2 } tick=112",
+      "Project Echelon capture tick=180 holder=1024 control=SideA",
+      "Project Echelon hold tick=228 holder=Some(UnitId(1024)) control=SideA",
+      "Project Echelon gate PASS"
+    ],
+    "gates-B-stacked": [
+      "Project Echelon toolbar: Front Line clicked; selected inspector unit=None; inspector focus=Formation; formation=Some(FormationId(20049))",
+      "Project Echelon toolbar: + Confirm clicked; selected inspector unit=None; inspector focus=Formation; formation=Some(FormationId(20049))",
+      "Project Echelon gate assigned=true passive=false side=SideB owner=210 hq=2090 target=MicroHexCoord { q: -1, r: -2 }",
+      "Project Echelon admission [UnitId(2001), UnitId(2002), UnitId(2003), UnitId(2004), UnitId(2005), UnitId(2006), UnitId(2007), UnitId(2008), UnitId(2009), UnitId(2090)] target=MicroHexCoord { q: -1, r: -2 }",
+      "Project Echelon contact at MicroHexCoord { q: -1, r: -2 } tick=44",
+      "Project Echelon capture tick=84 holder=2001 control=SideB",
+      "Project Echelon hold tick=132 holder=Some(UnitId(2001)) control=SideB",
+      "Project Echelon gate PASS"
+    ],
+    "gates-A-selection": [
+      "Project Echelon gate assigned=false passive=false side=SideA owner=110 hq=1090 target=MicroHexCoord { q: 1, r: 2 }",
+      "Project Echelon box selection MapSelection { hovered: None, selected: Some(MicroHexCoord { q: -4, r: 0 }), units: UnitSelection { selected: [UnitId(1001), UnitId(1005), UnitId(1015), UnitId(1090), UnitId(1190)], primary: Some(UnitId(1190)), faction: Some(SideA) }, box_revision: 1, mixed_revision: None }",
+      "Project Echelon admission [UnitId(1001), UnitId(1002), UnitId(1003), UnitId(1004), UnitId(1005), UnitId(1006), UnitId(1007), UnitId(1008), UnitId(1009), UnitId(1090)] target=MicroHexCoord { q: 1, r: 2 }",
+      "Project Echelon contact at MicroHexCoord { q: 1, r: 2 } tick=46",
+      "Project Echelon capture tick=86 holder=1004 control=SideA",
+      "Project Echelon hold tick=134 holder=Some(UnitId(1004)) control=SideA",
+      "Project Echelon toolbar: Resume plan clicked; selected inspector unit=None; inspector focus=Formation; formation=Some(FormationId(110))",
+      "Project Echelon gate PASS"
+    ],
+    "gates-B-selection": [
+      "Project Echelon gate assigned=false passive=false side=SideB owner=210 hq=2090 target=MicroHexCoord { q: -1, r: -2 }",
+      "Project Echelon box selection MapSelection { hovered: None, selected: Some(MicroHexCoord { q: 7, r: -2 }), units: UnitSelection { selected: [UnitId(2001), UnitId(2005), UnitId(2010), UnitId(2013), UnitId(2014), UnitId(2015), UnitId(2090), UnitId(2190), UnitId(2290)], primary: Some(UnitId(2290)), faction: Some(SideB) }, box_revision: 1, mixed_revision: None }",
+      "Project Echelon admission [UnitId(2001), UnitId(2002), UnitId(2003), UnitId(2004), UnitId(2005), UnitId(2006), UnitId(2007), UnitId(2008), UnitId(2009), UnitId(2090)] target=MicroHexCoord { q: -1, r: -2 }",
+      "Project Echelon contact at MicroHexCoord { q: -1, r: -2 } tick=44",
+      "Project Echelon capture tick=84 holder=2001 control=SideB",
+      "Project Echelon hold tick=132 holder=Some(UnitId(2001)) control=SideB",
+      "Project Echelon toolbar: Resume plan clicked; selected inspector unit=None; inspector focus=Formation; formation=Some(FormationId(210))",
+      "Project Echelon gate PASS"
+    ],
+    "gates-A-redeploy": [
+      "Project Echelon gate assigned=false passive=false side=SideA owner=110 hq=1090 target=MicroHexCoord { q: -13, r: 7 }",
+      "Project Echelon toolbar: Redeploy clicked; selected inspector unit=None; inspector focus=Formation; formation=Some(FormationId(110))",
+      "Project Echelon transport admission [UnitId(1001), UnitId(1002), UnitId(1003), UnitId(1004), UnitId(1005), UnitId(1006), UnitId(1007), UnitId(1008), UnitId(1009), UnitId(1090)] target=MicroHexCoord { q: -13, r: 7 }",
+      "Project Echelon reassembled tick=75 members=10",
+      "Project Echelon manual hold tick=123 HQ=1090 side=SideA",
+      "Project Echelon toolbar: Resume plan clicked; selected inspector unit=None; inspector focus=Formation; formation=Some(FormationId(110))",
+      "Project Echelon gate PASS"
+    ],
+    "gates-B-redeploy": [
+      "Project Echelon gate assigned=false passive=false side=SideB owner=210 hq=2090 target=MicroHexCoord { q: 13, r: -7 }",
+      "Project Echelon toolbar: Redeploy clicked; selected inspector unit=None; inspector focus=Formation; formation=Some(FormationId(210))",
+      "Project Echelon transport admission [UnitId(2001), UnitId(2002), UnitId(2003), UnitId(2004), UnitId(2005), UnitId(2006), UnitId(2007), UnitId(2008), UnitId(2009), UnitId(2090)] target=MicroHexCoord { q: 13, r: -7 }",
+      "Project Echelon reassembled tick=48 members=10",
+      "Project Echelon manual hold tick=96 HQ=2090 side=SideB",
+      "Project Echelon toolbar: Resume plan clicked; selected inspector unit=None; inspector focus=Formation; formation=Some(FormationId(210))",
+      "Project Echelon gate PASS"
+    ],
+    "gates-wheelA": [
+      "Project Echelon wheel levels=[\"Auto - Tactical\", \"Auto - Regiment\", \"Auto - Division\", \"Auto - Corps\", \"Auto - Regional\", \"Auto - Corps\", \"Auto - Division\", \"Auto - Regiment\", \"Auto - Tactical\"] authority and selection preserved"
+    ],
+    "gates-wheelB": [
+      "Project Echelon wheel levels=[\"Auto - Tactical\", \"Auto - Regiment\", \"Auto - Division\", \"Auto - Corps\", \"Auto - Regional\", \"Auto - Corps\", \"Auto - Division\", \"Auto - Regiment\", \"Auto - Tactical\"] authority and selection preserved"
+    ],
+    "gates-italy": [
+      "Project Echelon overview capture: PASS automatic close/overview/close, idle cache, terrain-only, unchanged authoritative state and empty command queue"
+    ]
+  },
+  "integrated_runs": {
+    "combat-1000": {
+      "deployment_digest": "5b065d257884102048eb863e009f2863b9724b5d418d98ca0055813fffee2709",
+      "final_digest": "b5e11d3f4318a84dbdae3131aa470920b38f19c1f31fe39405328667eaf5b46b",
+      "template_revisions": 64,
+      "outcome": {
+        "admission_nodes": 0,
+        "admission_searches": 0,
+        "completed_combats": 50,
+        "expiry_ticks": 0,
+        "last_active_tick": 128,
+        "returned_loans": 0,
+        "summary_children": 5250,
+        "summary_units": 10208,
+        "tick_nodes": 0,
+        "tick_searches": 0,
+        "ticks_delivered": 280
+      }
+    },
+    "combat-10000": {
+      "deployment_digest": "b8b9645e4a3c7a471ed516edf78d292b2befffec57d53e13ba23b44557c54ed1",
+      "final_digest": "655f0de1e77e1cc7e1e54e27c2d59c5688749e9c6d09c7d543d633db4a363030",
+      "template_revisions": 64,
+      "outcome": {
+        "admission_nodes": 0,
+        "admission_searches": 0,
+        "completed_combats": 500,
+        "expiry_ticks": 0,
+        "last_active_tick": 128,
+        "returned_loans": 0,
+        "summary_children": 52500,
+        "summary_units": 101750,
+        "tick_nodes": 0,
+        "tick_searches": 0,
+        "ticks_delivered": 280
+      }
+    },
+    "combat-20000": {
+      "deployment_digest": "db33145bad56e19e74d8f40afd20ce7d1138543e9d1a3714e0d28b6ba9fbe075",
+      "final_digest": "31a1b2eeacdcae99c96158b5fcb5b61a75566bccae8f55b75b54566aae90381e",
+      "template_revisions": 64,
+      "outcome": {
+        "admission_nodes": 0,
+        "admission_searches": 0,
+        "completed_combats": 1000,
+        "expiry_ticks": 0,
+        "last_active_tick": 128,
+        "returned_loans": 0,
+        "summary_children": 105000,
+        "summary_units": 203500,
+        "tick_nodes": 0,
+        "tick_searches": 0,
+        "ticks_delivered": 280
+      }
+    },
+    "combat-5000": {
+      "deployment_digest": "b157784eb4fd3bb6ecbed57f99cb81ed81482f718aaaf97eba2dffafb9a34b03",
+      "final_digest": "b4fcbed64d92c7fb71d7ad7fb0a07f0b631e9d7ef31cb1304ae14251395b020b",
+      "template_revisions": 64,
+      "outcome": {
+        "admission_nodes": 0,
+        "admission_searches": 0,
+        "completed_combats": 250,
+        "expiry_ticks": 0,
+        "last_active_tick": 128,
+        "returned_loans": 0,
+        "summary_children": 26250,
+        "summary_units": 50908,
+        "tick_nodes": 0,
+        "tick_searches": 0,
+        "ticks_delivered": 280
+      }
+    },
+    "loans-1000": {
+      "deployment_digest": "459229e2a1a05677c655f813e6079d746e94f55c8f496fef178d347d0556553d",
+      "final_digest": "88aa50357a69b767e8b117f705dec96387b9dcc2dd452955fb951f1a6bf4c777",
+      "template_revisions": 64,
+      "outcome": {
+        "admission_nodes": 0,
+        "admission_searches": 0,
+        "completed_combats": 0,
+        "expiry_ticks": 8,
+        "last_active_tick": 44,
+        "returned_loans": 24,
+        "summary_children": 9600,
+        "summary_units": 7200,
+        "tick_nodes": 0,
+        "tick_searches": 0,
+        "ticks_delivered": 280
+      }
+    },
+    "loans-10000": {
+      "deployment_digest": "d32be914401ab919a4f3edc36f797fc08aef30a6b7b914d7ad88342dfc5d5040",
+      "final_digest": "70ca0216f48c08247b74585b66e990652c5c56a47ccac63684335dae845b8251",
+      "template_revisions": 64,
+      "outcome": {
+        "admission_nodes": 0,
+        "admission_searches": 0,
+        "completed_combats": 0,
+        "expiry_ticks": 8,
+        "last_active_tick": 44,
+        "returned_loans": 24,
+        "summary_children": 96000,
+        "summary_units": 72000,
+        "tick_nodes": 0,
+        "tick_searches": 0,
+        "ticks_delivered": 280
+      }
+    },
+    "loans-20000": {
+      "deployment_digest": "71228c8a690f07eac0f044127629339cfc29f4b49d2f7c8d38a60ba7e12f6616",
+      "final_digest": "7a5ba12c213ed0da38d8711882e9085efc4f1a19418dcef1158ccac579b4d3d0",
+      "template_revisions": 64,
+      "outcome": {
+        "admission_nodes": 0,
+        "admission_searches": 0,
+        "completed_combats": 0,
+        "expiry_ticks": 8,
+        "last_active_tick": 44,
+        "returned_loans": 24,
+        "summary_children": 192000,
+        "summary_units": 144000,
+        "tick_nodes": 0,
+        "tick_searches": 0,
+        "ticks_delivered": 280
+      }
+    },
+    "loans-5000": {
+      "deployment_digest": "4c6870747e50f24dce4b8b7002da9c1b32c2d2c8dad448082e77d1f7cf8c3f84",
+      "final_digest": "767f3abf1c2d8b5d7d8c902679e29d252d6c8a377577543270b82fde9bee7978",
+      "template_revisions": 64,
+      "outcome": {
+        "admission_nodes": 0,
+        "admission_searches": 0,
+        "completed_combats": 0,
+        "expiry_ticks": 8,
+        "last_active_tick": 44,
+        "returned_loans": 24,
+        "summary_children": 48000,
+        "summary_units": 36000,
+        "tick_nodes": 0,
+        "tick_searches": 0,
+        "ticks_delivered": 280
+      }
+    },
+    "mass-1000": {
+      "deployment_digest": "badc77f2073cfde7d164846f4933d73a0445f704cb9f635e47306c8a417aaa3f",
+      "final_digest": "aa3b55315d14bb8ac42441357bbe89eff9b159cb8503a76641d28738625e3984",
+      "template_revisions": 64,
+      "outcome": {
+        "admission_nodes": 35300,
+        "admission_searches": 250,
+        "arrived": 1000,
+        "closed_cells": 0,
+        "ending_active_orders": 0,
+        "interrupted": 0,
+        "last_active_tick": 144,
+        "peak_active_orders": 1000,
+        "redeployed": 1000,
+        "summary_children": 53613,
+        "summary_units": 29371,
+        "tick_nodes": 0,
+        "tick_searches": 0,
+        "ticks_delivered": 280,
+        "waiting_for_capacity": 0
+      }
+    },
+    "mass-10000": {
+      "deployment_digest": "9124f76a9152b9c48097cd6317033511ce92f2fa55f672ed3dea022c548500b3",
+      "final_digest": "dde879dca9b437fee5b915a015469d7d000cfd00eddacb436cbbda8ec2cdc631",
+      "template_revisions": 64,
+      "outcome": {
+        "admission_nodes": 353000,
+        "admission_searches": 2500,
+        "arrived": 10000,
+        "closed_cells": 0,
+        "ending_active_orders": 0,
+        "interrupted": 0,
+        "last_active_tick": 144,
+        "peak_active_orders": 10000,
+        "redeployed": 10000,
+        "summary_children": 543054,
+        "summary_units": 296785,
+        "tick_nodes": 0,
+        "tick_searches": 0,
+        "ticks_delivered": 280,
+        "waiting_for_capacity": 0
+      }
+    },
+    "mass-20000": {
+      "deployment_digest": "230a448bc089eccbe671ae1fc37eb3a6de7a796ed48d11671a5d351c32ca088d",
+      "final_digest": "ef15b1b962f1c17242cf356412df11fafc8a7e9d185116a896e8cfeca28ccb58",
+      "template_revisions": 64,
+      "outcome": {
+        "admission_nodes": 706000,
+        "admission_searches": 5000,
+        "arrived": 20000,
+        "closed_cells": 0,
+        "ending_active_orders": 0,
+        "interrupted": 0,
+        "last_active_tick": 144,
+        "peak_active_orders": 20000,
+        "redeployed": 20000,
+        "summary_children": 1086936,
+        "summary_units": 593910,
+        "tick_nodes": 0,
+        "tick_searches": 0,
+        "ticks_delivered": 280,
+        "waiting_for_capacity": 0
+      }
+    },
+    "mass-5000": {
+      "deployment_digest": "8b0d1300e74e24d50e221a76f99afa34340da158a58fe895e8722d500a53f0e5",
+      "final_digest": "74a8a097eecd5d711d0389477d7a7e6dc4bb8a69d9f72dbbacbabd65c515e3c7",
+      "template_revisions": 64,
+      "outcome": {
+        "admission_nodes": 176500,
+        "admission_searches": 1250,
+        "arrived": 5000,
+        "closed_cells": 0,
+        "ending_active_orders": 0,
+        "interrupted": 0,
+        "last_active_tick": 144,
+        "peak_active_orders": 5000,
+        "redeployed": 5000,
+        "summary_children": 271155,
+        "summary_units": 148221,
+        "tick_nodes": 0,
+        "tick_searches": 0,
+        "ticks_delivered": 280,
+        "waiting_for_capacity": 0
+      }
+    },
+    "mixed-1000": {
+      "deployment_digest": "4cb35c54d28acfeae6a8f3dc06528c4487ed3c9bbee9ad0577f249d5f104ee2a",
+      "final_digest": "7049e724e38bf385602a0c9c32c900017abb0dd6ced0ad63289e62cb3eda188c",
+      "template_revisions": 64,
+      "outcome": {
+        "admission_nodes": 268909,
+        "admission_searches": 1150,
+        "arrived": 1000,
+        "closed_cells": 0,
+        "ending_active_orders": 0,
+        "interrupted": 0,
+        "last_active_tick": 209,
+        "peak_active_orders": 1000,
+        "redeployed": 500,
+        "summary_children": 36249,
+        "summary_units": 21467,
+        "tick_nodes": 0,
+        "tick_searches": 0,
+        "ticks_delivered": 280,
+        "waiting_for_capacity": 0
+      }
+    },
+    "mixed-10000": {
+      "deployment_digest": "ca7d28e794a50022c0201fdf77fcc6de3d0cee3a283150a05559086af71f5c18",
+      "final_digest": "fb481a24a6df49b461102b15c8f69c38f6ca5a0f2730725b8364c507328da7d9",
+      "template_revisions": 64,
+      "outcome": {
+        "admission_nodes": 2685944,
+        "admission_searches": 11500,
+        "arrived": 10000,
+        "closed_cells": 0,
+        "ending_active_orders": 0,
+        "interrupted": 0,
+        "last_active_tick": 209,
+        "peak_active_orders": 10000,
+        "redeployed": 5000,
+        "summary_children": 365019,
+        "summary_units": 216204,
+        "tick_nodes": 0,
+        "tick_searches": 0,
+        "ticks_delivered": 280,
+        "waiting_for_capacity": 0
+      }
+    },
+    "mixed-20000": {
+      "deployment_digest": "13ffcafae8e4a19f4a15f2e8809137d4dacd084616cca321fc7c9a77a9b3f862",
+      "final_digest": "d757bd68bb792bffe2b9a54246ed96f6b7b2714f003a0234b58190afd0040306",
+      "template_revisions": 64,
+      "outcome": {
+        "admission_nodes": 5371630,
+        "admission_searches": 23000,
+        "arrived": 20000,
+        "closed_cells": 0,
+        "ending_active_orders": 0,
+        "interrupted": 0,
+        "last_active_tick": 209,
+        "peak_active_orders": 20000,
+        "redeployed": 10000,
+        "summary_children": 730407,
+        "summary_units": 432580,
+        "tick_nodes": 0,
+        "tick_searches": 0,
+        "ticks_delivered": 280,
+        "waiting_for_capacity": 0
+      }
+    },
+    "mixed-5000": {
+      "deployment_digest": "eed773a11f596caf1bb96458d819880af94f96b1ce8cd40da77c16661271ae80",
+      "final_digest": "a8e25c327e76962e347cbc83da58b1e5f750e65db9445efd88893862b7ffa213",
+      "template_revisions": 64,
+      "outcome": {
+        "admission_nodes": 1343339,
+        "admission_searches": 5750,
+        "arrived": 5000,
+        "closed_cells": 0,
+        "ending_active_orders": 0,
+        "interrupted": 0,
+        "last_active_tick": 209,
+        "peak_active_orders": 5000,
+        "redeployed": 2500,
+        "summary_children": 182391,
+        "summary_units": 108016,
+        "tick_nodes": 0,
+        "tick_searches": 0,
+        "ticks_delivered": 280,
+        "waiting_for_capacity": 0
+      }
+    }
+  }
+}
