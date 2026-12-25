@@ -514,6 +514,9 @@ pub(super) fn smoke(world: &mut World, step: u8, directory: &std::path::Path) ->
         .value();
     let Some(goal) = guide.current() else {
         assert!(guide.observed.iter().all(|&seen| seen));
+        if let Some(receipt) = design::result(world, guide) {
+            eprintln!("Project Echelon observed {receipt}");
+        }
         if !guide
             .steps
             .iter()
@@ -553,6 +556,7 @@ pub(super) fn smoke(world: &mut World, step: u8, directory: &std::path::Path) ->
             goal,
             Goal::Role(_)
                 | Goal::Fire(_)
+                | Goal::Design(_)
                 | Goal::Support(_)
                 | Goal::Select(_)
                 | Goal::Order(..)
@@ -581,6 +585,7 @@ pub(super) fn smoke(world: &mut World, step: u8, directory: &std::path::Path) ->
         if matches!(
             goal,
             Goal::Select(_)
+                | Goal::Design(_)
                 | Goal::Support(
                     support::Stage::Attack | support::Stage::Inspect(_) | support::Stage::Release
                 )
@@ -677,6 +682,28 @@ pub(super) fn smoke(world: &mut World, step: u8, directory: &std::path::Path) ->
         Goal::Role(stage @ (Role::Race(_) | Role::Engage)) => {
             (cell_rect(world, stage.anchor()), Some(MouseButton::Right))
         }
+        Goal::Design(stage @ design::Stage::Target) => {
+            (stage.marker(world), Some(MouseButton::Right))
+        }
+        Goal::Design(stage @ design::Stage::Inspect) => {
+            (stage.marker(world), Some(MouseButton::Left))
+        }
+        Goal::Design(design::Stage::Named) => {
+            let mut driver = world.resource_mut::<Driver>();
+            let typing = driver.waiting == 0;
+            driver.waiting += 1;
+            if !typing {
+                driver.issued = Some(index);
+            }
+            let mut probe = world.resource_mut::<crate::session::ReviewBrowserProbe>();
+            if typing {
+                probe.text = Some("1st Infantry Regiment");
+            } else {
+                probe.key = Some(KeyCode::Enter);
+            }
+            return false;
+        }
+        Goal::Design(stage) => (stage.marker(world), None),
         Goal::Support(stage @ support::Stage::Attack) => {
             (stage.marker(world), Some(MouseButton::Right))
         }

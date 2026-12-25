@@ -89,6 +89,56 @@ use Opening::{Adaptive, Counterattack, Manual, Observe};
 
 pub(crate) const REVIEWS: &[Review] = &[
     Review::support(
+        "design-regiment",
+        "Create Infantry Regiment",
+        ech_sim::SupportReview::Division,
+    ),
+    Review::support(
+        "design-division",
+        "Design mixed Division",
+        ech_sim::SupportReview::Division,
+    ),
+    Review::support(
+        "design-guns",
+        "Create 25-Battalion artillery Division",
+        ech_sim::SupportReview::Division,
+    ),
+    Review::support(
+        "design-compare",
+        "Compare standard and reinforced Regiments",
+        ech_sim::SupportReview::Division,
+    ),
+    Review::support(
+        "design-allocation",
+        "Configure support allocation",
+        ech_sim::SupportReview::Division,
+    ),
+    Review::support(
+        "design-brigade",
+        "Design Brigade hierarchy",
+        ech_sim::SupportReview::Division,
+    ),
+    Review::support(
+        "design-reload",
+        "Save, duplicate and reload a template",
+        ech_sim::SupportReview::Division,
+    ),
+    Review::fire(
+        "design-fire",
+        "Artillery support selection",
+        ech_sim::FireReview::Compare,
+    ),
+    Review::fire(
+        "design-halt",
+        "Cancel active attack",
+        ech_sim::FireReview::Compare,
+    ),
+    Review::fire(
+        "design-marker",
+        "Inspect battle marker",
+        ech_sim::FireReview::Compare,
+    ),
+    Review::support(
         "support-armour",
         "Infantry versus armour",
         ech_sim::SupportReview::Armour,
@@ -525,6 +575,7 @@ pub(crate) const REVIEWS: &[Review] = &[
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Category {
     Essential,
+    Designer,
     Support,
     Fire,
     Roles,
@@ -541,8 +592,9 @@ pub(crate) enum Category {
 }
 
 impl Category {
-    pub(crate) const ALL: [Self; 14] = [
+    pub(crate) const ALL: [Self; 15] = [
         Self::Essential,
+        Self::Designer,
         Self::Support,
         Self::Fire,
         Self::Roles,
@@ -561,6 +613,7 @@ impl Category {
     pub(crate) const fn label(self) -> &'static str {
         match self {
             Self::Essential => "Essential tests",
+            Self::Designer => "Formation Designer V1",
             Self::Support => "Combat Support V2",
             Self::Fire => "Artillery and Fire Support V1",
             Self::Roles => "Specialised Battalion Roles V1",
@@ -592,6 +645,86 @@ impl Review {
     pub(crate) fn guide(self) -> Guide {
         use Category::*;
         let (category, milestone, start, controls, expected, minutes) = match self.key {
+            "design-regiment" => (
+                Designer,
+                Designer.label(),
+                "Begin with an empty country library.",
+                "Open Designer, choose Regiment, add three Infantry Battalions and save.",
+                "The new version includes its HQ. No units are raised.",
+                2,
+            ),
+            "design-division" => (
+                Designer,
+                Designer.label(),
+                "Start with the current deployed force.",
+                "Put infantry and armour in a Regiment. Return to the Division and add direct artillery.",
+                "One Regiment, one direct support Battalion and two HQs.",
+                2,
+            ),
+            "design-guns" => (
+                Designer,
+                Designer.label(),
+                "Explore a specialised design.",
+                "Make a five-Battalion artillery Regiment. Repeat it four times and save.",
+                "Five distinct Regiments, 25 Battalions and 300 guns. Read the warnings.",
+                4,
+            ),
+            "design-compare" => (
+                Designer,
+                Designer.label(),
+                "Begin with a three-Battalion Regiment.",
+                "Save the original, duplicate it and add a mortar company to the copy.",
+                "The comparison shows the cost of 128 additional personnel and 12 mortars.",
+                2,
+            ),
+            "design-allocation" => (
+                Designer,
+                Designer.label(),
+                "Try one company across three Battalions.",
+                "Add an anti-tank company. Change Central to Distributed and review the shares.",
+                "Twelve guns and 120 people in all. Each Battalion receives four guns.",
+                2,
+            ),
+            "design-brigade" => (
+                Designer,
+                Designer.label(),
+                "Build a Brigade inside a Division.",
+                "Give the Brigade a Regiment, then add motorised infantry. Save the design.",
+                "Three command levels, each with a separate HQ bill.",
+                2,
+            ),
+            "design-reload" => (
+                Designer,
+                Designer.label(),
+                "Use two designs in one saved session.",
+                "Save a Regiment and its copy. Close Designer, save the game, load it and open the copy.",
+                "Both IDs, costs and original slots survive the reload.",
+                4,
+            ),
+            "design-fire" => (
+                Designer,
+                Designer.label(),
+                "A battle at (1, 2) is beyond adjacent range. U1061 is holding fire.",
+                "Select U1061, choose Auto and right-click the gold battle marker. Resume time.",
+                "The guns fire on the selected battle without marching or joining close combat.",
+                2,
+            ),
+            "design-halt" => (
+                Designer,
+                Designer.label(),
+                "U1001 is attacking from (0, 2).",
+                "Select U1001, choose Halt and run past the next exchange.",
+                "U1001 stays at its origin under manual orders. Resume plan releases the hold.",
+                2,
+            ),
+            "design-marker" => (
+                Designer,
+                Designer.label(),
+                "U1001 is attacking an occupied hex.",
+                "Left-click the battle marker above (1, 2).",
+                "The inspector opens the same battle without changing the attack.",
+                2,
+            ),
             "support-armour" => (
                 Support,
                 Support.label(),
@@ -1715,6 +1848,7 @@ mod tests {
                         && !review.key.starts_with("redeploy-")
                         && !review.key.starts_with("roles-")
                         && !review.key.starts_with("fire-")
+                        && !review.key.starts_with("design-")
                         && !review.key.starts_with("support-")
                 })
                 .copied()

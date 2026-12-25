@@ -20,6 +20,8 @@ use bevy::{input::mouse::AccumulatedMouseScroll, prelude::*, ui::FocusPolicy};
 use ech_core::MicroHexCoord as Cell;
 use ech_sim::{FactionId, FormationId, GameState, TacticalAdvanceMode, TerritorialControl, UnitId};
 
+#[path = "guided/design.rs"]
+mod design;
 #[path = "guided/fire.rs"]
 pub(crate) mod fire;
 #[path = "guided/redeployment.rs"]
@@ -45,6 +47,7 @@ enum Goal {
     Role(roles::Stage),
     Fire(fire::Stage),
     Support(support::Stage),
+    Design(design::Stage),
     Zoom(ZoomTier),
     Stack,
     NamedHq,
@@ -222,6 +225,7 @@ fn lesson(key: &str) -> &'static [Step] {
                 "Choose Preview dissolve, then Confirm dissolve. Verify that Battalion 1020 returns to 2nd Division.",
             ),
         ],
+        _ if key.starts_with("design-") => design::lesson(key),
         _ if key.starts_with("support-") => support::lesson(key),
         _ if key.starts_with("fire-") => fire::lesson(key),
         _ if key.starts_with("roles-") => roles::lesson(key),
@@ -248,6 +252,7 @@ pub(crate) enum Control {
 
 #[derive(Resource)]
 pub(crate) struct Guide {
+    key: &'static str,
     steps: &'static [Step],
     index: usize,
     observed: Vec<bool>,
@@ -363,6 +368,7 @@ impl Guide {
             Journey(stage) => self.journey.reached(world, self, stage),
             Role(stage) => stage.reached(world, self),
             Fire(stage) => stage.reached(world, self),
+            Design(stage) => stage.reached(world, self),
             Support(stage) => stage.reached(world, self),
             Zoom(tier) => {
                 let overview = world.resource::<Overview>();
@@ -628,6 +634,7 @@ pub(super) fn start(world: &mut World, review: Review) {
     let state = world.resource::<SimulationResource>().state();
     let transfer = parent(state, SECOND).zip(state.formation_relocation(FIRST).map(|p| p.id));
     world.insert_resource(Guide {
+        key: review.key,
         steps,
         index: 0,
         observed: vec![false; steps.len()],
@@ -721,6 +728,7 @@ fn refresh(world: &mut World, guide: &mut Guide, action: Option<Control>) {
             let cell = match goal {
                 Goal::Journey(stage) => stage.anchor(guide, state),
                 Goal::Role(stage) => Some(stage.anchor()),
+                Goal::Design(_) => (!crate::designer::is_open(world)).then_some(DEFENDED),
                 Goal::Support(stage) => stage.anchor(state),
                 Goal::Fire(stage) => Some(match stage {
                     fire::Stage::PolicySet(id, _) => {
@@ -771,7 +779,11 @@ fn refresh(world: &mut World, guide: &mut Guide, action: Option<Control>) {
         && let Some(panel) = world.get::<ComputedNode>(guide.root)
     {
         let size = panel.size() * panel.inverse_scale_factor();
-        let position = guide_position(strip, size, rect);
+        let position = if crate::designer::is_open(world) {
+            (px(8.), px(8.))
+        } else {
+            guide_position(strip, size, rect)
+        };
         if let Some(mut node) = world.get_mut::<Node>(guide.root)
             && (node.top, node.right) != position
         {
@@ -796,6 +808,7 @@ fn refresh(world: &mut World, guide: &mut Guide, action: Option<Control>) {
 
 fn update_text(world: &mut World, guide: &Guide) {
     let count = guide.steps.len();
+    let design_result;
     let (heading, body) = if let Some(Step(_, title, body)) = guide.steps.get(guide.index) {
         let status = if guide.paused { "Paused" } else { "Guide" };
         (
@@ -805,7 +818,11 @@ fn update_text(world: &mut World, guide: &Guide) {
     } else {
         let seen = guide.observed.iter().filter(|&&met| met).count();
         let status = if seen == count {
-            support::result(guide).unwrap_or("All steps observed. Exit to continue free play.")
+            design_result = design::result(world, guide);
+            design_result
+                .as_deref()
+                .or_else(|| support::result(guide))
+                .unwrap_or("All steps observed. Exit to continue free play.")
         } else {
             "Some steps were skipped. Restart repeats the guide and leaves your orders in place."
         };
@@ -907,6 +924,7 @@ fn highlight(world: &mut World, goal: Goal, guide: &Guide) -> Option<Rect> {
         Journey(stage) => redeployment::highlight(world, guide, stage),
         Role(stage) => stage.marker(world),
         Fire(stage) => stage.marker(world),
+        Design(stage) => stage.marker(world),
         Support(stage) => stage.marker(world),
         Zoom(_) => button_rect(world, super::Action::Overview),
         Stack => unit_rect(world, HQ),
@@ -1212,6 +1230,7 @@ pub(super) fn smoke(world: &mut World, step: u8, directory: &std::path::Path) ->
     if (key.starts_with("redeploy-")
         || key.starts_with("roles-")
         || key.starts_with("fire-")
+        || key.starts_with("design-")
         || key.starts_with("support-"))
         && step >= 10
     {
@@ -1225,6 +1244,7 @@ pub(super) fn smoke(world: &mut World, step: u8, directory: &std::path::Path) ->
         key if key.starts_with("redeploy-")
             || key.starts_with("roles-")
             || key.starts_with("fire-")
+            || key.starts_with("design-")
             || key.starts_with("support-") =>
         {
             (FIRST, MARCH)
@@ -1270,6 +1290,7 @@ pub(super) fn smoke(world: &mut World, step: u8, directory: &std::path::Path) ->
             if key.starts_with("redeploy-")
                 || key.starts_with("roles-")
                 || key.starts_with("fire-")
+                || key.starts_with("design-")
                 || key.starts_with("support-")
             {
                 let state = world.resource::<SimulationResource>().state();

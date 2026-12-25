@@ -376,7 +376,9 @@ pub(crate) fn saved(world: &mut World, name: &str, tick: u64) {
     }
     let state = world.resource::<SimulationResource>().state();
     if state.clock().elapsed().value() == tick
-        && (if specialist_reload(state) {
+        && (if world.resource::<Guide>().key == "design-reload" {
+            design::reload_ready(state)
+        } else if specialist_reload(state) {
             support::first_duty(state)
         } else {
             state
@@ -411,19 +413,17 @@ pub(crate) fn matching_reload(world: &World, name: &str, state: &GameState) -> b
 fn specialist_reload(state: &GameState) -> bool {
     state.support_status(support::HEAVY).is_some()
 }
-pub(crate) fn resumed(world: &mut World) {
-    let specialist = specialist_reload(world.resource::<SimulationResource>().state());
-    let key = if specialist {
-        "support-reload"
-    } else {
-        "fire-reload"
-    };
+pub(crate) fn reload_lesson(world: &World, name: &str, state: &GameState) -> Option<&'static str> {
+    matching_reload(world, name, state).then(|| world.resource::<Guide>().key)
+}
+
+pub(crate) fn resumed(world: &mut World, key: &str) {
     let Ok(review) = Review::from_launch(key, FactionId::SideA, false) else {
         return;
     };
-    if specialist {
+    if key == "support-reload" {
         super::super::focus_support_review(world, FIRST, ech_sim::SupportReview::Reload);
-    } else {
+    } else if key == "fire-reload" {
         super::super::focus_fire_review(world, FIRST, ech_sim::FireReview::Reload);
     }
     super::start(world, review);
@@ -431,13 +431,8 @@ pub(crate) fn resumed(world: &mut World) {
     guide.index = guide
         .steps
         .iter()
-        .take_while(|s| {
-            !matches!(
-                s.0,
-                Goal::Fire(Stage::Continued) | Goal::Support(support::Stage::Continued)
-            )
-        })
-        .count();
+        .position(|s| s.0 == Goal::Fire(Stage::Load))
+        .map_or(0, |i| i + 1);
     let index = guide.index;
     guide
         .observed
@@ -454,7 +449,9 @@ pub(super) fn persistence_input(
     directory: &std::path::Path,
 ) -> bool {
     use crate::save_load as files;
-    let name = if specialist_reload(world.resource::<SimulationResource>().state()) {
+    let name = if world.resource::<Guide>().key == "design-reload" {
+        "Formation library"
+    } else if specialist_reload(world.resource::<SimulationResource>().state()) {
         "Specialist continuation"
     } else {
         "Artillery continuation"
