@@ -2250,7 +2250,7 @@ fn update_stack_tray(
         })
         .count();
     let mut output = format!(
-        "{}  {} units | {} INF | {hqs} HQ\n",
+        "{}  {} units | {} BN | {hqs} HQ\n",
         if tray.inspected_group.is_some() {
             "GROUP"
         } else {
@@ -2322,7 +2322,9 @@ fn update_stack_tray(
 
 fn stack_tray_symbol(unit: &Unit, state: &ech_sim::GameState) -> &'static str {
     match unit.role() {
-        UnitRole::Battalion => "INF II",
+        UnitRole::Battalion => unit
+            .battalion_definition()
+            .map_or("BN", |profile| profile.short_label),
         UnitRole::Headquarters => match state
             .oob()
             .hq_formation_for_unit(unit.id())

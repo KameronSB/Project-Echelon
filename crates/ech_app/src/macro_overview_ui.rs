@@ -195,7 +195,9 @@ pub(crate) fn total_content(key: MacroKey, summary: &MacroSummary) -> CounterCon
     let command = leading_command(summary);
     CounterContent {
         faction: key.faction,
-        symbol: CounterSymbol::ForceTotal,
+        symbol: crate::counter_style::GunCaption::read(&summary.profile_counts)
+            .mark
+            .map_or(CounterSymbol::ForceTotal, CounterSymbol::RegionalArtillery),
         echelon: None,
         count: if summary.battalions == 0 {
             "HQ only".into()
@@ -222,7 +224,7 @@ pub(crate) fn total_content(key: MacroKey, summary: &MacroSummary) -> CounterCon
                 format!("{grade}{}{mixed}", id.value())
             }
         } else {
-            // A fixed-size badge must also fit six-role stacks. Detailed
+            // A fixed-size badge must also fit mixed stacks. Detailed
             // counts stay on the local inspection and breakdown surfaces.
             let mut composition = if summary.profile_counts.len() > 1 {
                 "MIX".to_owned()
@@ -283,6 +285,12 @@ fn regional_caption(
 ) -> (CounterContent, String) {
     let mut content = total_content(key, summary);
     let mut text = total_summary(key, summary);
+    if let Some(label) = crate::counter_style::GunCaption::read(&summary.profile_counts).label() {
+        text = format!(
+            "{} · {} BN · {} HQ\n{label}\nClick to inspect local forces",
+            key.faction, summary.battalions, summary.headquarters
+        );
+    }
     if transporting > 0 {
         content.count.insert_str(0, "» ");
         if let Some(last) = text.rfind('\n') {
@@ -962,6 +970,36 @@ mod tests {
         let hint = total_summary(region, &summary);
         assert!(hint.contains("5/12 BN · Corps 2"));
         assert!(hint.contains("Other forces · 8 BN"));
+    }
+
+    #[test]
+    fn macro_artillery_keeps_the_same_force_total_and_named_classes_at_regional_zoom() {
+        use ech_sim::{BattalionType::*, CombatProfileId};
+        let region = key(7, FactionId::SideB);
+        let mut summary = MacroSummary {
+            battalions: 2,
+            headquarters: 1,
+            profile_counts: BTreeMap::from([(CombatProfileId::for_battalion(HeavyArtillery), 2)]),
+            ..default()
+        };
+        let (face, hint) = regional_caption(region, &summary, 0);
+        assert!(face.symbol.force_total());
+        assert_eq!(face.symbol.label(), "heavy artillery");
+        assert_eq!(face.count, "2 BN");
+        assert_eq!(face.echelon, None);
+        assert!(hint.contains("heavy artillery"));
+        summary
+            .profile_counts
+            .insert(CombatProfileId::for_battalion(LightArtillery), 1);
+        summary.battalions += 1;
+        let (mixed, hint) = regional_caption(region, &summary, 1);
+        assert!(mixed.symbol.force_total());
+        assert_eq!(mixed.symbol.label(), "mixed with artillery");
+        assert!(hint.contains("Artillery · L/H") && hint.contains("redeploying"));
+        assert_eq!(
+            crate::counter_style::counter_size(&mixed, Vec2::ZERO),
+            crate::counter_style::FORCE_TOTAL_SIZE
+        );
     }
 
     #[test]

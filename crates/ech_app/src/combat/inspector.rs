@@ -1053,7 +1053,10 @@ fn widget_label(
 ) -> Option<String> {
     Some(match widget {
         BattleWidget::Title => format!("  BATTLE {}  |  {}", selected.map_or_else(|| "?".to_owned(), |id| id.to_string()), view.map_or("UNAVAILABLE", |view| if view.status == CombatStatus::Active { "ENGAGEMENT" } else { "ENDED" })),
-        BattleWidget::Summary => view.map_or_else(|| "Engagement unavailable\nThis window retains its selected battle identity.".to_owned(), |view| format!("{}  |  Microhex ({}, {})\nStarted {}", view.terrain_label, view.target.q(), view.target.r(), view.started)),
+        BattleWidget::Summary => view.map_or_else(|| "Engagement unavailable\nThis window retains its selected battle identity.".to_owned(), |view| {
+            let detail = view.artillery.clone().unwrap_or_else(|| format!("Started {}", view.started));
+            format!("{}  |  Microhex ({}, {})\n{detail}", view.terrain_label, view.target.q(), view.target.r())
+        }),
         BattleWidget::Side(side) => view.map_or_else(|| "Information unavailable".to_owned(), |view| side_label(view, side)),
         BattleWidget::RowIcon(..) => item.map(|row| row.icon.to_owned())?,
         BattleWidget::RowName(..) => item.map(|row| row.label.clone())?,
@@ -1502,6 +1505,7 @@ pub(super) fn update_battle_inspector(
                     |v| {
                         let detail = timeline(v, elapsed, short);
                         if short {
+                            let detail = v.artillery.as_ref().unwrap_or(&detail);
                             format!(
                                 "{}  |  ({}, {})\n{detail}",
                                 v.terrain_label,

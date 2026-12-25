@@ -475,6 +475,7 @@ struct CombatParticipantView {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct CombatDetailView {
+    artillery: Option<String>,
     id: CombatId,
     target: MicroHexCoord,
     terrain_label: String,
@@ -1172,6 +1173,24 @@ fn build_visible_combat_detail_view(
     };
     let terrain = simulation.tile(combat.target()).map(|tile| tile.terrain());
     CombatDetailView {
+        artillery: simulation
+            .state()
+            .fire_support_report(combat.id())
+            .and_then(|report| {
+                let attack = attackers_visible
+                    .then_some(report.attack)
+                    .filter(|&n| n != 0);
+                let defence = defenders_visible
+                    .then_some(report.defence)
+                    .filter(|&n| n != 0);
+                let contribution = match (attack, defence) {
+                    (Some(a), Some(d)) => format!("Atk +{a} · Def +{d}"),
+                    (Some(a), None) => format!("Attack +{a}"),
+                    (None, Some(d)) => format!("Defence +{d}"),
+                    (None, None) => return None,
+                };
+                Some(format!("Artillery t{} · {contribution}", report.tick))
+            }),
         id: combat.id(),
         target: combat.target(),
         terrain_label: terrain.map_or_else(

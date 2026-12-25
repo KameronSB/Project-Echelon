@@ -134,7 +134,7 @@ fn counter_point(world: &mut World, headquarters: bool) -> Option<Vec2> {
                 && (if headquarters {
                     content.symbol == CounterSymbol::Headquarters
                 } else {
-                    content.symbol == CounterSymbol::ForceTotal
+                    content.symbol.force_total()
                 })
                 && *visibility != Visibility::Hidden)
                 .then(|| node_center(node))
@@ -249,7 +249,7 @@ fn audit_counts(world: &mut World) {
         if node.display == Display::None || *visibility == Visibility::Hidden {
             continue;
         }
-        assert_eq!(content.symbol, CounterSymbol::ForceTotal);
+        assert!(content.symbol.force_total());
         assert!(rendered.insert(key.0), "one face per macro/faction");
     }
     assert_eq!(

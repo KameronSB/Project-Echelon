@@ -22,6 +22,7 @@ const INSPECTOR_HEIGHT: f32 = 330.0;
 pub(crate) const LOCAL_INSPECTOR_PAGE_SIZE: usize = 3;
 
 pub(crate) mod dossier;
+pub(crate) use dossier::fire_policy_button;
 mod local_inspector;
 mod unit_inspector;
 
@@ -34,6 +35,25 @@ pub(crate) fn control_help(
     use dossier::{Element as E, IntelligenceControl as I, Page};
     use local_inspector::Action as L;
     use unit_inspector::Action as U;
+    if let Some(E::FirePolicy(policy)) = target.get::<E>() {
+        use ech_sim::FireSupportPolicy::*;
+        return Some(tip(
+            match policy {
+                Automatic => {
+                    "Support eligible battles of the current command. Ctrl-right-click an HQ to arrange a temporary assignment."
+                }
+                Preparation => "Use these guns to support attacks by the current command.",
+                Defensive => "Reserve these guns for battles defending friendly positions.",
+                Priority => {
+                    "Prioritise fire support for the assigned command. Range, readiness and ammunition still apply."
+                }
+                HoldFire => {
+                    "Stop indirect fire and conserve ammunition. Movement orders stay in place."
+                }
+            },
+            "Select one artillery Battalion you control and open Overview.",
+        ));
+    }
     if let Some(action) = target.get::<U>() {
         return Some(tip(
             match action {
