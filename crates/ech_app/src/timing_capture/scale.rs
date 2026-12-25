@@ -29,6 +29,65 @@ pub(super) fn roles_enabled() -> bool {
     std::env::var("ECH_SCALE_ROLES").as_deref() == Ok("1")
 }
 
+pub(super) fn artillery_enabled() -> bool {
+    std::env::var("ECH_SCALE_ARTILLERY").as_deref() == Ok("1")
+}
+
+/// One gun Battalion, eight mixed manoeuvre leaves and the original HQ per
+/// Division. The second column stays behind the lead on both sides. At every
+/// row's q=1 fight, Side A's heavy and Side B's light guns are both in range.
+pub(super) fn artillery_roster(count: usize) -> Result<ech_sim::GameState, String> {
+    use ech_sim::{BattalionType::*, MovementProfile};
+    crate::personnel_ui::personnel_fixture::fixture_with_profiles(count, |division, offset| {
+        let column = division / 2 % 10;
+        let kind = if offset == 1 {
+            // Alternate strategic and ordinary movement within each pair
+            // of neighbouring Divisions. Each row has five of each class.
+            let side_shift = if division.is_multiple_of(2) { 2 } else { 0 };
+            match (column.div_ceil(2) + side_shift) % 4 {
+                0 => LightArtillery,
+                1 => MediumArtillery,
+                2 => HeavyArtillery,
+                _ => SuperHeavyArtillery,
+            }
+        } else {
+            let slot = offset.saturating_sub(1);
+            match (slot as usize + division) % 8 {
+                0 | 4 => Infantry,
+                1 | 5 => MotorisedInfantry,
+                2 => CavalryRecon,
+                3 => MotorisedRecon,
+                6 => ArmouredCarRecon,
+                _ => LightArmour,
+            }
+        };
+        MovementProfile::Specialised(kind)
+    })
+}
+
+/// Read the actual starting and ending roster outside measured frames.
+/// Frame observations use only the simulation's cumulative work counters.
+pub(super) fn artillery_metadata(state: &ech_sim::GameState) -> String {
+    let mut classes = std::collections::BTreeMap::new();
+    let (mut guns, mut ammo, mut pulses) = (0u64, 0u64, 0u64);
+    for unit in state.units() {
+        if let Some(kind) = unit.battalion_type()
+            && kind.artillery().is_some()
+            && let Some(status) = state.artillery_status(unit.id())
+        {
+            *classes.entry(kind).or_insert(0usize) += 1;
+            guns += u64::from(status.operational_guns);
+            ammo += u64::from(status.ammunition);
+            pulses += status.pulses;
+        }
+    }
+    let total = classes.values().sum::<usize>();
+    format!(
+        "artillery_class_counts={classes:?}\nartillery_battalions={total}\noperational_guns={guns}\nartillery_ammunition={ammo}\nartillery_pulses={pulses}\nartillery_work={:?}\n",
+        state.artillery_work()
+    )
+}
+
 /// Rotate nine leaves across the 20 Divisions in a row, varying contact
 /// and transport slots while preserving both sides' role counts.
 pub(super) fn mixed_roster(count: usize) -> Result<ech_sim::GameState, String> {
@@ -65,6 +124,7 @@ pub(super) struct Sample {
     selected: u32,
     admission_ns: u128,
     dense_stacks: usize,
+    artillery: ech_sim::ArtilleryWork,
 }
 
 pub(super) fn install(app: &mut App) {
@@ -132,6 +192,7 @@ fn observe(
     frame.scale.roots = probe.counter_roots;
     frame.scale.moving = state.active_movement_order_ids().len();
     frame.scale.battles = state.combats().len();
+    frame.scale.artillery = state.artillery_work();
     frame.scale.selected = selection.single_selected_unit().map_or(0, |id| id.value());
 }
 
@@ -334,13 +395,13 @@ pub(super) fn write(path: &Path, frames: &[Frame]) -> io::Result<()> {
     );
     writeln!(
         output,
-        "frame,view,zoom,counter_roots_total,moving,battles,selected,admission_ns,dense_stacks,live_entities"
+        "frame,view,zoom,counter_roots_total,moving,battles,selected,admission_ns,dense_stacks,live_entities,artillery_queries_total,artillery_candidates_total,artillery_contributions_total,artillery_range_rebuilds_total"
     )?;
     for (index, frame) in frames.iter().enumerate() {
         let s = &frame.scale;
         writeln!(
             output,
-            "{index},\"{}\",{},{},{},{},{},{},{},{}",
+            "{index},\"{}\",{},{},{},{},{},{},{},{},{},{},{},{}",
             s.label,
             s.zoom,
             s.roots,
@@ -349,7 +410,11 @@ pub(super) fn write(path: &Path, frames: &[Frame]) -> io::Result<()> {
             s.selected,
             s.admission_ns,
             s.dense_stacks,
-            s.live_entities
+            s.live_entities,
+            s.artillery.queries,
+            s.artillery.candidates,
+            s.artillery.contributions,
+            s.artillery.range_rebuilds,
         )?;
     }
     output.flush()
@@ -400,7 +465,7 @@ mod tests {
             }
         }
         for side in [FactionId::SideA, FactionId::SideB] {
-            for kind in BattalionType::ALL {
+            for kind in BattalionType::MANOEUVRE {
                 let &(count, transport, march) = distribution.get(&(side, kind)).unwrap();
                 assert!(transport && march);
                 assert_eq!(
@@ -419,6 +484,55 @@ mod tests {
         assert_eq!(sim.state().active_movement_order_ids().len(), 0);
         assert_eq!(sim.state().redeploying_units().count(), 0);
         assert_eq!(fight(&mut sim).unwrap(), 240);
+        sim.state().validate_combat_indexes().unwrap();
+        sim.state().validate_movement_order_index().unwrap();
+    }
+
+    #[test]
+    fn artillery_scale_delivers_all_classes_to_dense_stacks_and_supports_both_sides() {
+        let state = artillery_roster(1_000).unwrap();
+        let metadata = artillery_metadata(&state);
+        assert!(metadata.contains("artillery_battalions=100\n"));
+        assert!(metadata.contains("operational_guns=1200\n"));
+        for kind in ech_sim::BattalionType::ALL {
+            if kind.artillery().is_some() {
+                assert!(metadata.contains(&format!("{kind:?}: 25")));
+            }
+        }
+        let mut sim = SimulationResource::new(state);
+        move_roster_with_transport(&mut sim, true).unwrap();
+        assert_eq!(sim.state().redeploying_units().count(), 480);
+        let mut moving = std::collections::BTreeSet::new();
+        for unit in sim.state().units() {
+            if let Some(kind) = unit.battalion_type()
+                && kind.artillery().is_some()
+                && unit.position().q().abs() > 4
+            {
+                moving.insert((
+                    unit.faction(),
+                    kind,
+                    sim.state().redeployment(unit.id()).is_some(),
+                ));
+            }
+        }
+        assert_eq!(moving.len(), 2 * 4 * 2);
+        for _ in 0..64 {
+            sim.advance_one_tick();
+        }
+        assert_eq!(sim.state().active_movement_order_ids().len(), 0);
+        assert_eq!(sim.state().redeploying_units().count(), 0);
+        assert_eq!(fight(&mut sim).unwrap(), 240);
+        assert_eq!(sim.state().combats().len(), 5);
+        for _ in 0..64 {
+            sim.advance_one_tick();
+        }
+        assert!(sim.state().artillery_work().contributions >= 10);
+        for row in 0..5 {
+            for column in [2, 12] {
+                let gun = UnitId::new(row * 200 + column);
+                assert!(sim.state().artillery_status(gun).unwrap().pulses > 0);
+            }
+        }
         sim.state().validate_combat_indexes().unwrap();
         sim.state().validate_movement_order_index().unwrap();
     }
