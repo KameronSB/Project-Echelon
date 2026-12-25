@@ -1,5 +1,58 @@
 # Architecture
 
+## Formation Designer V1
+
+[Templates](formation-template-architecture-v1.md) and [company prices](formation-designer-support.md)
+belong to `ech_sim`. The editor owns a disposable, potentially incomplete
+draft. Its command tree uses design-local slot IDs. Current command,
+administrative hierarchy, attachments and personnel accounts belong to
+physical instances. A publication has no deployment path in V1.
+
+The session supplies a trusted country to `ChangeTemplate`. A create, edit
+or duplicate appends a validated immutable record to that country's
+library. Previous versions keep their own summary. The allocator is
+derived from the append-only history. The host rejects a new country
+registry after publication, including at tick zero. Draft changes reprice
+only the open design. The modal suspends play systems while leaving the
+ordinary command boundary available. Closing, switching sides and
+replacing the session respect separate client and simulation lifetimes.
+
+An optional V20 envelope carries design rules version one, the applicable
+pre-designer version and its payload, the ordered library and explicit
+artillery targets. V20 adds one layer and forbids nested V20 data. Empty
+libraries without targets use the original writer. Loading checks the
+canonical bytes of both layers, owner and history continuity, hierarchy,
+material and battle references. Derived summaries and the selected-guns
+reverse index rebuild on load. Older data needs no light anti-tank
+migration. No command may create a deployed unit by editing a version.
+
+### Battle input and simulation
+
+The client resolves marker hits ahead of projected counters using the
+same screen regions as drawing. Panel gestures retain priority through
+release. With only artillery selected, a contextual right-click targets
+an active battle by stable ID. `AssignArtillery` checks the gun's authority,
+physical status, command reach, range, policy and side slots before
+replacing a request. The request is distinct from a live support commitment.
+It precedes ordinary policy ordering for that battle and excludes the gun
+from other battles. The exchange still validates actual participants and
+charges ammunition. The estimator observes the same explicit priority and
+target restriction. No presentation action produces combat power.
+
+Player Halt uses the country-bound `ClearMovementPlan` path for explicit
+country sessions. It removes active and reserve attackers through the
+existing withdrawal path, keeps unrelated participants and retains a
+manual hold. Internal queue maintenance and Resume plan do not acquire
+that hold. A defender cannot escape through this command. See the
+[walkthroughs and native evidence](formation-designer-v1.md).
+
+The [movement measurements](evidence/formation-designer-v1/headless.md)
+cover two disposable accelerators. Exact-key adjacency counts do not
+depend on bucket order. Tick changes feed sorted depth batches directly.
+Recovery within a readiness band still updates visible progress, checks
+policy thresholds and notifies reserves. Neither optimisation uses a
+company or iterates over saved designs.
+
 ## Combat Support V2
 
 The [nine exercises](combat-support-v2.md) use the same Northern Italy V3

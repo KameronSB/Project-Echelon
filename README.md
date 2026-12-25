@@ -13,6 +13,16 @@ country. Choose **Human vs human** for the default manual sandbox. Press
 require the validated Northern Italy V3 runtime files. A fresh clone needs a
 local installation. [V3 package setup](docs/northern-italy-v3-package.md)
 
+Press **F2** to design a Regiment, Brigade or Division. Save a version,
+duplicate it to compare costs and use **Menu → Save Game** to keep the
+library. Designs do not raise units. The [Formation Designer V1 walkthroughs](docs/formation-designer-v1.md)
+include ten guided starts under **Scenarios → Developer / Legacy → Gameplay review**.
+
+With artillery selected, right-click a gold battle marker to request
+indirect fire. Use **Attack only** for adjacent direct combat. Left-click a
+battle label to inspect it. **Halt** withdraws selected attackers in place.
+Use **Resume plan** to return them to automation.
+
 For a faster move behind the front, select a unit or command, press **B**
 and right-click friendly ground. Battalions trade organisation for speed
 and hold after reassembly. Press **B** again for normal marches and attacks.
