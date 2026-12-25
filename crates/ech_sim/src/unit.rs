@@ -165,6 +165,26 @@ pub struct Unit {
 }
 
 impl Unit {
+    /// Creates a non-combatant regimental HQ including its artillery support staff.
+    #[must_use]
+    pub fn new_artillery_headquarters(
+        id: UnitId,
+        faction: FactionId,
+        technical_label: impl Into<String>,
+        position: MicroHexCoord,
+    ) -> Self {
+        let mut headquarters = Self::new_with_role(
+            id,
+            faction,
+            technical_label,
+            position,
+            MovementProfile::ProvisionalGround,
+            UnitRole::Headquarters,
+        );
+        headquarters.combat_profile = CombatProfileId::ArtilleryRegimentHeadquarters;
+        headquarters
+    }
+
     /// Creates a full-strength Battalion for scenario placement.
     #[must_use]
     pub fn new_battalion(
@@ -271,8 +291,17 @@ impl Unit {
     /// Reject mismatched or noncanonical IDs before exposing restored authority.
     pub(crate) fn valid_profiles(&self) -> bool {
         let profile = self.combat_profile();
-        (self.movement_profile, self.combat_profile)
-            == Self::canonical_profiles(self.role, self.movement_profile)
+        let canonical = match self.combat_profile {
+            CombatProfileId::ArtilleryRegimentHeadquarters => {
+                self.role == UnitRole::Headquarters
+                    && self.movement_profile == MovementProfile::ProvisionalGround
+            }
+            _ => {
+                (self.movement_profile, self.combat_profile)
+                    == Self::canonical_profiles(self.role, self.movement_profile)
+            }
+        };
+        canonical
             && self.maximum_strength == profile.maximum_strength()
             && self.maximum_organisation == profile.maximum_organisation()
     }

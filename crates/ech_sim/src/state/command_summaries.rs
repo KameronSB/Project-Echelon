@@ -10,7 +10,10 @@ impl GameState {
     /// Current on-map physical Battalions by BattalionType::ALL, including
     /// reserves. Operational reporting has exactly one parent per child.
     #[must_use]
-    pub fn battalion_composition(&self, formation: FormationId) -> [u32; 6] {
+    pub fn battalion_composition(
+        &self,
+        formation: FormationId,
+    ) -> [u32; crate::BattalionType::ALL.len()] {
         self.composition
             .get(&formation)
             .copied()

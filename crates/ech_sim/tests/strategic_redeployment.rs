@@ -779,7 +779,7 @@ fn both_countries_redeploy_every_supported_echelon_from_ordinary_free_play() {
 fn mixed_roles_redeploy_every_supported_echelon_for_both_countries() {
     let game = italy(true);
     for side in [SideA, SideB] {
-        for kind in BattalionType::ALL {
+        for kind in BattalionType::MANOEUVRE {
             assert!(
                 game.units()
                     .any(|unit| unit.faction() == side && unit.battalion_type() == Some(kind))

@@ -180,7 +180,12 @@ impl PersonnelConfig {
         match unit.battalion_type() {
             Some(BattalionType::Infantry) => self.infantry_establishment,
             Some(kind) => kind.definition().personnel,
-            None => self.headquarters_establishment,
+            None => match unit.combat_profile_id() {
+                crate::CombatProfileId::ArtilleryRegimentHeadquarters => {
+                    PersonnelCounts::new(260, 30, 10)
+                }
+                _ => self.headquarters_establishment,
+            },
         }
     }
 }
