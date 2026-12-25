@@ -16,7 +16,7 @@ impl Opponent {
                         // A root without a current legal superior can still
                         // participate in creating a new command.
                         r.battalions > 0
-                            && !game.artillery_regiment(r.formation)
+                            && !game.support_regiment(r.formation)
                             && game
                                 .validate_army_sources(issuing_faction, &[r.formation])
                                 .is_ok()
@@ -193,7 +193,7 @@ impl Opponent {
                 .oob
                 .current_children(corps, now)
                 .enumerate()
-                .any(|(n, f)| n >= ROOT_LIMIT || game.artillery_regiment(f.id()))
+                .any(|(n, f)| n >= ROOT_LIMIT || game.support_regiment(f.id()))
             {
                 return None;
             }
@@ -205,7 +205,7 @@ impl Opponent {
             .take(ROOT_LIMIT)
         {
             let id = row.formation;
-            if !game.artillery_regiment(id)
+            if !game.support_regiment(id)
                 || game.battle_group_for_host(id).is_some()
                 || game.oob.effective_parent(id, now).is_some()
                 || game

@@ -13,12 +13,29 @@ pub fn build_artillery_northern_italy_free_play(
     map: MicroHexMap,
     crossings: RiverCrossings,
 ) -> Result<GameState, String> {
+    build(map, crossings, false)
+}
+
+/// Mixed V3 Free Play with organic specialists and a separate unassigned
+/// support Regiment on each side. The same rosters power all nine lessons.
+pub fn build_support_northern_italy_free_play(
+    map: MicroHexMap,
+    crossings: RiverCrossings,
+) -> Result<GameState, String> {
+    build(map, crossings, true)
+}
+
+fn build(
+    map: MicroHexMap,
+    crossings: RiverCrossings,
+    specialists: bool,
+) -> Result<GameState, String> {
     if crossings.rules() != Some(RiverCrossingRules::v1()) {
         return Err("Artillery requires the Free Play V3 river environment".into());
     }
     let mut game = GameState::new(map);
     game.set_river_crossings(crossings)?;
-    crate::scenario::deploy_italy_roster(&mut game, true)?;
+    crate::scenario::deploy_italy_units(&mut game, true, specialists)?;
     let mut oob = game.oob().definition().clone();
     use BattalionType::{
         HeavyArtillery as Heavy, LightArtillery as Light, MediumArtillery as Medium,
@@ -53,6 +70,15 @@ pub fn build_artillery_northern_italy_free_play(
             (Medium, Cell::new(-1, 2)),
         ];
         let reserve = [(Heavy, Cell::new(-2, 3)), (Siege, Cell::new(-2, 1))];
+        let divisional = [
+            (BattalionType::LightAntiTank, Cell::new(-1, 4)),
+            (BattalionType::LightAntiAir, Cell::new(-2, 4)),
+            (BattalionType::CombatEngineer, Cell::new(-1, 3)),
+        ];
+        let independent = [
+            (BattalionType::HeavyAntiTank, Cell::new(0, 0)),
+            (BattalionType::HeavyAntiAir, Cell::new(-2, 5)),
+        ];
         for (offset, slot, label, site, units) in [
             (
                 70,
@@ -68,16 +94,41 @@ pub fn build_artillery_northern_italy_free_play(
                 Cell::new(-4, 4),
                 reserve.as_slice(),
             ),
+            (
+                85,
+                80,
+                "Divisional Support Regiment",
+                Cell::new(-3, 4),
+                divisional.as_slice(),
+            ),
+            (
+                86,
+                84,
+                "Independent Support Regiment",
+                Cell::new(-3, 5),
+                independent.as_slice(),
+            ),
         ] {
-            let organic = offset == 70;
+            if offset >= 85 && !specialists {
+                continue;
+            }
+            let organic = matches!(offset, 70 | 85);
             let regiment = FormationId::new(formation_base + offset);
             let hq = UnitId::new(unit_base + slot);
-            game.insert_unit(Unit::new_artillery_headquarters(
-                hq,
-                side,
-                format!("{tag} {label} HQ"),
-                place(&game, site)?,
-            ))
+            let name = format!("{tag} {label} HQ");
+            let location = place(&game, site)?;
+            game.insert_unit(if offset >= 85 {
+                Unit::new_with_role(
+                    hq,
+                    side,
+                    name,
+                    location,
+                    crate::MovementProfile::ProvisionalGround,
+                    crate::UnitRole::Headquarters,
+                )
+            } else {
+                Unit::new_artillery_headquarters(hq, side, name, location)
+            })
             .map_err(|e| e.to_string())?;
             let record = FormationRecord::new(
                 regiment,
@@ -85,7 +136,12 @@ pub fn build_artillery_northern_italy_free_play(
                 side,
                 format!("{tag} {label}"),
                 organic.then_some(FormationId::new(formation_base + 10)),
-                if organic { 3 } else { 5 },
+                match offset {
+                    70 => 3,
+                    85 => 4,
+                    80 => 5,
+                    _ => 6,
+                },
                 None,
                 Some(hq),
                 true,

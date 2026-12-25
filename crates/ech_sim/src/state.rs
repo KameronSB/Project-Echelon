@@ -4,6 +4,7 @@ mod artillery_combat;
 mod artillery_readiness;
 mod battle_groups;
 mod cohesion;
+mod combat_support;
 mod command_hierarchy;
 mod command_lifecycle;
 mod fire_support;
@@ -13,6 +14,7 @@ mod containment;
 mod continuity;
 mod defensive;
 mod enemy_handling;
+pub(crate) mod engineering;
 mod fallback;
 mod formation_advance;
 mod tactical;
@@ -47,6 +49,7 @@ pub use relocation::PlayerMarchBatch;
 mod reserve_formations;
 pub(crate) mod strength;
 mod supply;
+pub(crate) mod support;
 mod unit_duty;
 
 use std::{
@@ -8067,10 +8070,18 @@ impl GameState {
         let attacker_defence = aggregate_combat_value(&self.units, &attackers, false);
         let defender_attack = self.aggregate_unit_combat_value(&defenders, true);
         let defender_defence = aggregate_combat_value(&self.units, &defenders, false);
-        let (attack_support, defence_support, guns) =
+        let (attack_support, defence_support, mut guns) =
             self.support_combat_pulse(&combat, &attackers, &defenders);
-        let attacker_attack = attacker_attack.saturating_add(attack_support);
-        let defender_attack = defender_attack.saturating_add(defence_support);
+        let assistance = self.local_support_pulse(&combat, &attackers, &defenders, &mut guns);
+        // Reduce only direct armour. Indirect fire and other combatants
+        // retain their normal contribution to the original loss budgets.
+        let attacker_attack = attacker_attack
+            .saturating_sub(assistance.defender_at)
+            .saturating_add(attack_support);
+        let defender_attack = defender_attack
+            .saturating_sub(assistance.attacker_at)
+            .saturating_add(defence_support);
+        let defender_defence = defender_defence.saturating_add(assistance.prepared_defence);
         let (defender_org_loss, defender_strength_loss) =
             crate::combat::loss_budget(attacker_attack, defender_defence, self.combat_rules);
         let (attacker_org_loss, attacker_strength_loss) =
@@ -8909,7 +8920,7 @@ impl GameState {
 
         match status {
             OrderStatus::Waiting => {
-                let duration = self.compute_edge_duration_for_order(unit_id);
+                let duration = self.begin_supported_edge(unit_id);
                 let Some(order) = self.orders.get_mut(&unit_id) else {
                     return false;
                 };
@@ -9063,7 +9074,7 @@ impl GameState {
                 self.finish_waypoint(unit_id, next);
             }
         } else {
-            let duration = self.compute_edge_duration_for_order(unit_id);
+            let duration = self.begin_supported_edge(unit_id);
             if let Some(order) = self.orders.get_mut(&unit_id) {
                 if let Some(leg) = order.active_route_mut() {
                     leg.set_ticks_remaining(duration);
@@ -9448,8 +9459,7 @@ fn unit_represents_manoeuvre_strength(unit: &Unit) -> bool {
     unit.role() == crate::UnitRole::Battalion
         && unit
             .battalion_type()
-            .and_then(crate::BattalionType::artillery)
-            .is_none()
+            .is_some_and(|kind| kind.artillery().is_none() && kind.support().is_none())
         && unit.may_initiate_combat()
         && unit.is_on_map()
         && unit.strength().value() > 0
@@ -10049,7 +10059,7 @@ mod order_tests {
             .unwrap();
         issue_accept(&mut state, 1, MicroHexCoord::new(2, 0));
 
-        // Edge (0,0)→(1,0) costs 6 plains ticks. After 5 ticks the unit is still
+        // Edge (0,0)â†’(1,0) costs 6 plains ticks. After 5 ticks the unit is still
         // at the origin.
         for _ in 0..5 {
             state.advance_one_tick();
@@ -10072,7 +10082,7 @@ mod order_tests {
             .unwrap();
         issue_accept(&mut state, 1, MicroHexCoord::new(2, 0));
 
-        // 6 ticks for the first edge (Waiting→Moving consumes 1, then 5 more).
+        // 6 ticks for the first edge (Waitingâ†’Moving consumes 1, then 5 more).
         state.advance_ticks(6);
 
         assert_eq!(
@@ -12536,7 +12546,7 @@ mod contact_movement_tests {
         );
     }
 
-    /// (0,0)→(1,0) with an enemy at (1,1) adjacent to (1,0).
+    /// (0,0)â†’(1,0) with an enemy at (1,1) adjacent to (1,0).
     /// Contact friction adds 8 ticks to the edge entering (1,0).
     #[test]
     fn contacted_edge_receives_exactly_configured_delay_once() {
@@ -12690,9 +12700,9 @@ mod contact_movement_tests {
         state.insert_unit(side_b_unit(2, enemy_adjacent)).unwrap();
         issue_accept(&mut state, 1, MicroHexCoord::new(2, 0));
 
-        // The first edge (0,0)→(1,0) has contact friction (enemy at (1,1) is
+        // The first edge (0,0)â†’(1,0) has contact friction (enemy at (1,1) is
         // adjacent to (1,0)): 6+8=14 ticks. After 14 ticks the unit enters
-        // (1,0) and the next edge begins. The second edge (1,0)→(2,0) also has
+        // (1,0) and the next edge begins. The second edge (1,0)â†’(2,0) also has
         // contact friction (enemy still adjacent to (1,0)): 6+8=14 ticks.
         // Now remove the enemy's influence by moving it away (cancel won't
         // work since we can't remove units). Instead, just verify the first
@@ -12722,7 +12732,7 @@ mod contact_movement_tests {
         state2.insert_unit(side_b_unit(2, enemy_adjacent)).unwrap();
         issue_accept(&mut state2, 1, MicroHexCoord::new(2, 0));
 
-        // Advance 14 ticks — unit enters (1,0), second edge begins with friction.
+        // Advance 14 ticks â€” unit enters (1,0), second edge begins with friction.
         state2.advance_ticks(14);
         assert_eq!(
             state2.unit(UnitId::new(1)).unwrap().position(),
@@ -12730,7 +12740,7 @@ mod contact_movement_tests {
         );
 
         // The second edge's duration was established at 14 (with friction). It
-        // will take 14 more ticks even if conditions change — but the enemy is
+        // will take 14 more ticks even if conditions change â€” but the enemy is
         // still there so we can't easily test "changed" conditions. Instead,
         // verify the second edge still takes 14 ticks.
         state2.advance_ticks(13);

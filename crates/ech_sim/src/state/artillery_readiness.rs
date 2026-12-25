@@ -27,8 +27,13 @@ impl GameState {
     }
 
     fn deploy_artillery(&mut self, id: UnitId) {
-        if let Some(class) = self.unit(id).and_then(|u| u.battalion_type()?.artillery()) {
-            self.set_artillery_phase(id, ArtilleryPhase::Deploying, class.deployment_ticks);
+        if let Some(kind) = self.unit(id).and_then(crate::Unit::battalion_type)
+            && let Some(delay) = kind
+                .artillery()
+                .map(|c| c.deployment_ticks)
+                .or_else(|| kind.support().map(|c| c.deployment_ticks))
+        {
+            self.set_artillery_phase(id, ArtilleryPhase::Deploying, delay);
         }
     }
 
@@ -45,7 +50,7 @@ impl GameState {
         }
     }
 
-    fn set_artillery_phase(&mut self, id: UnitId, phase: ArtilleryPhase, delay: u64) {
+    pub(super) fn set_artillery_phase(&mut self, id: UnitId, phase: ArtilleryPhase, delay: u64) {
         let Some(record) = self.artillery.records.get_mut(&id) else {
             return;
         };
