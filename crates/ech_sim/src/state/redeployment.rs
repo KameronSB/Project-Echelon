@@ -436,7 +436,9 @@ impl GameState {
         to: MicroHexCoord,
         pace: Option<[u16; 3]>,
     ) -> TravelTicks {
-        let Some(cost) = self.adjacent_travel_cost(id, from, to) else {
+        // Admission prices the route before the transport order exists. Use
+        // the full river charge even when a local engineer is ready.
+        let Some(cost) = self.adjacent_travel_cost_for(id, from, to, false) else {
             return TravelTicks::new(1);
         };
         let delay = pace

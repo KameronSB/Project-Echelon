@@ -167,6 +167,42 @@ fn march(state: &mut GameState, id: UnitId, target: MicroHexCoord) {
 }
 
 #[test]
+fn transport_eta_and_execution_both_keep_full_crossing_cost() {
+    for side in [FactionId::SideA, FactionId::SideB] {
+        let mut game = fixture(side, BattalionType::CombatEngineer, false);
+        let price = game.adjacent_travel_cost(FIRST, ORIGIN, END).unwrap();
+        assert_eq!(price.engineer, Some(TEAM));
+        let result = game.apply_command(&GameCommand::Redeploy {
+            unit_ids: vec![FIRST],
+            target: END,
+            append: false,
+        });
+        let CommandResult::GroupAreaMove(group) = result else {
+            panic!("unexpected receipt {result:?}");
+        };
+        let [assignment] = group.assigned.as_slice() else {
+            panic!("unexpected group {group:?}");
+        };
+        assert_eq!(assignment.destination, END);
+        // Three ticks each to load and reassemble, two on the plain and
+        // twelve across the river. Individual assistance would save six.
+        let eta = assignment.estimated_arrival.unwrap().value();
+        assert_eq!(eta, 20);
+        for tick in 0..eta {
+            let transit = game.redeployment(FIRST).unwrap();
+            assert_eq!(transit.eta.value(), eta - tick);
+            game.advance_one_tick();
+        }
+        assert_eq!(
+            game.redeployment(FIRST).unwrap().phase,
+            crate::RedeploymentPhase::Arrived
+        );
+        assert_eq!(game.unit(FIRST).unwrap().position(), END);
+        assert_eq!(game.support_status(TEAM).unwrap().duties, 0);
+    }
+}
+
+#[test]
 fn engineering_crossing_is_local_bounded_and_charged_once_across_restore() {
     for side in [FactionId::SideA, FactionId::SideB] {
         let mut game = fixture(side, BattalionType::CombatEngineer, false);
