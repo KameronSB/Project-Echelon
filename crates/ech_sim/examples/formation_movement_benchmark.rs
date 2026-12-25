@@ -42,6 +42,7 @@ struct Options {
     roles: bool,
     artillery: bool,
     support: bool,
+    templates: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -71,6 +72,7 @@ impl Options {
             roles: false,
             artillery: false,
             support: false,
+            templates: false,
         };
         for argument in std::env::args().skip(1) {
             if let Some(value) = argument.strip_prefix("--divisions=") {
@@ -81,6 +83,8 @@ impl Options {
                 options.divisions = vec![count];
             } else if let Some(value) = argument.strip_prefix("--strategic=") {
                 options.strategic = Some(strategic::Case::parse(value)?);
+            } else if argument == "--templates" {
+                options.templates = true;
             } else if argument == "--roles" {
                 options.roles = true;
             } else if argument == "--artillery" || argument == "--support" {
@@ -127,6 +131,9 @@ impl Options {
         if !(1..=20).contains(&options.repeats) || !(120..=1200).contains(&options.ticks) {
             return Err("use 1..20 repeats and 120..1200 ticks".into());
         }
+        if options.templates && !options.support {
+            return Err("--templates requires --support and --strategic".into());
+        }
         if options.strategic.is_some() {
             if options.divisions.len() != 1
                 || options.total_divisions.is_some()
@@ -140,7 +147,7 @@ impl Options {
                 || options.read_checkpoint.is_some()
             {
                 return Err(
-                    "use --strategic with --divisions, --repeats, --ticks, --roles, --artillery, --support and --output only".into(),
+                    "use --strategic with --divisions, --repeats, --ticks, --roles, --artillery, --support, --templates and --output only".into(),
                 );
             }
         } else if options.roles {
