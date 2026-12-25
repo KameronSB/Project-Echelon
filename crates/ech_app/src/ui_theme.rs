@@ -376,6 +376,12 @@ impl UiInputCapture {
         }
     }
 
+    /// Battle labels sit above projected counters, but below modal panels.
+    pub(crate) fn capture_battle_press(&mut self) {
+        self.counter_pointer_frame(true, true);
+        self.pointer_frame(true, true, true);
+    }
+
     pub(crate) fn set_browser_keyboard(&mut self, active: bool) {
         self.external_keyboard = active;
         if active {
@@ -407,6 +413,9 @@ fn continuing_left_gesture(mouse: &ButtonInput<MouseButton>) -> bool {
 
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 pub(crate) fn route_ui_input(
+    designer: Option<Res<crate::designer::Designer>>,
+    designer_controls: Query<&crate::designer::Action>,
+    guide_controls: Query<(), With<crate::session::guided::Control>>,
     wheel: Option<Res<bevy::input::mouse::AccumulatedMouseScroll>>,
     windows: Query<&Window, With<PrimaryWindow>>,
     mouse: Res<ButtonInput<MouseButton>>,
@@ -503,7 +512,7 @@ pub(crate) fn route_ui_input(
         && mouse.get_pressed().next().is_none()
         && wheel.is_some_and(|wheel| wheel.delta.y != 0.);
     let over_panel = over
-        && (wheel_candidate || mouse.just_pressed(MouseButton::Left))
+        && (wheel_candidate || mouse.any_just_pressed([MouseButton::Left, MouseButton::Right]))
         && cursor.is_some_and(|point| {
             surfaces.iter().any(
                 |(_, computed, transform, node, inherited, visible, _, clip, counter, marker)| {
@@ -518,8 +527,8 @@ pub(crate) fn route_ui_input(
         });
     capture.wheel_over_counter = wheel_candidate && !over_panel;
     capture.counter_pointer_frame(
-        over_panel && mouse.just_pressed(MouseButton::Left),
-        mouse.pressed(MouseButton::Left),
+        over_panel && mouse.any_just_pressed([MouseButton::Left, MouseButton::Right]),
+        mouse.any_pressed([MouseButton::Left, MouseButton::Right]),
     );
     capture.pointer_frame(
         over,
@@ -545,6 +554,13 @@ pub(crate) fn route_ui_input(
     }
     let mut eligible = buttons
         .iter()
+        .filter(|(id, ..)| {
+            guide_controls.contains(*id)
+                || crate::designer::allows_focus(
+                    designer.as_deref(),
+                    designer_controls.get(*id).ok(),
+                )
+        })
         .filter(
             |(_, node, computed, transform, inherited, visible, enabled, clip, _)| {
                 node.display != Display::None
@@ -665,6 +681,29 @@ fn ui_node_has_visible_area(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn battle_marker_precedes_projected_counter_and_yields_to_real_panels() {
+        let mut capture = UiInputCapture::default();
+        let mut mouse = ButtonInput::default();
+        mouse.press(MouseButton::Left);
+        capture.capture_counter_pointer(Some(&mouse));
+        // This is the failed condition on the previous client. A face had
+        // already consumed the map and therefore suppressed its battle label.
+        assert!(capture.blocks_map_pointer());
+        assert!(!capture.blocks_counter_click());
+        capture.capture_battle_press();
+        assert!(capture.blocks_counter_click());
+        capture.counter_pointer_frame(false, false);
+        assert!(capture.blocks_counter_click(), "consume the marker release");
+        capture.counter_pointer_frame(false, false);
+        assert!(!capture.blocks_counter_click());
+        {
+            capture.counter_pointer_frame(true, true);
+            assert!(capture.blocks_counter_click(), "panel press must win");
+            capture.counter_pointer_frame(false, false);
+        }
+    }
 
     #[test]
     fn panel_drag_owns_motion_and_release_outside_even_after_closing() {

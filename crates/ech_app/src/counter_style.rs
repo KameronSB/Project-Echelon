@@ -471,7 +471,7 @@ fn grade_width(mark: Option<&str>) -> f32 {
 
 pub(crate) type Stroke = (f32, f32, f32, f32);
 
-fn symbol_strokes(symbol: CounterSymbol) -> Vec<Stroke> {
+pub(crate) fn symbol_strokes(symbol: CounterSymbol) -> Vec<Stroke> {
     let mut lines = vec![
         (0.7, 0.7, 17.3, 0.7),
         (17.3, 0.7, 17.3, 11.3),

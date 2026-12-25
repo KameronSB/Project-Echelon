@@ -286,6 +286,7 @@ impl GameState {
         setup: &CountrySetup,
     ) -> Result<(), String> {
         if self.countries.explicit
+            || !self.templates.is_empty()
             || self.personnel.enabled()
             || self.clock().elapsed() != SimTick::ZERO
             || self.orders().next().is_some()

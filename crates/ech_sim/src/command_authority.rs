@@ -38,6 +38,9 @@ impl GameCommand {
                     | Self::TransferFormations { .. }
                     | Self::SetCommandRetention { .. }
                     | Self::SetFireSupportPolicy { .. }
+                    | Self::ClearMovementPlan { .. }
+                    | Self::AssignArtillery { .. }
+                    | Self::ChangeTemplate { .. }
                     | Self::DisbandEmptyCommand { .. }
                     | Self::Reorganise { .. }
                     | Self::CancelHandoff { .. }
@@ -267,7 +270,17 @@ impl GameState {
             | GameCommand::DisbandEmptyCommand { formation } => {
                 return self.command_formation_country(*formation) == Some(actor);
             }
-            GameCommand::SetFireSupportPolicy { unit_id, .. } => {
+            GameCommand::ChangeTemplate {
+                issuing_faction, ..
+            } => {
+                return controller == Controller::Human && *issuing_faction == country.faction;
+            }
+            GameCommand::AssignArtillery { unit_id, .. } => {
+                return controller == Controller::Human
+                    && self.unit_country(*unit_id) == Some(actor);
+            }
+            GameCommand::ClearMovementPlan { unit_id }
+            | GameCommand::SetFireSupportPolicy { unit_id, .. } => {
                 return self.unit_country(*unit_id) == Some(actor);
             }
             GameCommand::TransferFormations {
@@ -423,7 +436,9 @@ impl GameState {
                 .oob()
                 .formation(*formation)
                 .is_some_and(|f| f.faction() == faction),
-            GameCommand::SetFireSupportPolicy { unit_id, .. } => {
+            GameCommand::ChangeTemplate { .. } => false,
+            GameCommand::AssignArtillery { unit_id, .. }
+            | GameCommand::SetFireSupportPolicy { unit_id, .. } => {
                 self.unit(*unit_id).is_some_and(|u| u.faction() == faction)
             }
             GameCommand::Reorganise { .. } | GameCommand::CancelHandoff { .. } => false,

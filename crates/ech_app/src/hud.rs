@@ -305,6 +305,7 @@ struct ObjectiveStatus;
 struct LocateMissionObjective;
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 enum TopControl {
+    Designer,
     View,
     Tint,
     Objectives,
@@ -545,6 +546,26 @@ fn setup(
             button(parent, "Panels", HudAction::Dock, 8., 6., 82., &theme);
             button(parent, "Menu", HudAction::Menu, 8., 36., 82., &theme);
             strategic::spawn_controls(parent, &theme, images.as_deref_mut());
+            parent
+                .spawn((
+                    Button,
+                    TopControl::Designer,
+                    crate::designer::Action::Open,
+                    crate::ui_theme::UiButtonEnabled(true),
+                    crate::ui_theme::UiPointerSurface,
+                    Node {
+                        position_type: PositionType::Absolute,
+                        align_items: AlignItems::Center,
+                        justify_content: JustifyContent::Center,
+                        ..default()
+                    },
+                    BackgroundColor(theme.button_normal),
+                ))
+                .with_child((
+                    Text::new("Designer  F2"),
+                    crate::ui_theme::widgets::label(13., 620),
+                    TextColor(theme.accent),
+                ));
             for (label, action, marker) in [
                 (
                     "View: Auto",

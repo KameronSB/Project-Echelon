@@ -137,6 +137,7 @@ impl GameState {
                     .insert(id);
             }
         }
+        self.restore_fire_targets()?;
         self.artillery_index.work = Default::default();
         Ok(())
     }

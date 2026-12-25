@@ -3084,6 +3084,58 @@ fn queue_movement_commands(
         {
             return;
         }
+        // With only gun Battalions selected, an active battle is a fire
+        // target. A failed request never falls through to a ground attack.
+        // Marker geometry is above the world counters and reports its own ID.
+        if mode == crate::toolbar::ActiveMapTool::None
+            && !selection.units.is_empty()
+            && !formations
+                .selection
+                .as_deref()
+                .is_some_and(|ids| selection.explicit_mixed(ids))
+            && let Some(sim) = simulation.as_deref()
+            && selection
+                .units
+                .iter()
+                .all(|gun| sim.state().artillery_status(gun).is_some())
+        {
+            let marker = combat_capture
+                .as_deref()
+                .and_then(crate::combat::CombatPointerCapture::marker_under_pointer);
+            let terrain = (!blocked).then_some(selection.hovered).flatten();
+            if let Some(combat_id) =
+                marker.or_else(|| terrain.and_then(|hex| sim.state().active_combat_at(hex)))
+            {
+                for unit_id in selection.units.iter() {
+                    queue.push(GameCommand::AssignArtillery { unit_id, combat_id });
+                }
+                feedback.set(format!(
+                    "Requested indirect support for battle {combat_id}."
+                ));
+                return;
+            }
+            if let Some(hex) = terrain
+                && let Some(side) = selection.units.faction()
+            {
+                if sim.state().control_at(hex)
+                    == Some(ech_sim::TerritorialControl::Controlled(side))
+                {
+                    let order = movement_order_resolution(
+                        &selection,
+                        hex,
+                        modifiers.shift,
+                        "Artillery move",
+                    );
+                    feedback.set(order.feedback);
+                    if let Some(command) = order.command {
+                        queue.push(command);
+                    }
+                } else {
+                    feedback.set("Select an active battle for indirect fire. Use Attack for adjacent direct combat.");
+                }
+            }
+            return;
+        }
         if !blocked && let Some(destination) = selection.hovered {
             if selection.units.is_empty() {
                 feedback.set("Select a unit or whole formation before issuing a direct map order.");
@@ -5859,6 +5911,79 @@ mod tests {
         assert_eq!(
             app.world().resource::<SimulationResource>().state(),
             &before
+        );
+    }
+
+    #[test]
+    #[ignore = "requires the installed Northern Italy V3 map"]
+    fn designer_artillery_context_orders_do_not_march_into_an_active_battle() {
+        let map = ech_core::imported_map::ImportedMap::load(std::path::Path::new(
+            &std::env::var_os("ECH_V3_ASSET_DIR").unwrap(),
+        ))
+        .unwrap();
+        let rivers = ech_sim::RiverCrossings::from_imported(
+            &map.rivers,
+            &map.map,
+            ech_sim::RiverCrossingRules::v1(),
+        )
+        .unwrap();
+        let mut state = ech_sim::build_artillery_northern_italy_free_play(map.map, rivers).unwrap();
+        state
+            .prepare_fire_review(ech_sim::FireReview::Compare)
+            .unwrap();
+        let gun = UnitId::new(1061);
+        let side = state.unit_country(gun).unwrap();
+        let target = MicroHexCoord::new(1, 2);
+        let mut selection = MapSelection {
+            hovered: Some(target),
+            ..default()
+        };
+        selection.select_unit(gun, FactionId::SideA, false);
+        use crate::toolbar::ActiveMapTool;
+        let orders = |tool, destination| {
+            let mut selection = selection.clone();
+            selection.hovered = Some(destination);
+            queued_right_click_commands(
+                selection,
+                SimulationResource::for_player(state.clone(), FactionId::SideA),
+                tool,
+                None,
+                false,
+            )
+        };
+        // Direct combat is restricted to adjacent targets. The same
+        // non-adjacent battle remains a valid indirect order destination.
+        let adjacent = state.unit(UnitId::new(2063)).unwrap().position();
+        assert!(orders(ActiveMapTool::Attack, target).is_empty());
+        assert!(matches!(
+            orders(ActiveMapTool::Attack, adjacent).as_slice(),
+            [GameCommand::PlayerAttack { .. }]
+        ));
+        assert!(orders(ActiveMapTool::None, adjacent).is_empty());
+        assert!(matches!(
+            orders(ActiveMapTool::None, MicroHexCoord::new(0, 2)).as_slice(),
+            [GameCommand::PlayerMove { .. }]
+        ));
+        let commands = orders(ActiveMapTool::None, target);
+        assert_eq!(
+            commands,
+            [GameCommand::AssignArtillery {
+                unit_id: gun,
+                combat_id: state.active_combat_at(target).unwrap()
+            }]
+        );
+        let start = state.unit(gun).unwrap().position();
+        let result = state.apply_country_command(side, &commands[0]).unwrap();
+        assert!(matches!(
+            result,
+            ech_sim::CommandResult::FireSupportRejected(_)
+        ));
+        state.advance_ticks(16);
+        assert!(
+            !state.has_player_order(gun)
+                && state.engagement_for_unit(gun).is_none()
+                && state.unit(gun).unwrap().position() == start,
+            "{commands:?} -> {result:?}"
         );
     }
 

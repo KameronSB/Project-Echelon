@@ -1411,10 +1411,10 @@ fn poll_job(world: &mut World) {
                 name,
                 load_ms,
             } = *loaded;
-            let lesson = session::guided::fire::matching_reload(world, &name, simulation.state());
+            let lesson = session::guided::fire::reload_lesson(world, &name, simulation.state());
             session::install_saved_session(world, choice, simulation, imported);
-            if lesson {
-                session::guided::fire::resumed(world);
+            if let Some(key) = lesson {
+                session::guided::fire::resumed(world, key);
             }
             let mut saves = world.resource_mut::<SaveLoad>();
             saves.identity = Some(Ok(identity));

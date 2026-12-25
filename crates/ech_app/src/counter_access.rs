@@ -536,6 +536,7 @@ fn inspect(inspector: &mut InspectorState, key: LocalInspection) {
 
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn input(
+    battle: Option<Res<crate::combat::CombatPointerCapture>>,
     gesture: SelectionGestureInput,
     windows: Query<&Window, With<PrimaryWindow>>,
     buttons: Query<(
@@ -568,6 +569,13 @@ fn input(
 ) {
     access.hovered_coordinate = None;
     access.pointer_blocked = false;
+    if battle
+        .as_deref()
+        .is_some_and(|b| b.marker_under_pointer().is_some())
+    {
+        access.clicks.cancel();
+        return;
+    }
     let Some(mouse) = gesture.mouse.as_deref() else {
         return;
     };

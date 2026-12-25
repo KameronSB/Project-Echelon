@@ -299,6 +299,7 @@ pub(crate) fn switch_controlled_faction(world: &mut World, faction: ech_sim::Fac
     world.insert_resource(crate::defensive::DefensivePanel::default());
     world.insert_resource(crate::relocation::RelocationUi::default());
     world.insert_resource(crate::battle_groups::BattleGroupUi::default());
+    crate::designer::reset(world);
     world.insert_resource(crate::frontline_objective::ObjectiveTool::default());
     world.insert_resource(crate::combat::CombatPanelState::default());
     world.insert_resource(crate::oob_panel::OobPanelState::for_player(faction));
@@ -399,7 +400,10 @@ impl SessionAppExt for App {
         if self.world().contains_resource::<Session>() && schedule.intern() == Startup.intern() {
             self.add_systems(SessionSetup, systems)
         } else {
-            self.add_systems(schedule, systems.run_if(playing))
+            self.add_systems(
+                schedule,
+                systems.run_if(playing).run_if(crate::designer::inactive),
+            )
         }
     }
 }
@@ -462,6 +466,7 @@ impl Plugin for SessionPlugin {
             PreUpdate,
             (review_search_input, interact)
                 .chain()
+                .run_if(crate::designer::inactive)
                 .after(bevy::ui::UiSystems::Focus)
                 .after(crate::ui_theme::route_ui_input)
                 .before(crate::clock::AuthoritativeFrameBoundary),

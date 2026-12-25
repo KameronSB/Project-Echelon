@@ -124,10 +124,25 @@ impl GameState {
     }
 
     pub(super) fn refresh_operational_summaries(&mut self) {
+        self.refresh_summaries_after_tick(&[]);
+    }
+
+    pub(super) fn refresh_summaries_after_tick(&mut self, changed: &[UnitId]) {
         // A child can dirty only its immediate parent. Batch by depth so a
         // simultaneous march never builds a second tree of all dirty leaves.
         let mut pending = BTreeMap::<usize, Vec<FormationId>>::new();
-        for id in std::mem::take(&mut self.command.dirty) {
+        // Send this tick's changes directly to their depth layer. Sorting
+        // there already deduplicates them against queued structural work.
+        let leaves = changed.iter().filter_map(|id| {
+            if let Some(formation) = self.command.reserve_by_unit.get(id) {
+                self.command.reserve_pending.insert(*formation);
+            }
+            self.command.unit_formations.get(id).copied()
+        });
+        for id in std::mem::take(&mut self.command.dirty)
+            .into_iter()
+            .chain(leaves)
+        {
             let depth = self.command.depths.get(&id).copied().unwrap_or(0);
             pending.entry(depth).or_default().push(id);
         }
@@ -150,16 +165,15 @@ impl GameState {
         if let Some(unit) = record.unit().and_then(|u| self.unit(u)) {
             self.record_work(crate::WorkMetric::CommandSummaryUnits, 1);
             summary.power = if unit_represents_manoeuvre_strength(unit) {
-                u64::from(aggregate_combat_value(&self.units, &[unit.id()], false))
+                u64::from(unit_combat_value(unit, false))
             } else {
                 0
             };
-            summary.ready_power =
-                if self.offensive_ready(unit.id(), crate::OffensivePosture::Balanced) {
-                    summary.power
-                } else {
-                    0
-                };
+            summary.ready_power = if Self::unit_ready(unit, crate::OffensivePosture::Balanced) {
+                summary.power
+            } else {
+                0
+            };
             summary.line_units = usize::from(unit.is_organised_combat_unit());
             summary.anchor = Some(unit.position());
             if self.coherent_reserve_holds(unit.id()) {
@@ -234,5 +248,60 @@ impl GameState {
             self.command.army_pending.insert(*source);
         }
         Some(parent)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recovery_reports_each_pulse_but_reduces_only_changed_readiness() {
+        let map = ech_core::generate_synthetic_map(ech_core::SyntheticMapConfig::demonstration())
+            .unwrap();
+        let mut state = crate::build_provisional_scenario(map).unwrap();
+        let id = UnitId::new(1002);
+        let leaf = state.oob().battalion_formation_for_unit(id).unwrap().id();
+        state
+            .set_organisation_recovery_rules(crate::OrganisationRecoveryRules {
+                pulse_interval_ticks: 1,
+                ..Default::default()
+            })
+            .unwrap();
+        state.units.get_mut(&id).unwrap().apply_combat_losses(70, 0);
+        state.refresh_recovery_candidate(id);
+        state.refresh_command_graph();
+        state.note_command_unit_changes(&[id]);
+        state.refresh_operational_summaries();
+        let before = state.operational_summary(leaf).unwrap();
+        assert!(before.power > 0);
+        assert_eq!(before.ready_power, 0);
+        let mut transitions = 0;
+        for _ in 0..100 {
+            if !state.recovery_candidates().any(|unit| unit == id) {
+                break;
+            }
+            let previous = state.operational_summary(leaf).unwrap().ready_power;
+            let work = state.work_diagnostics();
+            let outcome = state.advance_one_tick_detailed();
+            assert!(outcome.changed_units().contains(&id));
+            let summary = state.operational_summary(leaf).unwrap();
+            let ready = state.offensive_ready(id, crate::OffensivePosture::Balanced);
+            assert_eq!(summary.ready_power, if ready { summary.power } else { 0 });
+            let changed = u64::from(previous != summary.ready_power);
+            assert_eq!(
+                state.work_diagnostics().since(work).command_summary_units,
+                changed
+            );
+            transitions += changed;
+            // Recomputing every physical leaf must produce identical parent
+            // summaries, revisions and anchors across the threshold.
+            let incremental = state.command.summaries.clone();
+            state.command.dirty.extend(incremental.keys().copied());
+            state.refresh_operational_summaries();
+            assert_eq!(state.command.summaries, incremental);
+        }
+        assert_eq!(transitions, 1);
+        assert!(!state.recovery_candidates().any(|unit| unit == id));
     }
 }

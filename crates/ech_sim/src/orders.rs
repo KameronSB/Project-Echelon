@@ -350,6 +350,16 @@ pub enum GameCommand {
         unit_id: UnitId,
         policy: crate::FireSupportPolicy,
     },
+    /// Pin a physical gun Battalion to one existing battle, without moving.
+    AssignArtillery {
+        unit_id: UnitId,
+        combat_id: CombatId,
+    },
+    /// Publish a country-owned revision. This never modifies fielded troops.
+    ChangeTemplate {
+        issuing_faction: FactionId,
+        change: crate::TemplateChange,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -511,6 +521,12 @@ pub enum CommandResult {
         policy: crate::FireSupportPolicy,
     },
     FireSupportRejected(String),
+    FireSupportAssigned {
+        unit_id: UnitId,
+        combat_id: CombatId,
+    },
+    TemplateChanged(crate::TemplateKey),
+    TemplateRejected(crate::TemplateError),
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]

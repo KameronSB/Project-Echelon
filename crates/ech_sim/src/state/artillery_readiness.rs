@@ -51,6 +51,7 @@ impl GameState {
     }
 
     pub(super) fn set_artillery_phase(&mut self, id: UnitId, phase: ArtilleryPhase, delay: u64) {
+        self.clear_fire_target(id);
         let Some(record) = self.artillery.records.get_mut(&id) else {
             return;
         };

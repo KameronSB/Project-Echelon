@@ -70,7 +70,17 @@ pub(super) fn run(options: &Options, case: Case) -> Result<(), String> {
     }
     // The untimed trial checks every physical step. Timed repeats check full
     // final authority and work against the instrumented trial.
-    let warm = trial(initial.clone(), &requests, case, options.ticks, true)?;
+    let mut warm = trial(initial.clone(), &requests, case, options.ticks, true)?;
+    // The reference completes before the first design exists. The measured
+    // workers start with the same library already populated. Equality below
+    // detects any effect on a deployment or on admission and fixed-tick work.
+    let deployment_digest = ech_sim::FrozenSimulation::capture(&warm.state)
+        .and_then(|frozen| frozen.canonical_digest())
+        .map_err(message)?;
+    if options.templates {
+        publish_designs(&mut initial)?;
+        publish_designs(&mut warm.state)?;
+    }
     let support = options
         .artillery
         .then(|| support_results(&warm.state, case, count))
@@ -108,8 +118,11 @@ pub(super) fn run(options: &Options, case: Case) -> Result<(), String> {
         "workload":format!("{case:?}"), "profile":if cfg!(debug_assertions) {"debug"} else {"release"},
         "units":initial.units().len(), "map_cells":initial.map().len(), "divisions":count,
         "mixed_roles":options.roles,"artillery":support,"specialists":local,"outcome":warm.outcome, "timings":timings,
-        "final_digest":ech_sim::FrozenSimulation::capture(&warm.state)
-            .and_then(|frozen| frozen.canonical_digest()).map_err(message)?,
+        "deployment_digest":deployment_digest, "template_revisions":initial.templates().revision(),
+        "final_digest": if options.templates {
+            ech_sim::FrozenSimulation::capture(&warm.state)
+                .and_then(|frozen| frozen.canonical_digest()).map_err(message)?
+        } else { deployment_digest.clone() },
         "unmeasured_reference_trials":1, "equal_final_authority_and_work":true,
         "scope":if contact {
             "Active ticks start with active combats or outstanding loans. Admission includes preview. Validation and setup excluded."
@@ -122,6 +135,60 @@ pub(super) fn run(options: &Options, case: Case) -> Result<(), String> {
         serde_json::to_vec_pretty(&report).map_err(message)?,
     )
     .map_err(message)
+}
+
+/// Price a mixed Regiment for each country with every eligible Battalion and
+/// company kind. The 64 reusable designs have no deployed counterpart.
+fn publish_designs(state: &mut GameState) -> Result<(), String> {
+    use ech_sim::{
+        CompanyAllocation, CompanyKind, FactionId, FormationKind, SupportCompany,
+        TemplateBattalion, TemplateChange, TemplateDraft, TemplateGroup, TemplateSlotId,
+    };
+    for side in [FactionId::SideA, FactionId::SideB] {
+        let actor = state
+            .unique_country_for_faction(side)
+            .ok_or("missing actor")?;
+        for index in 0..32 {
+            let group = TemplateGroup {
+                id: TemplateSlotId(1),
+                parent: None,
+                kind: FormationKind::Regiment,
+                battalions: TemplateBattalion::choices()
+                    .enumerate()
+                    .map(|(i, kind)| TemplateBattalion {
+                        id: TemplateSlotId(2 + i as u32),
+                        kind,
+                    })
+                    .collect(),
+                companies: CompanyKind::ALL
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, kind)| SupportCompany {
+                        kind,
+                        allocation: if (index + i).is_multiple_of(2) {
+                            CompanyAllocation::Distributed
+                        } else {
+                            CompanyAllocation::Central
+                        },
+                    })
+                    .collect(),
+            };
+            let result = state.apply_country_command(
+                actor,
+                &GameCommand::ChangeTemplate {
+                    issuing_faction: side,
+                    change: TemplateChange::Create(TemplateDraft {
+                        name: format!("Mixed Regiment {index}"),
+                        groups: vec![group],
+                    }),
+                },
+            );
+            if !matches!(result, Ok(CommandResult::TemplateChanged(_))) {
+                return Err(format!("design rejected {result:?}"));
+            }
+        }
+    }
+    Ok(())
 }
 
 // Read physical records once outside the measured tick loop. A synthetic

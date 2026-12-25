@@ -168,7 +168,7 @@ mod tests {
         );
         let valid = encode_save(&metadata(&state), &snapshot).unwrap();
         let mut bytes = valid.clone();
-        let unsupported = crate::COMBAT_SUPPORT_SAVE_FORMAT_VERSION + 1;
+        let unsupported = crate::FORMATION_DESIGNER_SAVE_FORMAT_VERSION + 1;
         bytes[8..12].copy_from_slice(&unsupported.to_le_bytes());
         assert!(matches!(
             decode_save(&bytes),
@@ -1623,6 +1623,7 @@ impl GameState {
             transport: self.transport.clone(),
             composition: Default::default(),
             lifecycle: self.lifecycle.clone(),
+            templates: self.templates.clone(),
             artillery: self.artillery.clone(),
             artillery_index: Default::default(),
             tactical_advance_scopes: self.tactical_advance_scopes.clone(),

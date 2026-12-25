@@ -14,6 +14,7 @@ mod counter_style;
 mod counter_ui_probe;
 mod defensive;
 mod defensive_encounter_probe;
+mod designer;
 mod diagnostics;
 mod formation_overview_ui;
 mod frontline;
@@ -120,6 +121,7 @@ fn main() {
             command_lines::CommandLinesPlugin,
         ))
         .add_plugins(artillery_ui::ArtilleryUiPlugin)
+        .add_plugins(designer::DesignerPlugin)
         .add_plugins(command_cards::CorpsCommandCardsPlugin)
         .add_plugins(command_tray::CommandTrayPlugin)
         .add_plugins(relocation::RelocationPlugin)

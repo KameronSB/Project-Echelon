@@ -646,7 +646,9 @@ fn profile_sustained_tick(state: &mut GameState, totals: &mut [std::time::Durati
     for id in changed.iter().copied() {
         state.refresh_recovery_candidate(id);
     }
-    changed.extend(state.process_organisation_recovery());
+    let mut progress_only = Vec::new();
+    changed.extend(state.process_organisation_recovery(&mut progress_only));
+    changed.extend(progress_only);
     changed.sort_unstable();
     changed.dedup();
     state.note_command_unit_changes(&changed);

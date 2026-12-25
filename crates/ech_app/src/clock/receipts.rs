@@ -452,6 +452,11 @@ fn subject(command: &C, state: &ech_sim::GameState) -> String {
         C::ConvertPersonnel { .. } => "Personnel conversion".into(),
         C::SetAutomaticPersonnelConversion { .. } => "Automatic personnel conversion".into(),
         C::SetUnitReplacementsEnabled { unit_id, .. } => format!("Replacements for unit {unit_id}"),
+        C::ChangeTemplate { .. } => "Formation template".into(),
+        C::AssignArtillery { unit_id, combat_id } => format!(
+            "Indirect support for battle {combat_id} from U{}",
+            unit_id.value()
+        ),
         C::SetFireSupportPolicy { unit_id, policy } => format!(
             "Fire support · U{} · {}",
             unit_id.value(),
@@ -577,7 +582,10 @@ pub(super) fn rejection_reason(result: &R, state: &ech_sim::GameState) -> Option
         R::Personnel(PersonnelCommandResult::Rejected(reason)) => reason.to_string(),
         R::Handoff(ech_sim::HandoffResult::Rejected(reason)) => reason.to_string(),
         R::FireSupportRejected(reason) | R::CommandLifecycleRejected(reason) => reason.clone(),
-        R::FireSupportPolicySet { .. } => return None,
+        R::TemplateRejected(error) => error.to_string(),
+        R::TemplateChanged(_) | R::FireSupportAssigned { .. } | R::FireSupportPolicySet { .. } => {
+            return None;
+        }
         R::CommandRetentionSet { .. } | R::EmptyCommandDisbanded { .. } => return None,
         R::FrontageMission(FrontageMissionResult::Rejected(reason)) => reason.to_string(),
         R::OffensiveRecovery(OffensiveRecoveryResult::Rejected(reason)) => reason.to_string(),

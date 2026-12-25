@@ -758,19 +758,25 @@ pub(crate) fn apply_queued_commands(
                 | ech_sim::GameCommand::DeleteFrontLineOrder { .. }
         )
         .then(|| movement_plan_invalidation_stamps(simulation.state()));
-        let cancelled_combat_participants = match &command {
-            ech_sim::GameCommand::CancelCombat { combat_id } => simulation
+        let cancelling = match &command {
+            ech_sim::GameCommand::CancelCombat { combat_id } => Some(*combat_id),
+            ech_sim::GameCommand::ClearMovementPlan { unit_id } => {
+                simulation.state().attacking_battle(*unit_id)
+            }
+            _ => None,
+        };
+        let cancelled_combat_participants = cancelling.and_then(|id| {
+            simulation
                 .state()
-                .combat(*combat_id)
+                .combat(id)
                 .filter(|combat| combat.status() == ech_sim::CombatStatus::Active)
                 .map(|combat| {
                     combat
                         .participants()
                         .map(ech_sim::CombatParticipant::unit_id)
                         .collect::<Vec<_>>()
-                }),
-            _ => None,
-        };
+                })
+        });
         let units_before = matches!(
             &command,
             ech_sim::GameCommand::FormArmy { .. } | ech_sim::GameCommand::FormArmyGroup { .. }
@@ -952,8 +958,11 @@ pub(crate) fn apply_queued_commands(
             }
             invalidations.mark_units(&offensive_units);
             mark_command_result_invalidations(&result, invalidations);
-            if matches!(result, ech_sim::CommandResult::CombatCancelled { .. })
-                && let Some(participants) = cancelled_combat_participants
+            if matches!(
+                result,
+                ech_sim::CommandResult::CombatCancelled { .. }
+                    | ech_sim::CommandResult::MovementPlanCleared { .. }
+            ) && let Some(participants) = cancelled_combat_participants
             {
                 invalidations.mark_units(&participants);
             }

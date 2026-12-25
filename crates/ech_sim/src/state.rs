@@ -602,7 +602,7 @@ impl Error for UnitPlacementError {}
 /// Authoritative movement-order history is keyed by [`UnitId`], while a
 /// separate ordered active-plan index limits fixed-tick iteration to live
 /// movers. An incremental [`ContactIndex`] answers faction-relative
-/// hostile-adjacency queries in `O(log n)` without scanning all units.
+/// hostile-adjacency queries by exact key without scanning all units.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct GameState {
     #[serde(skip)]
@@ -619,6 +619,8 @@ pub struct GameState {
     pub(crate) transport: redeployment::Transport,
     #[serde(skip)]
     pub(crate) lifecycle: CommandLifecycle,
+    #[serde(skip)]
+    pub(crate) templates: crate::TemplateLibrary,
     #[serde(skip)]
     pub(crate) artillery: artillery::ArtilleryState,
     #[serde(skip)]
@@ -863,6 +865,7 @@ impl GameState {
             transport: Default::default(),
             composition: Default::default(),
             lifecycle: Default::default(),
+            templates: Default::default(),
             artillery: Default::default(),
             artillery_index: Default::default(),
             tactical_advance_scopes: Default::default(),
@@ -1281,8 +1284,8 @@ impl GameState {
         changed_units.extend(self.process_pending_headquarters_positioning());
         #[cfg(test)]
         let timer = self.stage_start();
-        let mut countdowns = Vec::new();
-        changed_units.extend(self.process_movement_steps(&mut countdowns));
+        let mut progress_only = Vec::new();
+        changed_units.extend(self.process_movement_steps(&mut progress_only));
         // Captures may invalidate the source before another automatic contact.
         changed_units.extend(self.suspend_blocked_offensives());
         changed_units.extend(self.process_destination_intents());
@@ -1311,18 +1314,16 @@ impl GameState {
         changed_units.extend(self.process_supply());
         changed_units.extend(self.process_personnel_replacements());
         self.record_logistics_supply_completed_tick();
-        changed_units.extend(self.process_organisation_recovery());
+        changed_units.extend(self.process_organisation_recovery(&mut progress_only));
         changed_units.extend(self.refresh_formation_relocations());
         changed_units.extend(relocation_changes);
         changed_units.extend(self.process_handoffs());
-        // In-flight edge countdowns are observable order progress, but do
-        // not change strength, position or recovery eligibility. Independent
-        // changes (e.g. replacements in transit) still dirty the unit above.
-        self.note_command_unit_changes(&changed_units);
-        changed_units.extend(countdowns);
+        // In-flight countdowns and recovery within a readiness band remain
+        // visible. Independent changes to those same units still reduce here.
+        self.refresh_summaries_after_tick(&changed_units);
+        changed_units.extend(progress_only);
         changed_units.sort_unstable();
         changed_units.dedup();
-        self.refresh_operational_summaries();
         #[cfg(test)]
         let timer = self.stage_start();
         self.refresh_strength();
@@ -2009,6 +2010,11 @@ impl GameState {
         }
     }
 
+    /// Immutable design history. Physical formations are a separate OOB.
+    pub fn templates(&self) -> &crate::TemplateLibrary {
+        &self.templates
+    }
+
     /// Applies an authoritative [`GameCommand`] and returns its deterministic
     /// result.
     ///
@@ -2062,7 +2068,10 @@ impl GameState {
                         crate::CommandHierarchyRejection::CountryAuthorityRequired,
                     ));
                 }
-                GameCommand::Redeploy { .. }
+                GameCommand::AssignArtillery { .. }
+                | GameCommand::ClearMovementPlan { .. }
+                | GameCommand::ChangeTemplate { .. }
+                | GameCommand::Redeploy { .. }
                 | GameCommand::PlayerOrder { .. }
                 | GameCommand::PlayerMove { .. }
                 | GameCommand::PlayerAttack { .. }
@@ -2247,6 +2256,26 @@ impl GameState {
                 *decision,
                 *approve,
             )),
+            GameCommand::ChangeTemplate {
+                issuing_faction,
+                change,
+            } => {
+                let Some(owner) = actor.filter(|&owner| {
+                    self.country(owner)
+                        .is_some_and(|c| c.faction == *issuing_faction)
+                }) else {
+                    return CommandResult::HierarchyRejected(
+                        crate::CommandHierarchyRejection::CountryAuthorityRequired,
+                    );
+                };
+                match self.templates.apply(owner, change) {
+                    Ok(key) => CommandResult::TemplateChanged(key),
+                    Err(error) => CommandResult::TemplateRejected(error),
+                }
+            }
+            GameCommand::AssignArtillery { unit_id, combat_id } => {
+                self.assign_artillery(*unit_id, *combat_id)
+            }
             GameCommand::SetFireSupportPolicy { unit_id, policy } => {
                 self.set_fire_policy(actor, *unit_id, *policy)
             }
@@ -2615,7 +2644,7 @@ impl GameState {
                 unit_id,
                 destination,
             } => self.direct_movement(*unit_id, *destination, true),
-            GameCommand::ClearMovementPlan { unit_id } => self.clear_movement_plan(*unit_id),
+            GameCommand::ClearMovementPlan { unit_id } => self.halt_unit(*unit_id),
             GameCommand::IssueGroupAreaMove {
                 unit_ids,
                 target,
@@ -6288,6 +6317,7 @@ impl GameState {
         // Only admitted direct participants surrender their prior support.
         // This includes reserves and units suddenly attacked at their origin.
         if !self.artillery.records.is_empty() {
+            self.clear_fire_target(unit_id);
             self.artillery_recovery(unit_id);
         }
         self.engagements.insert(unit_id, combat_id);
@@ -7655,6 +7685,40 @@ impl GameState {
         }
     }
 
+    /// Active and reserve attackers can withdraw in place. Defenders still
+    /// have to stand or retreat under the ordinary combat rules.
+    pub fn attacking_battle(&self, id: UnitId) -> Option<CombatId> {
+        let battle = self.engagement_for_unit(id)?;
+        let unit = self.unit(id)?;
+        (self.combat(battle)?.attacking_faction() == unit.faction()).then_some(battle)
+    }
+
+    // Only explicit Halt owns withdrawal. Resume plan and internal queue
+    // maintenance must not cancel a battle or acquire a fresh manual hold.
+    fn halt_unit(&mut self, id: UnitId) -> CommandResult {
+        let assault = self.attacking_battle(id);
+        let result = self.clear_movement_plan(id);
+        if let Some(battle) = assault {
+            if self.engagement_for_unit(id) == Some(battle) {
+                self.withdraw_offensive_attacker(battle, id);
+            }
+            if let Some(unit) = self.unit(id) {
+                let coordinate = unit.position();
+                if self.player_control_valid(id) {
+                    self.retain_player_order(id, None);
+                }
+                if matches!(result, CommandResult::NoMovementPlan(_)) {
+                    return CommandResult::MovementPlanCleared {
+                        unit_id: id,
+                        coordinate,
+                        revision: self.combat_revision,
+                    };
+                }
+            }
+        }
+        result
+    }
+
     fn clear_movement_plan(&mut self, unit_id: UnitId) -> CommandResult {
         let coordinate = match self.units.get(&unit_id) {
             Some(unit) => unit.position(),
@@ -8799,7 +8863,7 @@ impl GameState {
         }
     }
 
-    fn process_organisation_recovery(&mut self) -> Vec<UnitId> {
+    fn process_organisation_recovery(&mut self, progress_only: &mut Vec<UnitId>) -> Vec<UnitId> {
         if !self
             .clock
             .elapsed()
@@ -8858,22 +8922,37 @@ impl GameState {
                 .get(&unit_id)
                 .and_then(|id| self.offensive.records.get(id))
                 .map(|plan| plan.execution.posture);
-            let posture_ready_before =
-                posture.is_some_and(|posture| self.offensive_ready(unit_id, posture));
-            let (recovered, readiness_changed) =
-                self.units.get_mut(&unit_id).map_or((false, false), |unit| {
-                    let ready_before = unit.is_organised_combat_unit();
-                    let recovered = unit.recover_organisation(amount, threshold);
-                    (recovered, ready_before != unit.is_organised_combat_unit())
-                });
+            let Some(unit) = self.units.get_mut(&unit_id) else {
+                continue;
+            };
+            let posture_ready_before = posture.is_some_and(|p| Self::unit_ready(unit, p));
+            let ready_before = unit.is_organised_combat_unit();
+            let balanced = crate::OffensivePosture::Balanced;
+            let balanced_before = Self::unit_ready(unit, balanced);
+            let recovered = unit.recover_organisation(amount, threshold);
+            let readiness_changed = ready_before != unit.is_organised_combat_unit();
+            // Recovery changes no other eligibility input. A full Battalion
+            // leaves the candidate set before the next pulse.
+            if unit.organisation() == unit.maximum_organisation() {
+                self.recovery_candidates.remove(&unit_id);
+            }
             if recovered {
-                changed.push(unit_id);
+                // A leaf summary uses organisation only for line eligibility
+                // and Balanced ready power. Reserves retain every notification.
+                if readiness_changed
+                    || balanced_before != Self::unit_ready(unit, balanced)
+                    || self.command.reserve_by_unit.contains_key(&unit_id)
+                {
+                    changed.push(unit_id);
+                } else {
+                    progress_only.push(unit_id);
+                }
                 self.unit_state_revision = self.unit_state_revision.saturating_add(1);
                 // Exact policy eligibility is the dependency; numerical recovery
                 // inside the same band must not wake an entire formation.
-                if posture.is_some_and(|posture| {
-                    posture_ready_before != self.offensive_ready(unit_id, posture)
-                }) {
+                if posture
+                    .is_some_and(|posture| posture_ready_before != Self::unit_ready(unit, posture))
+                {
                     self.record_work(crate::WorkMetric::OffensiveReadinessWakeups, 1);
                     self.offensive.pending.insert(unit_id);
                 }
@@ -8885,7 +8964,6 @@ impl GameState {
                 self.record_work(crate::WorkMetric::OffensiveReadinessWakeups, 1);
                 self.wake_offensives_at(&[position]);
             }
-            self.refresh_recovery_candidate(unit_id);
         }
         changed
     }
@@ -9538,24 +9616,26 @@ fn aggregate_combat_value(
     participants
         .iter()
         .filter_map(|id| units.get(id))
-        .map(|unit| {
-            let profile = unit.combat_profile();
-            let base = if attack {
-                profile.attack()
-            } else {
-                profile.defence()
-            };
-            if let Some(factor) = unit.combat_staffing_basis_points() {
-                u32::from(base)
-                    .saturating_mul(u32::from(factor))
-                    .div_ceil(10_000)
-            } else {
-                u32::from(base)
-                    .saturating_mul(u32::from(unit.strength().value()))
-                    .div_ceil(u32::from(unit.maximum_strength().value()).max(1))
-            }
-        })
+        .map(|unit| unit_combat_value(unit, attack))
         .sum()
+}
+
+fn unit_combat_value(unit: &Unit, attack: bool) -> u32 {
+    let profile = unit.combat_profile();
+    let base = if attack {
+        profile.attack()
+    } else {
+        profile.defence()
+    };
+    if let Some(factor) = unit.combat_staffing_basis_points() {
+        u32::from(base)
+            .saturating_mul(u32::from(factor))
+            .div_ceil(10_000)
+    } else {
+        u32::from(base)
+            .saturating_mul(u32::from(unit.strength().value()))
+            .div_ceil(u32::from(unit.maximum_strength().value()).max(1))
+    }
 }
 
 #[cfg(test)]
@@ -14010,8 +14090,10 @@ mod destination_intent_tests {
             }
         );
         assert!(queued_destinations(&state, unit_id).is_empty());
-        assert_eq!(state.active_combat_at(contact), Some(combat_id));
-        assert_eq!(state.engagement_for_unit(unit_id), Some(combat_id));
+        assert_eq!(state.active_combat_at(contact), None);
+        assert_eq!(state.engagement_for_unit(unit_id), None);
+        assert!(state.has_player_order(unit_id));
+        assert!(state.validate_combat_indexes().is_ok());
     }
 
     #[test]
@@ -14755,6 +14837,40 @@ mod combat_tests {
             panic!("attack result expected");
         };
         result
+    }
+
+    #[test]
+    fn designer_halt_active_attack_with_no_march_preserves_other_attackers() {
+        let mut game = basic_state();
+        let first = UnitId::new(1);
+        let second = UnitId::new(3);
+        game.insert_unit(unit(3, FactionId::SideA, MicroHexCoord::new(-1, 0)))
+            .unwrap();
+        let target = MicroHexCoord::new(0, 0);
+        game.apply_command(&GameCommand::PlayerAttack {
+            attacker_ids: vec![first, second],
+            target,
+        });
+        let battle = game.active_combat_at(target).unwrap();
+        for id in [first, second] {
+            let position = game.unit(id).unwrap().position();
+            let result = game.apply_command(&GameCommand::ClearMovementPlan { unit_id: id });
+            assert!(
+                matches!(result, CommandResult::MovementPlanCleared { .. }),
+                "{result:?}"
+            );
+            assert_eq!(game.engagement_for_unit(id), None);
+            assert_eq!(game.unit(id).unwrap().position(), position);
+            assert!(game.has_player_order(id));
+            game.validate_combat_indexes().unwrap();
+            if id == first {
+                assert_eq!(game.engagement_for_unit(second), Some(battle));
+            }
+        }
+        game.advance_ticks(48);
+        assert!(game.active_combat_at(target).is_none());
+        assert_eq!(game.engagement_for_unit(UnitId::new(2)), None);
+        assert!(game.has_player_order(first) && game.has_player_order(second));
     }
 
     #[test]

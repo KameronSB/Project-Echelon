@@ -188,12 +188,16 @@ impl GameState {
     }
 
     pub(super) fn offensive_ready(&self, id: UnitId, posture: OffensivePosture) -> bool {
-        self.units.get(&id).is_some_and(|unit| {
-            unit.is_organised_combat_unit()
-                && u32::from(unit.organisation().value()) * 100
-                    >= u32::from(unit.maximum_organisation().value())
-                        * u32::from(posture.rules().minimum_organisation_percent)
-        })
+        self.units
+            .get(&id)
+            .is_some_and(|unit| Self::unit_ready(unit, posture))
+    }
+
+    pub(super) fn unit_ready(unit: &Unit, posture: OffensivePosture) -> bool {
+        unit.is_organised_combat_unit()
+            && u32::from(unit.organisation().value()) * 100
+                >= u32::from(unit.maximum_organisation().value())
+                    * u32::from(posture.rules().minimum_organisation_percent)
     }
 
     /// Six neighbours of the next cell and of its origin only. Friendly rear

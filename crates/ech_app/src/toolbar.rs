@@ -776,7 +776,7 @@ impl ToolbarAction {
                 "Right-click an adjacent enemy to attack with eligible selected units. They stay under manual control until Resume plan. Click again for contextual orders."
             }
             Self::Halt => {
-                "Clear active movement plans and advance destinations for the selected units."
+                "Stop movement and withdraw selected attackers in place. Defenders hold. Resume plan releases manual control."
             }
             Self::SelectCombatUnits => {
                 "Select the current on-map battalions in this command. Open Reports on the commander shelf to inspect direct subordinates instead."
@@ -1415,7 +1415,10 @@ fn action_state_for_button(
             ToolbarAction::Draft(_)
                 | ToolbarAction::ConfirmFrontLine
                 | ToolbarAction::CancelFrontLine
-        ) | (ToolbarContext::CombatSelection, ToolbarAction::CloseCombat)
+        ) | (
+            ToolbarContext::CombatSelection,
+            ToolbarAction::CloseCombat | ToolbarAction::Halt
+        )
     ) || matches!(
         (context, action, participation.as_ref()),
         (
@@ -1443,7 +1446,7 @@ fn action_state_for_button(
             .units()
             .iter()
             .any(|id| has_active_movement_or_destination_intent(simulation, id)))
-        .then(|| "No selected unit has an active movement or advance order.".to_owned()),
+        .then(|| "Select a moving unit or attacker. Engaged defenders must hold.".to_owned()),
         ToolbarAction::Attack => {
             let ids = units.units().iter().collect::<Vec<_>>();
             if ids.is_empty() {
@@ -1538,9 +1541,10 @@ fn has_active_movement_or_destination_intent(
     simulation: &SimulationResource,
     unit_id: ech_sim::UnitId,
 ) -> bool {
-    simulation
-        .order(unit_id)
-        .is_some_and(|order| order.status().is_active())
+    simulation.state().attacking_battle(unit_id).is_some()
+        || simulation
+            .order(unit_id)
+            .is_some_and(|order| order.status().is_active())
         || simulation
             .state()
             .destination_intent(unit_id)
@@ -1625,6 +1629,14 @@ fn direct_order_subject(
         .is_some_and(|faction| !simulation.can_command_faction(faction))
     {
         return "Observed units | outside your command".into();
+    }
+    if tool == ActiveMapTool::None
+        && let Some(gun) = selected.single()
+        && crate::artillery_ui::controlled_guns(simulation, gun).is_some()
+    {
+        return simulation.state().artillery_target(gun).map_or_else(
+            || "Guns | Right-click gold battle to support or friendly ground to move | Attack for direct combat".to_owned(),
+            |id| format!("Indirect support | Battle {id} | Select a fire policy to release"));
     }
     let hqs = selected
         .iter()

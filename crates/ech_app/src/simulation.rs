@@ -139,7 +139,8 @@ impl SimulationResource {
     fn routes_to_country(&self, command: &GameCommand) -> bool {
         matches!(
             command,
-            GameCommand::Reorganise { .. }
+            GameCommand::ChangeTemplate { .. }
+                | GameCommand::Reorganise { .. }
                 | GameCommand::CancelHandoff { .. }
                 | GameCommand::SetCommandRetention { .. }
                 | GameCommand::DisbandEmptyCommand { .. }

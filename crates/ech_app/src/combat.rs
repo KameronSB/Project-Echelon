@@ -92,6 +92,7 @@ impl Plugin for CombatPresentationPlugin {
                     .chain()
                     .after(bevy::camera::CameraUpdateSystems)
                     .before(bevy::ui::UiSystems::Layout)
+                    .before(crate::units::micro_stacks::MicroCountersResolved)
                     .before(MapHoverResolved)
                     .in_set(PointerUiGeometryResolved),
             )
@@ -244,6 +245,10 @@ pub(crate) struct CombatPointerCapture {
 }
 
 impl CombatPointerCapture {
+    pub(crate) fn marker_under_pointer(&self) -> Option<CombatId> {
+        self.hovered.filter(|_| !self.panel_hovered)
+    }
+
     pub(crate) const fn blocks_map_pointer(&self) -> bool {
         self.hovered.is_some() || self.panel_hovered
     }
@@ -684,7 +689,7 @@ fn update_combat_marker_positions_and_input(
     transform_helper: TransformHelper,
     ui_scale: Option<Res<bevy::ui::UiScale>>,
     command_cards: Option<Res<crate::command_cards::CorpsCommandCardPointerCapture>>,
-    shared_capture: Option<Res<crate::ui_theme::UiInputCapture>>,
+    mut shared_capture: Option<ResMut<crate::ui_theme::UiInputCapture>>,
     simulation: Res<SimulationResource>,
     policy: Res<CombatVisibilityPolicy>,
     overlay: Res<CombatOverlaySettings>,
@@ -693,6 +698,7 @@ fn update_combat_marker_positions_and_input(
     selection: MarkerSelection,
     mut markers: Query<(
         &CombatMarker,
+        &mut BorderColor,
         &mut Node,
         &mut Visibility,
         &mut BackgroundColor,
@@ -727,14 +733,14 @@ fn update_combat_marker_positions_and_input(
             .is_some_and(crate::relocation::RelocationUi::blocks_map_orders)
         && !shared_capture
             .as_deref()
-            .is_some_and(crate::ui_theme::UiInputCapture::blocks_map_pointer)
+            .is_some_and(crate::ui_theme::UiInputCapture::blocks_counter_click)
         && combat_markers_own_input(*map_tool)
         && !corps_front_line_assignment_gesture(&keyboard, simulation.state(), &front_line)
         && !command_cards
             .as_deref()
             .is_some_and(crate::command_cards::CorpsCommandCardPointerCapture::blocks_map_pointer);
     let mut regions = Vec::new();
-    for (marker, mut node, mut visibility, _) in &mut markers {
+    for (marker, _, mut node, mut visibility, _) in &mut markers {
         if !overlay.enabled {
             *visibility = Visibility::Hidden;
             continue;
@@ -787,17 +793,12 @@ fn update_combat_marker_positions_and_input(
         && let Some(combat_id) =
             next_marker_at_cursor(window.cursor_position(), &regions, selected.selected())
     {
+        if let Some(input) = shared_capture.as_deref_mut() {
+            input.capture_battle_press();
+        }
         selected.select(combat_id);
         if let Some(combat) = simulation.state().combat(combat_id) {
-            let ids = combat
-                .attackers()
-                .filter(|p| {
-                    simulation
-                        .unit(p.unit_id())
-                        .is_some_and(|unit| unit.is_on_map() && policy.permits(unit.faction()))
-                })
-                .map(CombatParticipant::unit_id)
-                .collect::<Vec<_>>();
+            let ids = marker_attackers(&simulation, combat, *policy);
             units.select_units(&ids, &simulation, false);
             units.set_selected(Some(combat.target()));
         }
@@ -808,9 +809,28 @@ fn update_combat_marker_positions_and_input(
         toolbar.activate(crate::toolbar::ToolbarContext::CombatSelection);
     }
 
-    for (marker, mut node, _, mut background) in &mut markers {
+    let gun = units.single_selected_unit().filter(|&gun| {
+        *map_tool == crate::toolbar::ActiveMapTool::None
+            && crate::artillery_ui::controlled_guns(&simulation, gun).is_some()
+    });
+    for (marker, mut color, mut node, _, mut background) in &mut markers {
         let focused = selected.selected() == Some(marker.id);
-        let border = if focused {
+        let assigned =
+            gun.is_some_and(|id| simulation.state().artillery_target(id) == Some(marker.id));
+        let eligible = gun.is_some_and(|id| {
+            simulation
+                .state()
+                .artillery_target_eligibility(id, marker.id)
+                .is_ok()
+        });
+        color.set_if_neq(BorderColor::all(if assigned {
+            Color::srgb(0.36, 0.95, 0.75)
+        } else if eligible {
+            Color::srgb(1., 0.78, 0.2)
+        } else {
+            crate::ui_theme::BRASS
+        }));
+        let border = if focused || eligible || assigned {
             UiRect::all(px(2.))
         } else {
             UiRect::bottom(px(2.))
@@ -824,6 +844,24 @@ fn update_combat_marker_positions_and_input(
             front_line.selected_order().is_some(),
         )));
     }
+}
+
+fn marker_attackers(
+    simulation: &SimulationResource,
+    combat: &ActiveCombat,
+    policy: CombatVisibilityPolicy,
+) -> Vec<UnitId> {
+    // The report also retains former attackers who may now have unrelated orders.
+    combat
+        .attackers()
+        .map(CombatParticipant::unit_id)
+        .filter(|&id| {
+            simulation.state().engagement_for_unit(id) == Some(combat.id())
+                && simulation
+                    .unit(id)
+                    .is_some_and(|unit| unit.is_on_map() && policy.permits(unit.faction()))
+        })
+        .collect()
 }
 
 fn combat_marker_background(selected: bool, hovered: bool, _inspecting_front: bool) -> Color {
@@ -1623,6 +1661,30 @@ mod tests {
         assert_eq!(before[0].id, after[0].id);
         assert_eq!(after[0].active_attackers, 2);
         assert!(after[0].revision > before[0].revision);
+    }
+
+    #[test]
+    fn reopening_marker_selects_reserves_but_excludes_withdrawn_attackers() {
+        let mut sim = reserve_combat_fixture();
+        let battle = sim.state().combats().next().unwrap();
+        let id = battle.id();
+        let unit_id = battle.active_attackers().next().unwrap().unit_id();
+        let policy = CombatVisibilityPolicy::default();
+        assert_eq!(marker_attackers(&sim, battle, policy).len(), 7);
+        let _ = sim.apply_command(&GameCommand::ClearMovementPlan { unit_id });
+        let battle = sim.state().combat(id).unwrap();
+        assert!(battle.attackers().any(|p| p.unit_id() == unit_id));
+        let selected = marker_attackers(&sim, battle, policy);
+        assert_eq!(selected.len(), 6);
+        assert!(!selected.contains(&unit_id));
+        assert!(
+            marker_attackers(
+                &sim,
+                battle,
+                CombatVisibilityPolicy::for_factions(false, true)
+            )
+            .is_empty()
+        );
     }
 
     #[test]

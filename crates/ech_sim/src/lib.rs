@@ -52,6 +52,8 @@ pub use defensive_encounter::{
     DefensiveEncounter, DefensiveEncounterCase, DefensiveEncounterObservation,
     EncounterUnitObservation, build_defensive_encounter, observe_defensive_encounter,
 };
+mod formation_templates;
+pub use formation_templates::*;
 mod free_play;
 pub use free_play::*;
 mod fallback;
@@ -99,6 +101,10 @@ mod scenario;
 pub use personnel_command_demo::*;
 mod state;
 mod supply;
+mod support_companies;
+pub use support_companies::{
+    CompanyAllocation, CompanyDefinition, CompanyKind, CompanyShare, SupportCompany,
+};
 mod unit;
 mod unit_duty;
 pub use unit_duty::{
