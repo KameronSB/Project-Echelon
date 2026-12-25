@@ -3,20 +3,20 @@
 ## Historical basis
 
 The U.S. War Department’s [*Handbook on German Military Forces*, TM-E 30-451,
-1 March 1945](https://www.ibiblio.org/hyperwar/USA/ref/TM/pdfs/TME30-451.PDF)
-gives wartime intelligence estimates of German units. The references below
-use its printed chapter and page numbers. Project Echelon uses these
+15 March 1945](https://www.ibiblio.org/hyperwar/USA/ref/TM/pdfs/TME30-451.PDF#page=2)
+gives wartime intelligence estimates of German units. The tables are dated
+1 March. Each link opens the relevant scan, labelled with its printed page. Project Echelon uses these
 establishments for both countries. Actual field strengths varied. The game
 maps privates to regulars and includes the officials listed in the officer
 column in that personnel category.
 
 | Game class | Comparable historical organisation | Table and page | Regulars | NCOs | Officers | Total |
 | --- | --- | --- | ---: | ---: | ---: | ---: |
-| Light anti-tank | Infantry Division, 1944 pattern | Fig. 123, II–73 | 344 | 123 | 17 | 484 |
-| Heavy anti-tank | Tiger-P anti-tank Battalion | Fig. 127, II–76 | 632 | 260 | 23 | 915 |
-| Light anti-air | Non-motorised light anti-aircraft Battalion | Fig. 149, II–88 | 524 | 134 | 19 | 677 |
-| Heavy anti-air | Non-motorised heavy anti-aircraft Battalion | Fig. 150, II–89 | 391 | 104 | 16 | 511 |
-| Combat engineers | Infantry Division, 1944 pattern | Fig. 133, II–81 | 510 | 92 | 18 | 620 |
+| Light anti-tank | Infantry Division, 1944 pattern | [Fig. 123, II–73](https://www.ibiblio.org/hyperwar/USA/ref/TM/pdfs/TME30-451.PDF#page=154) | 344 | 123 | 17 | 484 |
+| Heavy anti-tank | Tiger-P anti-tank Battalion | [Fig. 127, II–76](https://www.ibiblio.org/hyperwar/USA/ref/TM/pdfs/TME30-451.PDF#page=157) | 632 | 260 | 23 | 915 |
+| Light anti-air | Non-motorised light anti-aircraft Battalion | [Fig. 149, II–88](https://www.ibiblio.org/hyperwar/USA/ref/TM/pdfs/TME30-451.PDF#page=169) | 524 | 134 | 19 | 677 |
+| Heavy anti-air | Non-motorised heavy anti-aircraft Battalion | [Fig. 150, II–89](https://www.ibiblio.org/hyperwar/USA/ref/TM/pdfs/TME30-451.PDF#page=170) | 391 | 104 | 16 | 511 |
+| Combat engineers | Infantry Division, 1944 pattern | [Fig. 133, II–81](https://www.ibiblio.org/hyperwar/USA/ref/TM/pdfs/TME30-451.PDF#page=162) | 510 | 92 | 18 | 620 |
 
 Light and heavy describe relative game roles. The lighter anti-tank example
 combines 12 towed and 14 self-propelled weapons. Its historical anti-air
