@@ -1645,12 +1645,21 @@ impl GameState {
         self.transport.synchronize(unit_id, active);
         self.movement_reservations
             .synchronize(unit_id, active.and_then(MovementOrder::destination));
-        if active.is_some() {
-            self.active_movement_order_ids.insert(unit_id);
+        let moving_changed = if active.is_some() {
+            self.active_movement_order_ids.insert(unit_id)
         } else {
-            self.active_movement_order_ids.remove(&unit_id);
-        }
+            self.active_movement_order_ids.remove(&unit_id)
+        };
         self.artillery_order_changed(unit_id);
+        // A holder starting or stopping can change the adjacent engineering
+        // contribution. Skip all work without specialists or live planners.
+        if moving_changed
+            && self.has_specialists()
+            && !self.offensive.active.is_empty()
+            && let Some(unit) = self.unit(unit_id)
+        {
+            self.wake_offensives_at(&[unit.position()]);
+        }
     }
 
     /// Stable IDs of active movement plans with this final waypoint.

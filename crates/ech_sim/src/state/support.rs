@@ -38,6 +38,20 @@ impl GameState {
         self.artillery_index.specialists
     }
 
+    // Both commitment and release affect the existing local estimate even
+    // when the physical location and combat power have not changed.
+    pub(super) fn wake_specialist_observers(&mut self, id: UnitId) {
+        if self.has_specialists()
+            && let Some(unit) = self.unit(id)
+            && unit
+                .battalion_type()
+                .and_then(BattalionType::support)
+                .is_some()
+        {
+            self.wake_offensives_at(&[unit.position()]);
+        }
+    }
+
     pub(crate) fn uses_combat_support(&self) -> bool {
         self.units().any(|u| {
             u.battalion_type()

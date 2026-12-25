@@ -1,6 +1,27 @@
 use super::*;
 use crate::{ArmyFormationResult, CommandAssignmentResult};
 
+/// Keep the V1 artillery allocation and give ground support its own slot.
+/// A mixed Regiment occupies both slots with one transfer.
+#[derive(Default)]
+struct SupportSlots {
+    artillery: bool,
+    specialist: bool,
+}
+
+impl SupportSlots {
+    fn include(&mut self, game: &GameState, regiment: FormationId) {
+        for kind in game
+            .oob
+            .current_children(regiment, game.clock.elapsed())
+            .filter_map(|leaf| game.unit(leaf.unit()?)?.battalion_type())
+        {
+            self.artillery |= kind.artillery().is_some();
+            self.specialist |= kind.support().is_some();
+        }
+    }
+}
+
 impl Opponent {
     pub(super) fn organise(&mut self, game: &mut GameState, now: u64) -> Option<OpponentAction> {
         use OpponentAction as A;
@@ -142,7 +163,7 @@ impl Opponent {
                 // The optional transfer consumes this review's single
                 // submission. Re-observe the front on the next due tick.
                 if self.version == DOCTRINE_VERSION
-                    && let Some(command) = self.artillery_assignment(game, &edges)
+                    && let Some(command) = self.support_assignment(game, &edges)
                 {
                     let CommandResult::CommandAssignment(CommandAssignmentResult::Transferred {
                         ..
@@ -178,26 +199,30 @@ impl Opponent {
 
     /// Use a finite, unattached Regiment before opening the Army's delegated
     /// front. Do not draw from another operation or reparent an existing loan.
-    fn artillery_assignment(
-        &self,
-        game: &GameState,
-        edges: &[FrontLineEdge],
-    ) -> Option<GameCommand> {
+    fn support_assignment(&self, game: &GameState, edges: &[FrontLineEdge]) -> Option<GameCommand> {
         const ROOT_LIMIT: usize = 16;
         const FRONT_LIMIT: usize = 10;
         let now = game.clock.elapsed();
-        // One independent Regiment at most per opening. Derive this from
-        // current command authority rather than diagnostic decision history.
+        // Use live command authority. No retained display history decides
+        // whether the next review can make another assignment.
+        let mut taken = SupportSlots::default();
         for &corps in self.corps.iter().take(MAX_ROOTS) {
-            if game
-                .oob
-                .current_children(corps, now)
-                .enumerate()
-                .any(|(n, f)| n >= ROOT_LIMIT || game.support_regiment(f.id()))
-            {
-                return None;
+            for (n, child) in game.oob.current_children(corps, now).enumerate() {
+                if n >= ROOT_LIMIT {
+                    return None;
+                }
+                if game.support_regiment(child.id()) {
+                    taken.include(game, child.id());
+                    if taken.artillery && (taken.specialist || !game.has_specialists()) {
+                        return None;
+                    }
+                }
             }
         }
+        let edges = &edges[..edges.len().min(FRONT_LIMIT)];
+        // A front edge can be close to many sources. Sample its opponent
+        // at most once for the entire review.
+        let mut armour = [None; FRONT_LIMIT];
         let mut reserves = Vec::new();
         for row in game
             .independent_commands(self.country)
@@ -217,6 +242,8 @@ impl Opponent {
                 continue;
             }
             let mut power = 0_u64;
+            let mut ground = 0_u64;
+            let mut armour_contact = false;
             let usable = game.oob.current_children(id, now).all(|leaf| {
                 let Some(unit) = leaf.unit() else {
                     return false;
@@ -227,6 +254,52 @@ impl Opponent {
                         .oob
                         .active_operational_assignment(leaf.id(), now)
                         .is_some()
+                {
+                    return false;
+                }
+                if let Some(status) = game.support_status(unit) {
+                    if taken.specialist
+                        || status.assignment.is_some()
+                        || status.phase != crate::ArtilleryPhase::Ready
+                        || game.engagement_for_unit(unit).is_some()
+                        || game.coherent_reserve_holds(unit)
+                        || game.mission_owns_unit(unit)
+                    {
+                        return false;
+                    }
+                    let Some(source) = game.unit(unit) else {
+                        return false;
+                    };
+                    let Some(def) = source
+                        .battalion_type()
+                        .and_then(crate::BattalionType::support)
+                    else {
+                        return false;
+                    };
+                    // AA travels with the Regiment but has no ground support
+                    // mission. A reserve transfer by itself moves no units.
+                    if status.capacity > 0 && (def.anti_tank > 0 || def.engineering > 0) {
+                        let mut near = false;
+                        for (edge, observation) in edges.iter().zip(&mut armour) {
+                            if source.position().distance_to(edge.friendly()) <= 1 {
+                                near = true;
+                                if def.anti_tank > 0
+                                    && *observation.get_or_insert_with(|| {
+                                        game.observes_local_armour(self.faction, edge.opposing())
+                                    })
+                                {
+                                    armour_contact = true;
+                                    break;
+                                }
+                            }
+                        }
+                        if near {
+                            ground += 1;
+                        }
+                    }
+                    return true;
+                }
+                if taken.artillery
                     || game.artillery_status(unit).is_none_or(|status| {
                         status.policy != crate::FireSupportPolicy::Automatic
                             || status.combat.is_some()
@@ -238,15 +311,14 @@ impl Opponent {
                 // Count a gun at most once across overlapping target disks.
                 if edges
                     .iter()
-                    .take(FRONT_LIMIT)
                     .any(|edge| game.artillery_covers(unit, edge.opposing()))
                 {
                     power += u64::from(game.available_artillery_power(unit));
                 }
                 true
             });
-            if usable && power > 0 {
-                reserves.push((Reverse(power), id));
+            if usable && (power > 0 || ground > 0) {
+                reserves.push((Reverse((armour_contact, power, ground)), id));
             }
         }
         let (_, regiment) = reserves.into_iter().min()?;
@@ -299,6 +371,108 @@ impl Opponent {
         )? {
             CommandResult::ReserveFormation(ReserveFormationResult::Updated(_)) => Some(action),
             _ => None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "requires installed Northern Italy V3 terrain"]
+    fn combat_support_opponent_allocates_once_per_role_and_protects_manual_orders() {
+        let dir = std::env::var_os("ECH_V3_ASSET_DIR").map_or_else(
+            || {
+                std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                    .join("../../map-generation/output/northern-italy-v3")
+            },
+            std::path::PathBuf::from,
+        );
+        let data = ech_core::imported_map::ImportedMap::load(&dir).unwrap();
+        let rivers = crate::RiverCrossings::from_imported(
+            &data.rivers,
+            &data.map,
+            crate::RiverCrossingRules::v1(),
+        )
+        .unwrap();
+        let initial = crate::build_support_northern_italy_free_play(data.map, rivers).unwrap();
+        for (side, base) in [(FactionId::SideA, 1), (FactionId::SideB, 2)] {
+            let mut game = initial.clone();
+            let human = game.unique_country_for_faction(side.opposite()).unwrap();
+            let reserve = FormationId::new(base * 100 + 86);
+            let at = UnitId::new(base * 1000 + 85);
+            let aa = UnitId::new(base * 1000 + 86);
+            let artillery = UnitId::new(base * 1000 + 71);
+            assert_eq!(game.support_command(at), None);
+            game.enable_free_play_opponent_v31(side.opposite(), ForcePosture::Balanced)
+                .unwrap();
+            for _ in 0..12 {
+                let before = game.opponent().unwrap().submissions;
+                let previous = game.clone();
+                game.advance_one_tick();
+                let ai = game.opponent().unwrap();
+                assert!(ai.submissions <= before + 1);
+                assert_eq!(ai.rejections, 0);
+                assert_ne!(ai.reserve, Some(reserve));
+                if previous.support_command(at).is_none() && game.support_command(at).is_some() {
+                    // A real player order on just the AA member protects the
+                    // entire Regiment. Re-evaluate the same proposal read-only.
+                    let mut manual = previous;
+                    let proposal = manual.opponent().unwrap().clone();
+                    let edges = observation::front(&manual, side, proposal.army);
+                    let requested = proposal.support_assignment(&manual, &edges).unwrap();
+                    manual.take_over_opponent(human, side).unwrap();
+                    let order = GameCommand::PlayerOrder {
+                        unit_ids: vec![aa],
+                        target: manual.unit(artillery).unwrap().position(),
+                        append: false,
+                    };
+                    manual
+                        .apply_country_command(proposal.country, &order)
+                        .unwrap();
+                    assert!(manual.has_player_order(aa));
+                    assert_ne!(
+                        proposal.support_assignment(&manual, &edges),
+                        Some(requested)
+                    );
+                    assert_eq!(manual.support_command(at), None);
+                }
+                if ai.source.is_some() {
+                    break;
+                }
+            }
+            game.validate_opponent().unwrap();
+            let ai = game.opponent().unwrap();
+            assert!(ai.source.is_some());
+            for id in [at, aa, artillery] {
+                let recipient = game.support_command(id).expect("assigned reserve");
+                assert!(ai.corps.contains(&recipient));
+                assert!(
+                    !game
+                        .effective_operational_manoeuvre_battalion_ids(recipient)
+                        .contains(&id)
+                );
+            }
+            let report = game.assess_strength(ai.army.unwrap()).unwrap();
+            assert!(report.friendly.ready_anti_tank > 0);
+            assert!(report.friendly.ready_anti_air > 0);
+            assert!(report.friendly.ready_engineers > 0);
+            let mut restored = crate::persistence::FrozenSimulation::capture(&game)
+                .unwrap()
+                .restore_with_supply_environment(
+                    game.map().clone(),
+                    game.river_crossings().clone(),
+                    game.supply_config().unwrap().clone(),
+                )
+                .unwrap();
+            for _ in 0..24 {
+                assert_eq!(
+                    game.advance_one_tick_detailed(),
+                    restored.advance_one_tick_detailed()
+                );
+            }
+            assert!(game == restored);
         }
     }
 }

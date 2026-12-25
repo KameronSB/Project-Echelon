@@ -71,6 +71,7 @@ impl GameState {
             self.unlink_fire_support(combat, id);
         }
         self.unit_state_revision = self.unit_state_revision.saturating_add(1);
+        self.wake_specialist_observers(id);
     }
 
     /// A quiet tick reads just the first deadline. Stable IDs break ties.

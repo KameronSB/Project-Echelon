@@ -60,6 +60,7 @@ struct Scope<'a> {
 
 struct FriendlyUnit {
     id: UnitId,
+    specialist: Option<&'static crate::SupportDefinition>,
     nominal: StrengthPower,
     effective: StrengthPower,
     ready: bool,
@@ -96,6 +97,11 @@ impl FriendlyObservation {
             return;
         }
         self.summary.ready.include(unit.effective);
+        if let Some(def) = unit.specialist {
+            self.summary.ready_anti_tank += u16::from(def.anti_tank > 0);
+            self.summary.ready_engineers += u16::from(def.engineering > 0);
+            self.summary.ready_anti_air += u16::from(def.air_defence > 0);
+        }
         if unit.local && unit.supports_current_operation && (!unit.reserve || unit.deployed_reserve)
         {
             self.summary.deployed_ready.include(unit.effective);
@@ -213,6 +219,15 @@ impl GameState {
             // active defender of the combat targeting this cell. Both indexes
             // are unique per Battalion. Query the union of cells exactly once.
             let estimate = self.observe_local_enemy_strength(side, cell);
+            if self.has_specialists() && estimate.known_defenders > 0 {
+                // An adjacent engineer may switch priority if another local
+                // recipient changes, up to two steps from this position.
+                watches.extend(
+                    defensive::local_cells(cell, 2)
+                        .into_iter()
+                        .filter(|p| self.map.get(*p).is_some()),
+                );
+            }
             if targets.contains_key(&cell) {
                 defenders.insert(cell, estimate);
             }
@@ -716,12 +731,16 @@ impl GameState {
         let coverage_duty =
             defence.is_some_and(|record| record.coverage_assignments.contains_key(&id));
         let protected = own_plan.is_some_and(|plan| plan.execution.safety.holds.contains_key(&id));
-        // Guns are never adjacent attackers or coverage donors. Add indirect
+        // Specialists are never adjacent attackers or coverage donors. Add indirect
         // power only after matching physical recipients on the primary.
         let artillery = unit
             .battalion_type()
             .and_then(crate::BattalionType::artillery);
+        let specialist = unit
+            .battalion_type()
+            .and_then(crate::BattalionType::support);
         let local = artillery.is_none()
+            && specialist.is_none()
             && scope.is_some_and(|scope| scope.local.contains(&unit.position()));
         let coherent = reserve_record.is_none_or(|record| {
             record.owner == command
@@ -736,6 +755,20 @@ impl GameState {
         let ready = if artillery.is_some() {
             effective.attack = u64::from(self.available_artillery_power(id));
             effective.attack > 0
+        } else if specialist.is_some() {
+            // Keep close defence and stocks in the roster. Conditional
+            // counter-armour and engineering effects belong to actual contact.
+            effective.attack = 0;
+            !restricted
+                && !busy
+                && !reserve
+                && !self.defensive_manual(id)
+                && self.support_status(id).is_some_and(|s| {
+                    s.assignment.is_some()
+                        && s.phase == crate::ArtilleryPhase::Ready
+                        && s.unavailable.is_none()
+                        && s.capacity > 0
+                })
         } else {
             self.offensive_ready(id, crate::OffensivePosture::Balanced)
         };
@@ -757,6 +790,7 @@ impl GameState {
         let profile = unit.combat_profile();
         FriendlyUnit {
             id,
+            specialist,
             nominal: StrengthPower {
                 attack: u64::from(artillery.map_or(profile.attack(), |def| def.firepower)),
                 defence: u64::from(profile.defence()),

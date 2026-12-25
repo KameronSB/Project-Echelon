@@ -86,34 +86,54 @@ impl GameState {
         faction: FactionId,
         target: MicroHexCoord,
     ) -> EnemyStrengthEstimate {
-        let defenders =
-            if let Some(combat) = self.active_combat_at(target).and_then(|id| self.combat(id)) {
-                if combat.defending_faction() == faction {
-                    return EnemyStrengthEstimate::default();
-                }
-                combat
-                    .active_defenders()
-                    .map(CombatParticipant::unit_id)
-                    .collect::<Vec<_>>()
-            } else {
-                self.occupants_at(target)
-                    .iter()
-                    .copied()
-                    .filter(|id| {
-                        self.units.get(id).is_some_and(|unit| {
-                            unit.faction() != faction
-                                && unit.is_organised_combat_unit()
-                                && self.engagement_for_unit(*id).is_none()
-                        })
-                    })
-                    .take(usize::from(
-                        self.combat_rules.maximum_active_defenders.value(),
-                    ))
-                    .collect()
-            };
+        let defenders = self.observed_enemy_defenders(faction, target);
+        // One observed defending stack may receive the actual adjacent
+        // preparation bonus. Publish only its effect on local resistance.
+        let (prepared, _) = self.prepared_defence(target, &defenders);
         EnemyStrengthEstimate {
-            defence_power: self.aggregate_unit_combat_value(&defenders, false),
+            defence_power: self
+                .aggregate_unit_combat_value(&defenders, false)
+                .saturating_add(prepared),
             known_defenders: defenders.len(),
+        }
+    }
+
+    /// The national review can identify armour in the same contact sample
+    /// used for strength. It receives no IDs, orders or hidden reserve data.
+    pub(super) fn observes_local_armour(&self, faction: FactionId, target: MicroHexCoord) -> bool {
+        self.observed_enemy_defenders(faction, target)
+            .into_iter()
+            .any(|id| {
+                self.unit(id)
+                    .and_then(Unit::battalion_type)
+                    .is_some_and(crate::BattalionType::is_armoured)
+            })
+    }
+
+    fn observed_enemy_defenders(&self, faction: FactionId, target: MicroHexCoord) -> Vec<UnitId> {
+        if let Some(combat) = self.active_combat_at(target).and_then(|id| self.combat(id)) {
+            if combat.defending_faction() == faction {
+                return Vec::new();
+            }
+            combat
+                .active_defenders()
+                .map(CombatParticipant::unit_id)
+                .collect::<Vec<_>>()
+        } else {
+            self.occupants_at(target)
+                .iter()
+                .copied()
+                .filter(|id| {
+                    self.units.get(id).is_some_and(|unit| {
+                        unit.faction() != faction
+                            && unit.is_organised_combat_unit()
+                            && self.engagement_for_unit(*id).is_none()
+                    })
+                })
+                .take(usize::from(
+                    self.combat_rules.maximum_active_defenders.value(),
+                ))
+                .collect()
         }
     }
 

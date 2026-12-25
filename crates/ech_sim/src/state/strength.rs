@@ -44,6 +44,11 @@ pub struct FriendlyStrength {
     /// Indirect share already included in local_available.attack. A gun
     /// covering more than one primary edge contributes to this total once.
     pub artillery_attack: u64,
+    /// Assigned, physically ready specialist Battalions. These are roster
+    /// counts, never additional attack, coverage or promised support.
+    pub ready_anti_tank: u16,
+    pub ready_engineers: u16,
+    pub ready_anti_air: u16,
     pub deployed_ready: StrengthPower,
     pub reserve: StrengthPower,
     pub usable_reserve: StrengthPower,
