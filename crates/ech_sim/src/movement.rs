@@ -381,6 +381,9 @@ impl SearchGoal {
 
 #[derive(Debug, Default)]
 struct RouteSearchOptions<'a> {
+    /// Shared approach and gateway fields cannot price a representative's
+    /// individual support as if every member had the same engineer.
+    formation_field: bool,
     pace: Option<[u16; 3]>,
     maximum_nodes: Option<usize>,
     allowed_cells: Option<&'a BTreeSet<MicroHexCoord>>,
@@ -919,6 +922,7 @@ pub(crate) fn plan_deployment_routes_with_budget(
         RouteSearchOptions {
             maximum_nodes,
             pace,
+            formation_field: false,
             required_control: Some(unit.faction()),
             route_region: Some(&route_region),
             goal: SearchGoal::Remaining(destinations_to_search.clone()),
@@ -975,8 +979,19 @@ pub(crate) fn edge_duration(
     source: MicroHexCoord,
     destination: MicroHexCoord,
 ) -> TravelTicks {
+    priced_edge_duration(state, unit, source, destination, true)
+}
+
+fn priced_edge_duration(
+    state: &GameState,
+    unit: &Unit,
+    source: MicroHexCoord,
+    destination: MicroHexCoord,
+    individual: bool,
+) -> TravelTicks {
     if state.river_crossings().enabled()
-        && let Some(cost) = state.adjacent_travel_cost(unit.id(), source, destination)
+        && let Some(cost) =
+            state.adjacent_travel_cost_for(unit.id(), source, destination, individual)
     {
         return cost.total;
     }
@@ -1013,7 +1028,24 @@ pub(crate) fn paced_edge_duration(
     destination: MicroHexCoord,
     pace: Option<[u16; 3]>,
 ) -> TravelTicks {
-    let duration = edge_duration(state, unit, source, destination);
+    route_edge_duration(state, unit, source, destination, pace, false)
+}
+
+fn route_edge_duration(
+    state: &GameState,
+    unit: &Unit,
+    source: MicroHexCoord,
+    destination: MicroHexCoord,
+    pace: Option<[u16; 3]>,
+    formation_field: bool,
+) -> TravelTicks {
+    let duration = priced_edge_duration(
+        state,
+        unit,
+        source,
+        destination,
+        pace.is_none() && !formation_field,
+    );
     if let Some(pace) = pace
         && let Some(tile) = state.map().get(destination)
     {
@@ -1147,8 +1179,14 @@ fn dijkstra_from_until(
                     continue;
                 }
             }
-            let edge_duration =
-                paced_edge_duration(state, unit, coordinate, neighbour, options.pace);
+            let edge_duration = route_edge_duration(
+                state,
+                unit,
+                coordinate,
+                neighbour,
+                options.pace,
+                options.formation_field,
+            );
             let Some(candidate_duration) = duration.checked_add(edge_duration) else {
                 continue;
             };
