@@ -17,12 +17,31 @@ const ENEMY_INFANTRY: UnitId = UnitId::new(6);
 /// Two infantry Battalions in adjacent cells can each face armour. The
 /// specialist behind them is within one hex of both targets.
 fn fixture(side: FactionId, kind: BattalionType) -> GameState {
+    line(
+        side,
+        kind,
+        BattalionType::MotorisedInfantry,
+        TerrainClass::Plains,
+    )
+}
+
+fn line(
+    side: FactionId,
+    kind: BattalionType,
+    second: BattalionType,
+    terrain: TerrainClass,
+) -> GameState {
     let mut map = MicroHexMap::new();
     for q in -3..=1 {
         for r in 0..=2 {
+            let at = MicroHexCoord::new(q, r);
             map.insert(MicroHexTile::new(
-                MicroHexCoord::new(q, r),
-                TerrainClass::Plains,
+                at,
+                if at == TARGET {
+                    terrain
+                } else {
+                    TerrainClass::Plains
+                },
                 Elevation::new(0),
                 true,
             ))
@@ -37,11 +56,7 @@ fn fixture(side: FactionId, kind: BattalionType) -> GameState {
             side,
             [TARGET, SECOND, MicroHexCoord::new(-2, 1)],
             MicroHexCoord::new(-3, 0),
-            [
-                BattalionType::Infantry,
-                BattalionType::MotorisedInfantry,
-                kind,
-            ],
+            [BattalionType::Infantry, second, kind],
         ),
         (
             4,
@@ -165,6 +180,59 @@ fn armour_only_reduction_is_bounded_and_matches_both_factions_actual_losses() {
 }
 
 #[test]
+fn strongest_available_specialist_wins_and_terrain_limits_counterfire() {
+    use BattalionType::{HeavyAntiTank, LightAntiTank};
+    for (second, terrain, reduction, source) in [
+        (HeavyAntiTank, TerrainClass::Plains, 10, SECOND_INFANTRY),
+        (LightAntiTank, TerrainClass::Hills, 6, GUN),
+        (LightAntiTank, TerrainClass::Mountains, 3, GUN),
+    ] {
+        let mut game = line(FactionId::SideA, HeavyAntiTank, second, terrain);
+        assert_eq!(
+            game.estimate_anti_tank(TARGET, &[FIRST_INFANTRY], &[FIRST_ARMOUR]),
+            (reduction, Some(source))
+        );
+        attack(&mut game, FIRST_ARMOUR, TARGET);
+        game.advance_ticks(4);
+        for id in [GUN, SECOND_INFANTRY] {
+            assert_eq!(
+                game.support_status(id).unwrap().duties,
+                u64::from(id == source)
+            );
+        }
+    }
+}
+
+#[test]
+fn a_player_march_blocks_external_support_until_resumed_even_after_deployment() {
+    let mut game = fixture(FactionId::SideB, BattalionType::LightAntiTank);
+    let target = MicroHexCoord::new(-2, 0);
+    game.set_control(target, TerritorialControl::Controlled(FactionId::SideB))
+        .unwrap();
+    let estimate =
+        |state: &GameState| state.estimate_anti_tank(TARGET, &[FIRST_INFANTRY], &[FIRST_ARMOUR]);
+    assert_eq!(estimate(&game), (7, Some(GUN)));
+    game.apply_command(&GameCommand::PlayerMove {
+        unit_ids: vec![GUN],
+        target,
+        append: false,
+    });
+    assert!(game.has_player_order(GUN));
+    assert_eq!(estimate(&game), (2, None));
+    game.advance_ticks(20);
+    assert_eq!(game.unit(GUN).unwrap().position(), target);
+    assert_eq!(
+        game.support_status(GUN).unwrap().phase,
+        ArtilleryPhase::Ready
+    );
+    assert_eq!(estimate(&game), (2, None));
+    game.apply_command(&GameCommand::ResumePlan {
+        unit_ids: vec![GUN],
+    });
+    assert_eq!(estimate(&game), (7, Some(GUN)));
+}
+
+#[test]
 fn one_shared_battalion_cannot_support_simultaneous_battles_twice() {
     let mut game = fixture(FactionId::SideA, BattalionType::LightAntiTank);
     attack(&mut game, FIRST_ARMOUR, TARGET);
@@ -232,7 +300,12 @@ fn direct_at_uses_its_own_weapons_once_even_without_a_support_recipient() {
                 kind,
             ))
             .unwrap();
-            attack(&mut game, GUN, TARGET);
+            game.apply_command(&GameCommand::PlayerAttack {
+                attacker_ids: vec![GUN],
+                target: TARGET,
+            });
+            assert!(game.has_player_order(GUN));
+            assert!(game.engagement_for_unit(GUN).is_some());
             let source = (reduction > 0).then_some(GUN);
             assert_eq!(
                 game.estimate_anti_tank(TARGET, &[GUN], &[FIRST_ARMOUR]),
