@@ -1548,23 +1548,30 @@ impl GameState {
         unit_id: UnitId,
         coordinate: MicroHexCoord,
     ) -> Option<UnitId> {
-        let moving_faction = self.units.get(&unit_id)?.faction();
+        let mover = self.units.get(&unit_id)?;
         let occupants = self.occupants_at(coordinate);
-        if let Some(hostile) = occupants.iter().copied().find(|occupant| {
-            self.units
-                .get(occupant)
-                .is_none_or(|unit| unit.faction() != moving_faction)
-        }) {
-            return Some(hostile);
+        match self.friendly_load(occupants, mover.faction()) {
+            Err(hostile) => Some(hostile),
+            Ok(load)
+                if load.saturating_add(mover.stack_cost()).value()
+                    > self.stack_capacity(coordinate).value()
+                    && !occupants.contains(&unit_id) =>
+            {
+                occupants.first().copied()
+            }
+            Ok(_) => None,
         }
-        (self.stack_load(coordinate).value().saturating_add(
-            self.units
-                .get(&unit_id)
-                .map_or(StackCost::ONE, Unit::stack_cost)
-                .value(),
-        ) > self.stack_capacity(coordinate).value()
-            && !occupants.contains(&unit_id))
-        .then(|| occupants[0])
+    }
+
+    /// Return the first stable blocking ID or the exact friendly load in one pass.
+    fn friendly_load(&self, occupants: &[UnitId], faction: FactionId) -> Result<StackLoad, UnitId> {
+        occupants.iter().try_fold(StackLoad::ZERO, |load, &id| {
+            let unit = self
+                .unit(id)
+                .filter(|unit| unit.faction() == faction)
+                .ok_or(id)?;
+            Ok(load.saturating_add(unit.stack_cost()))
+        })
     }
 
     /// Revision of authoritative occupancy and derived hostile-contact state.
@@ -8912,10 +8919,17 @@ impl GameState {
             return false;
         };
         let status = order.status();
-        if order.front_entry_cause() == Some(UnitEntryCause::Redeployment)
-            && self.step_redeployment(unit_id)
-        {
-            return true;
+        if order.front_entry_cause() == Some(UnitEntryCause::Redeployment) {
+            let next = order
+                .active_route()
+                .and_then(crate::ActiveRouteLeg::next_coordinate);
+            match self.step_redeployment(unit_id, next) {
+                redeployment::TransportStep::Travel => {}
+                redeployment::TransportStep::Changed => return true,
+                redeployment::TransportStep::Countdown => {
+                    return self.note_order_countdown(unit_id, countdowns);
+                }
+            }
         }
 
         match status {
@@ -8949,17 +8963,21 @@ impl GameState {
                 if leg.ticks_remaining_on_edge() == TravelTicks::ZERO {
                     return self.complete_edge(unit_id);
                 }
-                // Reserve scheduling consumes order progress too. Keep those
-                // notifications, and all phase/edge transitions, on the full path.
-                if self.command.reserve_by_unit.contains_key(&unit_id) {
-                    return true;
-                }
-                countdowns.push(unit_id);
-                false
+                self.note_order_countdown(unit_id, countdowns)
             }
             OrderStatus::Blocked => self.try_unblock_order(unit_id),
             OrderStatus::Completed | OrderStatus::Cancelled => false,
         }
+    }
+
+    fn note_order_countdown(&self, unit_id: UnitId, countdowns: &mut Vec<UnitId>) -> bool {
+        // Reserve scheduling consumes order progress. Keep those notifications,
+        // combat changes and all phase/edge transitions on the full path.
+        if self.command.reserve_by_unit.contains_key(&unit_id) {
+            return true;
+        }
+        countdowns.push(unit_id);
+        false
     }
 
     fn complete_edge(&mut self, unit_id: UnitId) -> bool {
@@ -9358,20 +9376,16 @@ impl GameState {
             }
             Err(index) => index,
         };
-        if let Some(occupant) = destination_occupants.iter().copied().find(|occupant| {
-            self.units
-                .get(occupant)
-                .is_none_or(|occupant_unit| occupant_unit.faction() != faction)
-        }) {
-            return Err(UnitEntryRejection::HostileOccupant {
-                coordinate: destination,
-                occupant,
-            });
-        }
+        let destination_load =
+            self.friendly_load(destination_occupants, faction)
+                .map_err(|occupant| UnitEntryRejection::HostileOccupant {
+                    coordinate: destination,
+                    occupant,
+                })?;
         let available = StackCapacity::new(
             self.stack_capacity(destination)
                 .value()
-                .saturating_sub(self.stack_load(destination).value()),
+                .saturating_sub(destination_load.value()),
         );
         if available.value() < stack_cost.value() {
             return Err(UnitEntryRejection::InsufficientStackCapacity {
@@ -9407,8 +9421,8 @@ impl GameState {
             }
         }
         self.occupancy_revision = self.occupancy_revision.saturating_add(1);
-        self.contact.remove_influence(actual_origin, faction);
-        self.contact.add_influence(destination, faction);
+        self.contact
+            .move_influence(actual_origin, destination, faction);
         if let Some(unit) = self.units.get_mut(&unit_id) {
             unit.set_position(destination);
         }

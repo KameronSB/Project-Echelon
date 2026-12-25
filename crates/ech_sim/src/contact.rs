@@ -103,11 +103,45 @@ impl ContactIndex {
     pub(crate) fn add_influence(&mut self, coordinate: MicroHexCoord, occupant_faction: FactionId) {
         let hostile = occupant_faction.opposite();
         for neighbour in representable_neighbours(coordinate) {
-            self.counts
-                .entry((neighbour, hostile))
-                .and_modify(|count| *count = count.saturating_add(1))
-                .or_insert(1);
+            self.increment(neighbour, hostile);
         }
+    }
+
+    /// Two neighbours are shared across an ordinary edge. Their counters
+    /// cannot change, even when the moving unit is their last contributor.
+    pub(crate) fn move_influence(
+        &mut self,
+        origin: MicroHexCoord,
+        destination: MicroHexCoord,
+        occupant_faction: FactionId,
+    ) {
+        let (Some(old), Some(new)) = (
+            origin.checked_neighbours(),
+            destination.checked_neighbours(),
+        ) else {
+            // Preserve the index's all-or-none rule at integer boundaries.
+            self.remove_influence(origin, occupant_faction);
+            self.add_influence(destination, occupant_faction);
+            return;
+        };
+        let hostile = occupant_faction.opposite();
+        for cell in old {
+            if !new.contains(&cell) {
+                self.decrement(cell, hostile);
+            }
+        }
+        for cell in new {
+            if !old.contains(&cell) {
+                self.increment(cell, hostile);
+            }
+        }
+    }
+
+    fn increment(&mut self, cell: MicroHexCoord, hostile: FactionId) {
+        self.counts
+            .entry((cell, hostile))
+            .and_modify(|count| *count = count.saturating_add(1))
+            .or_insert(1);
     }
 
     /// Removes one unit's hostile-adjacency contribution from its six neighbours.
@@ -122,13 +156,17 @@ impl ContactIndex {
     ) {
         let hostile = occupant_faction.opposite();
         for neighbour in representable_neighbours(coordinate) {
-            if let Entry::Occupied(mut entry) = self.counts.entry((neighbour, hostile)) {
-                let remaining = entry.get().saturating_sub(1);
-                if remaining == 0 {
-                    entry.remove();
-                } else {
-                    *entry.get_mut() = remaining;
-                }
+            self.decrement(neighbour, hostile);
+        }
+    }
+
+    fn decrement(&mut self, cell: MicroHexCoord, hostile: FactionId) {
+        if let Entry::Occupied(mut entry) = self.counts.entry((cell, hostile)) {
+            let remaining = entry.get().saturating_sub(1);
+            if remaining == 0 {
+                entry.remove();
+            } else {
+                *entry.get_mut() = remaining;
             }
         }
     }
@@ -151,6 +189,32 @@ mod tests {
         coordinate: MicroHexCoord,
     ) -> bool {
         index.has_hostile_adjacent(faction, coordinate)
+    }
+
+    #[test]
+    fn adjacent_move_preserves_stacked_and_boundary_contact_counts() {
+        for side in [FactionId::SideA, FactionId::SideB] {
+            for centre in [
+                MicroHexCoord::new(-10, -4),
+                MicroHexCoord::new(i32::MAX - 1, -1),
+                MicroHexCoord::new(2, i32::MIN + 1),
+            ] {
+                for neighbour in centre.checked_neighbours().unwrap() {
+                    let mut moving = ContactIndex::new();
+                    moving.add_influence(centre, side);
+                    moving.add_influence(centre, side);
+                    moving.add_influence(neighbour, side.opposite());
+                    let original = moving.clone();
+                    let mut expected = moving.clone();
+                    expected.remove_influence(centre, side);
+                    expected.add_influence(neighbour, side);
+                    moving.move_influence(centre, neighbour, side);
+                    assert_eq!(moving, expected);
+                    moving.move_influence(neighbour, centre, side);
+                    assert_eq!(moving, original);
+                }
+            }
+        }
     }
 
     #[test]
