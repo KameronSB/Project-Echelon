@@ -1,4 +1,7 @@
-use std::collections::{BTreeMap, btree_map::Entry};
+use std::{
+    collections::{HashMap, hash_map::Entry},
+    hash::{BuildHasherDefault, DefaultHasher},
+};
 
 use ech_core::MicroHexCoord;
 
@@ -51,8 +54,9 @@ impl Default for ContactFrictionRule {
 ///
 /// For every micro hex and every faction, the index counts how many units of
 /// the opposing faction currently occupy one of that hex's six neighbours.
-/// [`ContactIndex::has_hostile_adjacent`] is an `O(log n)` lookup over the
-/// stored coordinate/faction pairs and never scans all units.
+/// [`ContactIndex::has_hostile_adjacent`] performs one expected constant-time
+/// lookup. Every edge updates up to eight pairs on the ordinary movement
+/// path. Only exact keys are queried, so bucket order never affects a decision.
 ///
 /// Counters are maintained incrementally: placing, moving, or removing a unit
 /// touches only its old and new neighbouring coordinates. Counters use
@@ -61,7 +65,7 @@ impl Default for ContactFrictionRule {
 /// so removing one of two adjacent units leaves the other's contribution intact.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct ContactIndex {
-    counts: BTreeMap<(MicroHexCoord, FactionId), u32>,
+    counts: HashMap<(MicroHexCoord, FactionId), u32, BuildHasherDefault<DefaultHasher>>,
 }
 
 impl ContactIndex {
@@ -69,7 +73,7 @@ impl ContactIndex {
     #[must_use]
     pub const fn new() -> Self {
         Self {
-            counts: BTreeMap::new(),
+            counts: HashMap::with_hasher(BuildHasherDefault::new()),
         }
     }
 

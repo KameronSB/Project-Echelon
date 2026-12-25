@@ -602,7 +602,7 @@ impl Error for UnitPlacementError {}
 /// Authoritative movement-order history is keyed by [`UnitId`], while a
 /// separate ordered active-plan index limits fixed-tick iteration to live
 /// movers. An incremental [`ContactIndex`] answers faction-relative
-/// hostile-adjacency queries in `O(log n)` without scanning all units.
+/// hostile-adjacency queries by exact key without scanning all units.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct GameState {
     #[serde(skip)]
@@ -1281,8 +1281,8 @@ impl GameState {
         changed_units.extend(self.process_pending_headquarters_positioning());
         #[cfg(test)]
         let timer = self.stage_start();
-        let mut countdowns = Vec::new();
-        changed_units.extend(self.process_movement_steps(&mut countdowns));
+        let mut progress_only = Vec::new();
+        changed_units.extend(self.process_movement_steps(&mut progress_only));
         // Captures may invalidate the source before another automatic contact.
         changed_units.extend(self.suspend_blocked_offensives());
         changed_units.extend(self.process_destination_intents());
@@ -1311,18 +1311,16 @@ impl GameState {
         changed_units.extend(self.process_supply());
         changed_units.extend(self.process_personnel_replacements());
         self.record_logistics_supply_completed_tick();
-        changed_units.extend(self.process_organisation_recovery());
+        changed_units.extend(self.process_organisation_recovery(&mut progress_only));
         changed_units.extend(self.refresh_formation_relocations());
         changed_units.extend(relocation_changes);
         changed_units.extend(self.process_handoffs());
-        // In-flight edge countdowns are observable order progress, but do
-        // not change strength, position or recovery eligibility. Independent
-        // changes (e.g. replacements in transit) still dirty the unit above.
-        self.note_command_unit_changes(&changed_units);
-        changed_units.extend(countdowns);
+        // In-flight countdowns and recovery within a readiness band remain
+        // visible. Independent changes to those same units still reduce here.
+        self.refresh_summaries_after_tick(&changed_units);
+        changed_units.extend(progress_only);
         changed_units.sort_unstable();
         changed_units.dedup();
-        self.refresh_operational_summaries();
         #[cfg(test)]
         let timer = self.stage_start();
         self.refresh_strength();
@@ -8799,7 +8797,7 @@ impl GameState {
         }
     }
 
-    fn process_organisation_recovery(&mut self) -> Vec<UnitId> {
+    fn process_organisation_recovery(&mut self, progress_only: &mut Vec<UnitId>) -> Vec<UnitId> {
         if !self
             .clock
             .elapsed()
@@ -8858,22 +8856,37 @@ impl GameState {
                 .get(&unit_id)
                 .and_then(|id| self.offensive.records.get(id))
                 .map(|plan| plan.execution.posture);
-            let posture_ready_before =
-                posture.is_some_and(|posture| self.offensive_ready(unit_id, posture));
-            let (recovered, readiness_changed) =
-                self.units.get_mut(&unit_id).map_or((false, false), |unit| {
-                    let ready_before = unit.is_organised_combat_unit();
-                    let recovered = unit.recover_organisation(amount, threshold);
-                    (recovered, ready_before != unit.is_organised_combat_unit())
-                });
+            let Some(unit) = self.units.get_mut(&unit_id) else {
+                continue;
+            };
+            let posture_ready_before = posture.is_some_and(|p| Self::unit_ready(unit, p));
+            let ready_before = unit.is_organised_combat_unit();
+            let balanced = crate::OffensivePosture::Balanced;
+            let balanced_before = Self::unit_ready(unit, balanced);
+            let recovered = unit.recover_organisation(amount, threshold);
+            let readiness_changed = ready_before != unit.is_organised_combat_unit();
+            // Recovery changes no other eligibility input. A full Battalion
+            // leaves the candidate set before the next pulse.
+            if unit.organisation() == unit.maximum_organisation() {
+                self.recovery_candidates.remove(&unit_id);
+            }
             if recovered {
-                changed.push(unit_id);
+                // A leaf summary uses organisation only for line eligibility
+                // and Balanced ready power. Reserves retain every notification.
+                if readiness_changed
+                    || balanced_before != Self::unit_ready(unit, balanced)
+                    || self.command.reserve_by_unit.contains_key(&unit_id)
+                {
+                    changed.push(unit_id);
+                } else {
+                    progress_only.push(unit_id);
+                }
                 self.unit_state_revision = self.unit_state_revision.saturating_add(1);
                 // Exact policy eligibility is the dependency; numerical recovery
                 // inside the same band must not wake an entire formation.
-                if posture.is_some_and(|posture| {
-                    posture_ready_before != self.offensive_ready(unit_id, posture)
-                }) {
+                if posture
+                    .is_some_and(|posture| posture_ready_before != Self::unit_ready(unit, posture))
+                {
                     self.record_work(crate::WorkMetric::OffensiveReadinessWakeups, 1);
                     self.offensive.pending.insert(unit_id);
                 }
@@ -8885,7 +8898,6 @@ impl GameState {
                 self.record_work(crate::WorkMetric::OffensiveReadinessWakeups, 1);
                 self.wake_offensives_at(&[position]);
             }
-            self.refresh_recovery_candidate(unit_id);
         }
         changed
     }
@@ -9538,24 +9550,26 @@ fn aggregate_combat_value(
     participants
         .iter()
         .filter_map(|id| units.get(id))
-        .map(|unit| {
-            let profile = unit.combat_profile();
-            let base = if attack {
-                profile.attack()
-            } else {
-                profile.defence()
-            };
-            if let Some(factor) = unit.combat_staffing_basis_points() {
-                u32::from(base)
-                    .saturating_mul(u32::from(factor))
-                    .div_ceil(10_000)
-            } else {
-                u32::from(base)
-                    .saturating_mul(u32::from(unit.strength().value()))
-                    .div_ceil(u32::from(unit.maximum_strength().value()).max(1))
-            }
-        })
+        .map(|unit| unit_combat_value(unit, attack))
         .sum()
+}
+
+fn unit_combat_value(unit: &Unit, attack: bool) -> u32 {
+    let profile = unit.combat_profile();
+    let base = if attack {
+        profile.attack()
+    } else {
+        profile.defence()
+    };
+    if let Some(factor) = unit.combat_staffing_basis_points() {
+        u32::from(base)
+            .saturating_mul(u32::from(factor))
+            .div_ceil(10_000)
+    } else {
+        u32::from(base)
+            .saturating_mul(u32::from(unit.strength().value()))
+            .div_ceil(u32::from(unit.maximum_strength().value()).max(1))
+    }
 }
 
 #[cfg(test)]
