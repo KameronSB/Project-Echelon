@@ -248,7 +248,10 @@ impl RiverCrossings {
 pub struct AdjacentTravelCost {
     pub terrain_and_elevation: TravelTicks,
     pub contact_friction: TravelTicks,
+    /// Net delay after any local crossing assistance.
     pub river_crossing: TravelTicks,
+    pub engineering_saving: TravelTicks,
+    pub engineer: Option<UnitId>,
     pub river_presence: RiverPresence,
     pub total: TravelTicks,
 }
@@ -265,6 +268,16 @@ impl GameState {
         unit: UnitId,
         source: MicroHexCoord,
         destination: MicroHexCoord,
+    ) -> Option<AdjacentTravelCost> {
+        self.adjacent_travel_cost_for(unit, source, destination, true)
+    }
+
+    pub(crate) fn adjacent_travel_cost_for(
+        &self,
+        unit: UnitId,
+        source: MicroHexCoord,
+        destination: MicroHexCoord,
+        individual: bool,
     ) -> Option<AdjacentTravelCost> {
         let unit = self.unit(unit)?;
         if source.distance_to(destination) != 1 {
@@ -285,13 +298,21 @@ impl GameState {
         } else {
             TravelTicks::ZERO
         };
-        let river_crossing = self
+        let surcharge = self
             .river_crossings
             .crossing_extra_ticks(source, destination);
+        let assistance = individual
+            .then(|| self.crossing_assistance(unit.id(), source, surcharge))
+            .flatten();
+        let engineering_saving = assistance.map_or(TravelTicks::ZERO, |(ticks, _)| ticks);
+        let river_crossing =
+            TravelTicks::new(surcharge.value().saturating_sub(engineering_saving.value()));
         Some(AdjacentTravelCost {
             terrain_and_elevation,
             contact_friction,
             river_crossing,
+            engineering_saving,
+            engineer: assistance.map(|(_, provider)| provider),
             river_presence: self.river_crossings.presence(source, destination),
             total: TravelTicks::new(
                 terrain_and_elevation

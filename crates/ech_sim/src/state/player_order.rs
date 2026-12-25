@@ -199,6 +199,7 @@ impl GameState {
     }
 
     fn player_control_changed(&mut self, unit: UnitId) {
+        self.wake_specialist_observers(unit);
         if self.artillery.records.get(&unit).is_some_and(|record| {
             record.policy == crate::FireSupportPolicy::Automatic && record.combat.is_some()
         }) && self.has_player_order(unit)

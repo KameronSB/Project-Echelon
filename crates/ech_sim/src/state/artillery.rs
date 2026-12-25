@@ -69,6 +69,9 @@ pub struct ArtilleryStatus {
 pub(crate) struct ArtilleryState {
     pub records: BTreeMap<UnitId, ArtilleryRecord>,
     pub reports: BTreeMap<CombatId, FireSupportReport>,
+    // Encoded separately in the V19 envelope to preserve the V18 layout.
+    #[serde(skip)]
+    pub local: BTreeMap<CombatId, support::CombatSupportReport>,
 }
 
 /// Disposable counts of support work, excluded from saves and decisions.
@@ -82,6 +85,7 @@ pub struct ArtilleryWork {
 
 #[derive(Clone, Debug, Default)]
 pub(super) struct ArtilleryIndex {
+    pub specialists: bool,
     pub deadlines: BTreeSet<(u64, UnitId)>,
     pub work: ArtilleryWork,
     pub by_cell: BTreeMap<MicroHexCoord, BTreeSet<UnitId>>,
@@ -96,11 +100,21 @@ impl GameState {
     }
 
     pub(super) fn initialise_artillery(&mut self, id: UnitId) {
-        let Some(class) = self
-            .unit(id)
-            .and_then(Unit::battalion_type)
-            .and_then(crate::BattalionType::artillery)
-        else {
+        let Some(kind) = self.unit(id).and_then(Unit::battalion_type) else {
+            return;
+        };
+        if let Some(specialist) = kind.support() {
+            self.artillery_index.specialists = true;
+            self.artillery.records.insert(
+                id,
+                ArtilleryRecord {
+                    operational_guns: specialist.authorised_equipment,
+                    ..Default::default()
+                },
+            );
+            return;
+        }
+        let Some(class) = kind.artillery() else {
             return;
         };
         self.artillery.records.insert(
@@ -186,6 +200,14 @@ impl GameState {
             return CommandResult::FireSupportRejected(
                 "Select a live artillery Battalion under your control.".into(),
             );
+        }
+        if self
+            .unit(id)
+            .and_then(Unit::battalion_type)
+            .and_then(crate::BattalionType::artillery)
+            .is_none()
+        {
+            return CommandResult::FireSupportRejected("Indirect fire requires artillery.".into());
         }
         let Some(record) = self.artillery.records.get_mut(&id) else {
             return CommandResult::FireSupportRejected("This unit has no artillery.".into());

@@ -374,7 +374,19 @@ fn review_browser_uses_cli_starts_and_checks_free_play_before_replacement() {
     click(&mut app, Action::Group(ScenarioGroup::DeveloperLegacy));
     click(&mut app, Action::Group(ScenarioGroup::Review));
     let opening = Review::from_launch("milan", FactionId::SideA, false).unwrap();
-    assert_eq!(REVIEWS.len(), 101);
+    assert_eq!(REVIEWS.len(), 110);
+    let support = REVIEWS
+        .iter()
+        .copied()
+        .filter(|r| r.guide().category == Category::Support)
+        .collect::<Vec<_>>();
+    assert_eq!(support.len(), 9);
+    assert!(
+        support
+            .into_iter()
+            .all(|r| !r.against_ai() && guided::supports(r))
+    );
+    assert!(actions(&mut app).contains(&Action::ReviewCategory(Category::Support)));
     let fire = REVIEWS
         .iter()
         .copied()
@@ -789,7 +801,18 @@ fn gameplay_review_pauses_every_opening_and_does_not_leak_into_free_play() {
             }
         }
         use crate::scenario_catalogue::reviews::Opening as ReviewOpening;
-        let artillery = matches!(review.opening, ReviewOpening::Fire(_));
+        let specialists = matches!(review.opening, ReviewOpening::Support(_));
+        for id in [1081, 1082, 1083, 1085, 1086, 2081, 2082, 2083, 2085, 2086] {
+            assert_eq!(
+                sim.state()
+                    .support_status(ech_sim::UnitId::new(id))
+                    .is_some(),
+                specialists,
+                "{}",
+                review.key
+            );
+        }
+        let artillery = specialists || matches!(review.opening, ReviewOpening::Fire(_));
         for id in [1061, 1064, 1071, 1072, 2061, 2064, 2071, 2072] {
             assert_eq!(
                 sim.state()

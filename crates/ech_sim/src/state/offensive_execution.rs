@@ -9,6 +9,21 @@ use crate::{
     OffensivePlanRejection as Rejection, OffensivePlanStatus,
 };
 
+/// An adjacent engineer's priority can move to a second adjacent stack.
+/// Watch that two-step neighbourhood only around observed defenders. The
+/// normal consumed-input comparison still decides whether planning is needed.
+pub(super) fn preparation_changed_near(
+    execution: &OffensiveExecution,
+    changed: &[MicroHexCoord],
+) -> bool {
+    execution.last_inputs.as_ref().is_some_and(|inputs| {
+        inputs.cells.iter().any(|observed| {
+            observed.enemy.known_defenders > 0
+                && changed.iter().any(|c| observed.cell.distance_to(*c) <= 2)
+        })
+    })
+}
+
 impl GameState {
     pub(crate) fn set_offensive_execution(
         &mut self,
@@ -634,6 +649,8 @@ impl GameState {
                 if coordinates
                     .iter()
                     .any(|cell| operational_cells.contains(cell))
+                    || (self.has_specialists()
+                        && preparation_changed_near(&plan.execution, coordinates))
                     || self.reserve_staging_wakes_at(plan, coordinates)
                     || self.enemy_handling_wakes_at(&plan.execution, coordinates)
                     || plan.execution.safety.holds.keys().any(|unit| {

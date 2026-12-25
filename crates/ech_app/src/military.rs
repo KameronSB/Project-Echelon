@@ -26,6 +26,7 @@ pub(crate) struct BattalionHint {
     id: ech_sim::UnitId,
     kind: BattalionType,
     staff: Option<(u64, u64)>,
+    equipment: Option<u8>,
 }
 
 impl BattalionHint {
@@ -41,7 +42,17 @@ impl BattalionHint {
             .then(|| state.unit_personnel_status(id))
             .flatten()
             .map(|status| (status.actual.total(), status.authorised.total()));
-        Some(Self { id, kind, staff })
+        let equipment = if kind.support().is_some() && sim.can_inspect_unit_personnel(id) {
+            state.support_status(id).map(|s| s.operational_equipment)
+        } else {
+            None
+        };
+        Some(Self {
+            id,
+            kind,
+            staff,
+            equipment,
+        })
     }
 
     pub(crate) fn compact(self) -> String {
@@ -60,6 +71,24 @@ impl BattalionHint {
                 guns.range_metres,
                 guns.deployment_ticks,
                 guns.ammunition_per_pulse
+            );
+        }
+        if let Some(def) = self.kind.support() {
+            let gear = if def.engineering > 0 { "sets" } else { "guns" };
+            let equipment = self.equipment.map_or_else(
+                || format!("{} {gear} authorised", def.authorised_equipment),
+                |count| format!("{count}/{} {gear}", def.authorised_equipment),
+            );
+            let role = if def.air_defence > 0 {
+                "Air combat unavailable"
+            } else if def.anti_tank > 0 {
+                "Counters nearby armour"
+            } else {
+                "Crossings and defence"
+            };
+            return format!(
+                "{}\n{staff} · Supply {}%\n{equipment} · Deploy {} ticks\n{role}",
+                profile.label, profile.supply_percent, def.deployment_ticks
             );
         }
         format!(
@@ -121,6 +150,7 @@ mod tests {
                 id: ech_sim::UnitId::new(41),
                 kind,
                 staff: Some((staff - 1, staff)),
+                equipment: kind.support().map(|_| 1),
             };
             let text = hint.text();
             assert!(text.contains(profile.label) && text.contains(profile.purpose));
@@ -128,6 +158,7 @@ mod tests {
             assert!(text.contains(&format!("Supply {}%", profile.supply_percent)));
             let hidden = BattalionHint {
                 staff: None,
+                equipment: None,
                 ..hint
             }
             .text();
@@ -135,6 +166,15 @@ mod tests {
                 hidden.contains("at establishment")
                     && !hidden.contains(&format!("{}/{staff}", staff - 1))
             );
+            if let Some(def) = kind.support() {
+                let count = format!("1/{} ", def.authorised_equipment);
+                assert!(text.contains(&count));
+                assert!(hidden.contains("authorised") && !hidden.contains(&count));
+                assert_eq!(
+                    hint.compact().contains("Air combat unavailable"),
+                    def.air_defence > 0
+                );
+            }
         }
     }
 

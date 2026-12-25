@@ -195,9 +195,9 @@ pub(crate) fn total_content(key: MacroKey, summary: &MacroSummary) -> CounterCon
     let command = leading_command(summary);
     CounterContent {
         faction: key.faction,
-        symbol: crate::counter_style::GunCaption::read(&summary.profile_counts)
+        symbol: crate::counter_style::SupportCaption::read(&summary.profile_counts)
             .mark
-            .map_or(CounterSymbol::ForceTotal, CounterSymbol::RegionalArtillery),
+            .map_or(CounterSymbol::ForceTotal, CounterSymbol::RegionalSupport),
         echelon: None,
         count: if summary.battalions == 0 {
             "HQ only".into()
@@ -285,7 +285,8 @@ fn regional_caption(
 ) -> (CounterContent, String) {
     let mut content = total_content(key, summary);
     let mut text = total_summary(key, summary);
-    if let Some(label) = crate::counter_style::GunCaption::read(&summary.profile_counts).label() {
+    if let Some(label) = crate::counter_style::SupportCaption::read(&summary.profile_counts).label()
+    {
         text = format!(
             "{} · {} BN · {} HQ\n{label}\nClick to inspect local forces",
             key.faction, summary.battalions, summary.headquarters
@@ -970,6 +971,36 @@ mod tests {
         let hint = total_summary(region, &summary);
         assert!(hint.contains("5/12 BN · Corps 2"));
         assert!(hint.contains("Other forces · 8 BN"));
+    }
+
+    #[test]
+    fn macro_combat_support_captions_follow_actual_profiles_and_bound_mixed_labels() {
+        use ech_sim::{BattalionType, CombatProfileId};
+        let region = key(7, FactionId::SideA);
+        for kind in BattalionType::SUPPORT {
+            let summary = MacroSummary {
+                battalions: 3,
+                profile_counts: BTreeMap::from([(CombatProfileId::for_battalion(kind), 3)]),
+                ..default()
+            };
+            let (face, hint) = regional_caption(region, &summary, 1);
+            assert!(face.symbol.force_total());
+            assert_eq!(face.symbol.label(), CounterSymbol::from(kind).label());
+            assert!(hint.contains(face.symbol.label()) && hint.contains("redeploying"));
+        }
+        let summary = MacroSummary {
+            battalions: BattalionType::ALL.len(),
+            profile_counts: BattalionType::ALL
+                .into_iter()
+                .map(|kind| (CombatProfileId::for_battalion(kind), 1))
+                .collect(),
+            ..default()
+        };
+        let (face, hint) = regional_caption(region, &summary, 0);
+        assert_eq!(face.count, format!("{} BN", BattalionType::ALL.len()));
+        let label = hint.lines().nth(1).unwrap();
+        assert_eq!(label, "Art LMHS · AT LH · AA LH · Eng");
+        assert!(label.chars().count() <= 31);
     }
 
     #[test]

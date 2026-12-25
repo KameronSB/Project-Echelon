@@ -284,8 +284,16 @@ fn forces(
         1 => " · 1 reserve command".into(),
         count => format!(" · {count} reserve commands"),
     };
+    let specialists = if own.ready_anti_tank + own.ready_engineers + own.ready_anti_air > 0 {
+        format!(
+            "\nReady support · AT {} / Eng {} / AA {} (future air)",
+            own.ready_anti_tank, own.ready_engineers, own.ready_anti_air
+        )
+    } else {
+        String::new()
+    };
     format!(
-        "{} local attack ÷ upper enemy defence estimate\nOwn attack · {} effective / {} nominal / {} committed\nDefence {} · ready {} · stocks {}\nEnemy defence {} · {} ({} cells{recon})\nReserve attack · {} total / {} usable / {} deployed{commands}\nEnemy reserve defence {}",
+        "{} local attack ÷ upper enemy defence estimate\nOwn attack · {} effective / {} nominal / {} committed\nDefence {} · ready {} · stocks {}{specialists}\nEnemy defence {} · {} ({} cells{recon})\nReserve attack · {} total / {} usable / {} deployed{commands}\nEnemy reserve defence {}",
         own.local_available.attack,
         own.effective.attack,
         own.nominal.attack,

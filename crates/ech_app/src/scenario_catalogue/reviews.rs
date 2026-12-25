@@ -14,6 +14,7 @@ pub(crate) enum Opening {
     March(MarchReview),
     Roles(ech_sim::RoleReview),
     Fire(ech_sim::FireReview),
+    Support(ech_sim::SupportReview),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -32,6 +33,14 @@ impl Review {
             tick,
             opening,
         }
+    }
+
+    const fn support(
+        key: &'static str,
+        title: &'static str,
+        review: ech_sim::SupportReview,
+    ) -> Self {
+        Self::new(key, title, review.tick(), Opening::Support(review))
     }
 
     const fn fire(key: &'static str, title: &'static str, review: ech_sim::FireReview) -> Self {
@@ -79,6 +88,51 @@ use FrontageDemo::{
 use Opening::{Adaptive, Counterattack, Manual, Observe};
 
 pub(crate) const REVIEWS: &[Review] = &[
+    Review::support(
+        "support-armour",
+        "Infantry versus armour",
+        ech_sim::SupportReview::Armour,
+    ),
+    Review::support(
+        "support-at",
+        "Anti-tank support comparison",
+        ech_sim::SupportReview::AntiTank,
+    ),
+    Review::support(
+        "support-loan",
+        "Independent specialist attachment",
+        ech_sim::SupportReview::Attachment,
+    ),
+    Review::support(
+        "support-crossing",
+        "Engineer terrain comparison",
+        ech_sim::SupportReview::Crossing,
+    ),
+    Review::support(
+        "support-defence",
+        "Defensive preparation",
+        ech_sim::SupportReview::Defence,
+    ),
+    Review::support(
+        "support-aa",
+        "Anti-air capability inspection",
+        ech_sim::SupportReview::AntiAir,
+    ),
+    Review::support(
+        "support-division",
+        "Mixed support Division",
+        ech_sim::SupportReview::Division,
+    ),
+    Review::support(
+        "support-transport",
+        "Strategic redeployment of support forces",
+        ech_sim::SupportReview::Transport,
+    ),
+    Review::support(
+        "support-reload",
+        "Save and reload",
+        ech_sim::SupportReview::Reload,
+    ),
     Review::fire(
         "fire-organisation",
         "Battalion organisation",
@@ -471,6 +525,7 @@ pub(crate) const REVIEWS: &[Review] = &[
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Category {
     Essential,
+    Support,
     Fire,
     Roles,
     Redeployment,
@@ -486,8 +541,9 @@ pub(crate) enum Category {
 }
 
 impl Category {
-    pub(crate) const ALL: [Self; 13] = [
+    pub(crate) const ALL: [Self; 14] = [
         Self::Essential,
+        Self::Support,
         Self::Fire,
         Self::Roles,
         Self::Redeployment,
@@ -505,6 +561,7 @@ impl Category {
     pub(crate) const fn label(self) -> &'static str {
         match self {
             Self::Essential => "Essential tests",
+            Self::Support => "Combat Support V2",
             Self::Fire => "Artillery and Fire Support V1",
             Self::Roles => "Specialised Battalion Roles V1",
             Self::Redeployment => "Strategic Redeployment V1",
@@ -535,6 +592,78 @@ impl Review {
     pub(crate) fn guide(self) -> Guide {
         use Category::*;
         let (category, milestone, start, controls, expected, minutes) = match self.key {
+            "support-armour" => (
+                Support,
+                Support.label(),
+                "Infantry U1001 faces light armour U2004 on the border.",
+                "Select U1001, right-click (1, 2) and press Space.",
+                "Only the Regiment's two organic anti-tank points reduce the counterattack.",
+                3,
+            ),
+            "support-at" => (
+                Support,
+                Support.label(),
+                "The first pulse used the Regiment's own anti-tank weapons.",
+                "Select U1081 at (0, 3), choose Resume plan and press Space.",
+                "U1081 joins the next exchange, raising the reduction from two to seven.",
+                3,
+            ),
+            "support-loan" => (
+                Support,
+                Support.label(),
+                "Heavy anti-tank U1085 starts under independent Regiment F186.",
+                "Ctrl-right-click the Division HQ with U1085, confirm the loan, then dissolve it.",
+                "The same 45 guns return to the independent Regiment.",
+                3,
+            ),
+            "support-crossing" => (
+                Support,
+                Support.label(),
+                "Two infantry Battalions have orders to cross the same class of river.",
+                "Press Space. Watch the approaches to (-1, -15).",
+                "U1001 crosses in 12 ticks with engineers. U1007 takes 18 ticks.",
+                3,
+            ),
+            "support-defence" => (
+                Support,
+                Support.label(),
+                "Light armour is attacking infantry at (0, 2).",
+                "Select engineers U1083, then press Space.",
+                "A ready adjacent team provides four defence points.",
+                3,
+            ),
+            "support-aa" => (
+                Support,
+                Support.label(),
+                "Inspect the equipment of two anti-air Battalions.",
+                "Select U1082 and U1086 in turn. Compare their available ratings.",
+                "Air defence is a reserved capability. No air combat takes place.",
+                3,
+            ),
+            "support-division" => (
+                Support,
+                Support.label(),
+                "F110 has infantry, artillery and local specialists.",
+                "Select its support HQ, light AT, engineers and a light artillery Battalion.",
+                "All three capabilities report through the same Division.",
+                3,
+            ),
+            "support-transport" => (
+                Support,
+                Support.label(),
+                "Heavy anti-tank U1085 starts at (0, 0).",
+                "Select U1085, press B, right-click (-7, 6) and press Space.",
+                "Deployment follows unloading. The same 45 weapons arrive under manual control.",
+                3,
+            ),
+            "support-reload" => (
+                Support,
+                Support.label(),
+                "Save a live battle after the first anti-tank duty.",
+                "Save while paused, load that same file and resume with Space.",
+                "At tick 168 U1081 completes its next duty in the same battle.",
+                3,
+            ),
             "fire-organisation" => (
                 Fire,
                 Fire.label(),
@@ -1586,6 +1715,7 @@ mod tests {
                         && !review.key.starts_with("redeploy-")
                         && !review.key.starts_with("roles-")
                         && !review.key.starts_with("fire-")
+                        && !review.key.starts_with("support-")
                 })
                 .copied()
                 .map(|review| {

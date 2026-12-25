@@ -661,6 +661,15 @@ pub(crate) fn deploy_northern_italy_roster(state: &mut GameState) -> Result<(), 
 }
 
 pub(crate) fn deploy_italy_roster(state: &mut GameState, mixed: bool) -> Result<(), String> {
+    deploy_italy_units(state, mixed, false)
+}
+
+/// Only the specialist exercises use the armoured border detachment.
+pub(crate) fn deploy_italy_units(
+    state: &mut GameState,
+    mixed: bool,
+    armoured_border: bool,
+) -> Result<(), String> {
     use crate::BattalionType::*;
     let template = build_provisional_scenario(
         ech_core::generate_synthetic_map(ech_core::SyntheticMapConfig::demonstration())
@@ -699,6 +708,7 @@ pub(crate) fn deploy_italy_roster(state: &mut GameState, mixed: bool) -> Result<
         // Battalion holds the comparative infantry defence.
         let deployed = if mixed && unit.role() == UnitRole::Battalion {
             let kind = match unit.id().value() {
+                2004 if armoured_border => LightArmour,
                 1004 | 1015 | 2015 => LightArmour,
                 1002 | 2002 | 1011 | 2011 | 1022 | 2022 => MotorisedInfantry,
                 1003 | 2003 | 1012 | 2012 | 1040 | 2040 => CavalryRecon,

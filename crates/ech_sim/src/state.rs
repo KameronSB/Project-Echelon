@@ -4,6 +4,7 @@ mod artillery_combat;
 mod artillery_readiness;
 mod battle_groups;
 mod cohesion;
+mod combat_support;
 mod command_hierarchy;
 mod command_lifecycle;
 mod fire_support;
@@ -13,6 +14,7 @@ mod containment;
 mod continuity;
 mod defensive;
 mod enemy_handling;
+pub(crate) mod engineering;
 mod fallback;
 mod formation_advance;
 mod tactical;
@@ -47,6 +49,7 @@ pub use relocation::PlayerMarchBatch;
 mod reserve_formations;
 pub(crate) mod strength;
 mod supply;
+pub(crate) mod support;
 mod unit_duty;
 
 use std::{
@@ -1545,23 +1548,30 @@ impl GameState {
         unit_id: UnitId,
         coordinate: MicroHexCoord,
     ) -> Option<UnitId> {
-        let moving_faction = self.units.get(&unit_id)?.faction();
+        let mover = self.units.get(&unit_id)?;
         let occupants = self.occupants_at(coordinate);
-        if let Some(hostile) = occupants.iter().copied().find(|occupant| {
-            self.units
-                .get(occupant)
-                .is_none_or(|unit| unit.faction() != moving_faction)
-        }) {
-            return Some(hostile);
+        match self.friendly_load(occupants, mover.faction()) {
+            Err(hostile) => Some(hostile),
+            Ok(load)
+                if load.saturating_add(mover.stack_cost()).value()
+                    > self.stack_capacity(coordinate).value()
+                    && !occupants.contains(&unit_id) =>
+            {
+                occupants.first().copied()
+            }
+            Ok(_) => None,
         }
-        (self.stack_load(coordinate).value().saturating_add(
-            self.units
-                .get(&unit_id)
-                .map_or(StackCost::ONE, Unit::stack_cost)
-                .value(),
-        ) > self.stack_capacity(coordinate).value()
-            && !occupants.contains(&unit_id))
-        .then(|| occupants[0])
+    }
+
+    /// Return the first stable blocking ID or the exact friendly load in one pass.
+    fn friendly_load(&self, occupants: &[UnitId], faction: FactionId) -> Result<StackLoad, UnitId> {
+        occupants.iter().try_fold(StackLoad::ZERO, |load, &id| {
+            let unit = self
+                .unit(id)
+                .filter(|unit| unit.faction() == faction)
+                .ok_or(id)?;
+            Ok(load.saturating_add(unit.stack_cost()))
+        })
     }
 
     /// Revision of authoritative occupancy and derived hostile-contact state.
@@ -1635,12 +1645,21 @@ impl GameState {
         self.transport.synchronize(unit_id, active);
         self.movement_reservations
             .synchronize(unit_id, active.and_then(MovementOrder::destination));
-        if active.is_some() {
-            self.active_movement_order_ids.insert(unit_id);
+        let moving_changed = if active.is_some() {
+            self.active_movement_order_ids.insert(unit_id)
         } else {
-            self.active_movement_order_ids.remove(&unit_id);
-        }
+            self.active_movement_order_ids.remove(&unit_id)
+        };
         self.artillery_order_changed(unit_id);
+        // A holder starting or stopping can change the adjacent engineering
+        // contribution. Skip all work without specialists or live planners.
+        if moving_changed
+            && self.has_specialists()
+            && !self.offensive.active.is_empty()
+            && let Some(unit) = self.unit(unit_id)
+        {
+            self.wake_offensives_at(&[unit.position()]);
+        }
     }
 
     /// Stable IDs of active movement plans with this final waypoint.
@@ -8067,10 +8086,18 @@ impl GameState {
         let attacker_defence = aggregate_combat_value(&self.units, &attackers, false);
         let defender_attack = self.aggregate_unit_combat_value(&defenders, true);
         let defender_defence = aggregate_combat_value(&self.units, &defenders, false);
-        let (attack_support, defence_support, guns) =
+        let (attack_support, defence_support, mut guns) =
             self.support_combat_pulse(&combat, &attackers, &defenders);
-        let attacker_attack = attacker_attack.saturating_add(attack_support);
-        let defender_attack = defender_attack.saturating_add(defence_support);
+        let assistance = self.local_support_pulse(&combat, &attackers, &defenders, &mut guns);
+        // Reduce only direct armour. Indirect fire and other combatants
+        // retain their normal contribution to the original loss budgets.
+        let attacker_attack = attacker_attack
+            .saturating_sub(assistance.defender_at)
+            .saturating_add(attack_support);
+        let defender_attack = defender_attack
+            .saturating_sub(assistance.attacker_at)
+            .saturating_add(defence_support);
+        let defender_defence = defender_defence.saturating_add(assistance.prepared_defence);
         let (defender_org_loss, defender_strength_loss) =
             crate::combat::loss_budget(attacker_attack, defender_defence, self.combat_rules);
         let (attacker_org_loss, attacker_strength_loss) =
@@ -8889,27 +8916,39 @@ impl GameState {
 
         let mut changed = Vec::new();
         for id in active_ids {
-            if self.step_order(id, countdowns) {
+            if self.step_order(id, countdowns, &mut changed) {
                 changed.push(id);
             }
         }
         changed
     }
 
-    fn step_order(&mut self, unit_id: UnitId, countdowns: &mut Vec<UnitId>) -> bool {
+    fn step_order(
+        &mut self,
+        unit_id: UnitId,
+        countdowns: &mut Vec<UnitId>,
+        changed: &mut Vec<UnitId>,
+    ) -> bool {
         let Some(order) = self.orders.get(&unit_id) else {
             return false;
         };
         let status = order.status();
-        if order.front_entry_cause() == Some(UnitEntryCause::Redeployment)
-            && self.step_redeployment(unit_id)
-        {
-            return true;
+        if order.front_entry_cause() == Some(UnitEntryCause::Redeployment) {
+            let next = order
+                .active_route()
+                .and_then(crate::ActiveRouteLeg::next_coordinate);
+            match self.step_redeployment(unit_id, next) {
+                redeployment::TransportStep::Travel => {}
+                redeployment::TransportStep::Changed => return true,
+                redeployment::TransportStep::Countdown => {
+                    return self.note_order_countdown(unit_id, countdowns);
+                }
+            }
         }
 
         match status {
             OrderStatus::Waiting => {
-                let duration = self.compute_edge_duration_for_order(unit_id);
+                let duration = self.begin_supported_edge(unit_id, changed);
                 let Some(order) = self.orders.get_mut(&unit_id) else {
                     return false;
                 };
@@ -8923,7 +8962,7 @@ impl GameState {
                     .active_route()
                     .is_some_and(|leg| leg.ticks_remaining_on_edge() == TravelTicks::ZERO)
                 {
-                    return self.complete_edge(unit_id);
+                    return self.complete_edge(unit_id, changed);
                 }
                 true
             }
@@ -8936,22 +8975,26 @@ impl GameState {
                 };
                 leg.decrement_tick();
                 if leg.ticks_remaining_on_edge() == TravelTicks::ZERO {
-                    return self.complete_edge(unit_id);
+                    return self.complete_edge(unit_id, changed);
                 }
-                // Reserve scheduling consumes order progress too. Keep those
-                // notifications, and all phase/edge transitions, on the full path.
-                if self.command.reserve_by_unit.contains_key(&unit_id) {
-                    return true;
-                }
-                countdowns.push(unit_id);
-                false
+                self.note_order_countdown(unit_id, countdowns)
             }
-            OrderStatus::Blocked => self.try_unblock_order(unit_id),
+            OrderStatus::Blocked => self.try_unblock_order(unit_id, changed),
             OrderStatus::Completed | OrderStatus::Cancelled => false,
         }
     }
 
-    fn complete_edge(&mut self, unit_id: UnitId) -> bool {
+    fn note_order_countdown(&self, unit_id: UnitId, countdowns: &mut Vec<UnitId>) -> bool {
+        // Reserve scheduling consumes order progress. Keep those notifications,
+        // combat changes and all phase/edge transitions on the full path.
+        if self.command.reserve_by_unit.contains_key(&unit_id) {
+            return true;
+        }
+        countdowns.push(unit_id);
+        false
+    }
+
+    fn complete_edge(&mut self, unit_id: UnitId, changed: &mut Vec<UnitId>) -> bool {
         let Some(entry_cause) = self
             .orders
             .get(&unit_id)
@@ -9063,7 +9106,7 @@ impl GameState {
                 self.finish_waypoint(unit_id, next);
             }
         } else {
-            let duration = self.compute_edge_duration_for_order(unit_id);
+            let duration = self.begin_supported_edge(unit_id, changed);
             if let Some(order) = self.orders.get_mut(&unit_id) {
                 if let Some(leg) = order.active_route_mut() {
                     leg.set_ticks_remaining(duration);
@@ -9198,7 +9241,7 @@ impl GameState {
         }
     }
 
-    fn try_unblock_order(&mut self, unit_id: UnitId) -> bool {
+    fn try_unblock_order(&mut self, unit_id: UnitId, changed: &mut Vec<UnitId>) -> bool {
         let next = self
             .orders
             .get(&unit_id)
@@ -9207,7 +9250,7 @@ impl GameState {
 
         match next {
             Some(next) if self.blocking_occupant_for(unit_id, next).is_none() => {
-                self.complete_edge(unit_id)
+                self.complete_edge(unit_id, changed)
             }
             _ => false,
         }
@@ -9347,20 +9390,16 @@ impl GameState {
             }
             Err(index) => index,
         };
-        if let Some(occupant) = destination_occupants.iter().copied().find(|occupant| {
-            self.units
-                .get(occupant)
-                .is_none_or(|occupant_unit| occupant_unit.faction() != faction)
-        }) {
-            return Err(UnitEntryRejection::HostileOccupant {
-                coordinate: destination,
-                occupant,
-            });
-        }
+        let destination_load =
+            self.friendly_load(destination_occupants, faction)
+                .map_err(|occupant| UnitEntryRejection::HostileOccupant {
+                    coordinate: destination,
+                    occupant,
+                })?;
         let available = StackCapacity::new(
             self.stack_capacity(destination)
                 .value()
-                .saturating_sub(self.stack_load(destination).value()),
+                .saturating_sub(destination_load.value()),
         );
         if available.value() < stack_cost.value() {
             return Err(UnitEntryRejection::InsufficientStackCapacity {
@@ -9396,8 +9435,8 @@ impl GameState {
             }
         }
         self.occupancy_revision = self.occupancy_revision.saturating_add(1);
-        self.contact.remove_influence(actual_origin, faction);
-        self.contact.add_influence(destination, faction);
+        self.contact
+            .move_influence(actual_origin, destination, faction);
         if let Some(unit) = self.units.get_mut(&unit_id) {
             unit.set_position(destination);
         }
@@ -9448,8 +9487,7 @@ fn unit_represents_manoeuvre_strength(unit: &Unit) -> bool {
     unit.role() == crate::UnitRole::Battalion
         && unit
             .battalion_type()
-            .and_then(crate::BattalionType::artillery)
-            .is_none()
+            .is_some_and(|kind| kind.artillery().is_none() && kind.support().is_none())
         && unit.may_initiate_combat()
         && unit.is_on_map()
         && unit.strength().value() > 0

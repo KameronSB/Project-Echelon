@@ -52,6 +52,34 @@ fn execution_command(state: &mut GameState, plan_id: OffensivePlanId, action: Ex
 }
 
 #[test]
+fn combat_support_preparation_watches_only_cells_near_known_defenders() {
+    let (mut game, _, id) = execution_fixture();
+    let target = MicroHexCoord::new(1, 0);
+    game.insert_unit(Unit::new(
+        UnitId::new(99),
+        FactionId::SideB,
+        "Observed defender",
+        target,
+        MovementProfile::ProvisionalGround,
+    ))
+    .unwrap();
+    execution_command(&mut game, id, ExecutionAction::Execute);
+    let plan = game.offensive_plan(id).unwrap();
+    let mut execution = plan.execution.clone();
+    execution.last_inputs = Some(game.offensive_planner_inputs(plan, &execution));
+    for (q, expected) in [(1, true), (2, true), (3, true), (4, false), (-2, false)] {
+        assert_eq!(
+            super::offensive_execution::preparation_changed_near(
+                &execution,
+                &[MicroHexCoord::new(q, 0)]
+            ),
+            expected,
+            "q = {q}"
+        );
+    }
+}
+
+#[test]
 fn execution_shared_contact_routing_keeps_indexes_valid_before_unrelated_completion() {
     let (mut state, _, id) = execution_fixture();
     for (unit_id, faction, q) in [

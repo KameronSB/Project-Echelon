@@ -710,6 +710,51 @@ fn dossier_app(sim: SimulationResource, owner: FormationId) -> App {
 }
 
 #[test]
+fn combat_support_inspectors_separate_ground_equipment_from_future_air_defence() {
+    let mut state = ech_sim::GameState::new(
+        ech_core::generate_synthetic_map(ech_core::SyntheticMapConfig::demonstration()).unwrap(),
+    );
+    for (side, base) in [(FactionId::SideA, 1), (FactionId::SideB, 2)] {
+        for (i, kind) in ech_sim::BattalionType::SUPPORT.into_iter().enumerate() {
+            state
+                .insert_unit(ech_sim::Unit::new_battalion(
+                    UnitId::new(base * 10 + i as u32),
+                    side,
+                    "Support",
+                    ech_core::MicroHexCoord::new(i as i32 - 2, base as i32 - 2),
+                    kind,
+                ))
+                .unwrap();
+        }
+    }
+    for (side, base) in [(FactionId::SideA, 1), (FactionId::SideB, 2)] {
+        let sim = SimulationResource::for_player(state.clone(), side);
+        for (i, kind) in ech_sim::BattalionType::SUPPORT.into_iter().enumerate() {
+            let id = UnitId::new(base * 10 + i as u32);
+            let hidden_id = UnitId::new((3 - base) * 10 + i as u32);
+            let def = kind.support().unwrap();
+            let sheet = Sheet::unit(&sim, id, Page::Overview).unwrap();
+            assert!(sheet.rows.len() <= ROWS && sheet.fire_policy.is_none());
+            let count = def.authorised_equipment;
+            assert!(sheet.brief.contains(&format!("{count}/{count}")));
+            assert_eq!(sheet.brief.contains("Sets"), def.engineering > 0);
+            assert_eq!(sheet.brief.contains("Air defence"), def.air_defence > 0);
+            assert_eq!(
+                sheet
+                    .rows
+                    .iter()
+                    .any(|(_, item)| item.contains("Future air combat")),
+                def.air_defence > 0
+            );
+            assert!(sheet.rows.iter().any(|(label, _)| *label == "Personnel"));
+            let hidden = Sheet::unit(&sim, hidden_id, Page::Overview).unwrap();
+            assert!(hidden.rows.is_empty() && hidden.brief.is_empty());
+        }
+        assert_eq!(sim.state(), &state);
+    }
+}
+
+#[test]
 fn artillery_inspector_buttons_bind_to_one_current_unit_and_never_issue_automatic_orders() {
     use FireSupportPolicy::*;
     let initial = crate::artillery_ui::fixture();

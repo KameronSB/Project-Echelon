@@ -26,6 +26,8 @@ pub(crate) mod fire;
 mod redeployment;
 #[path = "guided/roles.rs"]
 mod roles;
+#[path = "guided/support.rs"]
+mod support;
 
 const FIRST: FormationId = FormationId::new(110);
 const SECOND: FormationId = FormationId::new(130);
@@ -42,6 +44,7 @@ enum Goal {
     Journey(redeployment::Stage),
     Role(roles::Stage),
     Fire(fire::Stage),
+    Support(support::Stage),
     Zoom(ZoomTier),
     Stack,
     NamedHq,
@@ -219,6 +222,7 @@ fn lesson(key: &str) -> &'static [Step] {
                 "Choose Preview dissolve, then Confirm dissolve. Verify that Battalion 1020 returns to 2nd Division.",
             ),
         ],
+        _ if key.starts_with("support-") => support::lesson(key),
         _ if key.starts_with("fire-") => fire::lesson(key),
         _ if key.starts_with("roles-") => roles::lesson(key),
         _ => redeployment::lesson(key),
@@ -256,6 +260,7 @@ pub(crate) struct Guide {
     saw_lead: bool,
     journey: redeployment::Evidence,
     fire: fire::Evidence,
+    specialists: support::Evidence,
     owner: Option<FormationId>,
     transfer: Option<(FormationId, ech_sim::RelocationPlanId)>,
     root: Entity,
@@ -284,6 +289,7 @@ impl Guide {
                 self.saw_lead = false;
                 self.journey.reset_progress();
                 self.fire.reset();
+                self.specialists = default();
             }
             Control::Pause => self.paused = !self.paused,
             Control::Exit | Control::Locate => return,
@@ -357,6 +363,7 @@ impl Guide {
             Journey(stage) => self.journey.reached(world, self, stage),
             Role(stage) => stage.reached(world, self),
             Fire(stage) => stage.reached(world, self),
+            Support(stage) => stage.reached(world, self),
             Zoom(tier) => {
                 let overview = world.resource::<Overview>();
                 overview.view_override == ViewOverride::Auto
@@ -462,6 +469,10 @@ impl Guide {
                         .oob()
                         .effective_descendant_unit_ids(self.loan_origin(), state.clock().elapsed())
                         .contains(&self.loan_unit())
+                    && (self.loan_unit() != support::HEAVY
+                        || state.support_status(support::HEAVY).is_some_and(|s| {
+                            s.assignment.is_none() && s.operational_equipment == 45
+                        }))
                     && (!self.reserve_lesson()
                         || state
                             .artillery_status(fire::HEAVY)
@@ -631,6 +642,7 @@ pub(super) fn start(world: &mut World, review: Review) {
         saw_lead: false,
         journey: redeployment::Evidence::opening(state),
         fire: fire::Evidence::opening(state),
+        specialists: default(),
         root,
         heading,
         copy,
@@ -709,6 +721,7 @@ fn refresh(world: &mut World, guide: &mut Guide, action: Option<Control>) {
             let cell = match goal {
                 Goal::Journey(stage) => stage.anchor(guide, state),
                 Goal::Role(stage) => Some(stage.anchor()),
+                Goal::Support(stage) => stage.anchor(state),
                 Goal::Fire(stage) => Some(match stage {
                     fire::Stage::PolicySet(id, _) => {
                         state.unit(id).map_or(DEFENDED, |u| u.position())
@@ -792,7 +805,7 @@ fn update_text(world: &mut World, guide: &Guide) {
     } else {
         let seen = guide.observed.iter().filter(|&&met| met).count();
         let status = if seen == count {
-            "All steps observed. Exit to continue free play."
+            support::result(guide).unwrap_or("All steps observed. Exit to continue free play.")
         } else {
             "Some steps were skipped. Restart repeats the guide and leaves your orders in place."
         };
@@ -894,6 +907,7 @@ fn highlight(world: &mut World, goal: Goal, guide: &Guide) -> Option<Rect> {
         Journey(stage) => redeployment::highlight(world, guide, stage),
         Role(stage) => stage.marker(world),
         Fire(stage) => stage.marker(world),
+        Support(stage) => stage.marker(world),
         Zoom(_) => button_rect(world, super::Action::Overview),
         Stack => unit_rect(world, HQ),
         NamedHq => button_rect(world, AccessAction::Unit(HQ)).or_else(|| unit_rect(world, HQ)),
@@ -1195,7 +1209,10 @@ pub(super) fn smoke(world: &mut World, step: u8, directory: &std::path::Path) ->
     use super::{Action, ReviewBrowserProbe, review_probe_click};
     use crate::clock::SpeedLevel;
     let key = std::env::var("ECH_GUIDED_LESSON").unwrap_or_else(|_| "v12-defended".into());
-    if (key.starts_with("redeploy-") || key.starts_with("roles-") || key.starts_with("fire-"))
+    if (key.starts_with("redeploy-")
+        || key.starts_with("roles-")
+        || key.starts_with("fire-")
+        || key.starts_with("support-"))
         && step >= 10
     {
         return redeployment::smoke(world, step, directory);
@@ -1207,7 +1224,8 @@ pub(super) fn smoke(world: &mut World, step: u8, directory: &std::path::Path) ->
         "v12-piacenza" => (THIRD, ASSIGNED),
         key if key.starts_with("redeploy-")
             || key.starts_with("roles-")
-            || key.starts_with("fire-") =>
+            || key.starts_with("fire-")
+            || key.starts_with("support-") =>
         {
             (FIRST, MARCH)
         }
@@ -1249,7 +1267,10 @@ pub(super) fn smoke(world: &mut World, step: u8, directory: &std::path::Path) ->
                 return stack_input(world, step, directory);
             }
             let guide = world.resource::<Guide>();
-            if key.starts_with("redeploy-") || key.starts_with("roles-") || key.starts_with("fire-")
+            if key.starts_with("redeploy-")
+                || key.starts_with("roles-")
+                || key.starts_with("fire-")
+                || key.starts_with("support-")
             {
                 let state = world.resource::<SimulationResource>().state();
                 let fronts = state
@@ -1773,6 +1794,44 @@ mod tests {
             );
             assert!(world.resource::<CommandQueue>().is_empty());
         }
+    }
+
+    #[test]
+    #[ignore = "requires Northern Italy V3 assets"]
+    fn guided_support_reload_requires_a_matching_write_and_all_previous_steps() {
+        let review = Review::from_launch("support-reload", FactionId::SideA, false).unwrap();
+        let (mut sim, _) =
+            super::super::load_scenario(super::super::Scenario::ItalyFreePlay).unwrap();
+        sim.set_player_faction(FactionId::SideA);
+        sim.prepare_frontage_review(review).unwrap();
+        let mut world = open_lesson(review, sim);
+        let id = UnitId::new(1081);
+        world
+            .resource_mut::<MapSelection>()
+            .select_unit(id, FactionId::SideA, false);
+        observe(&mut world);
+        let mut state = world.resource::<SimulationResource>().state().clone();
+        let name = "Current battle";
+        fire::saved(&mut world, name, 163);
+        observe(&mut world);
+        assert_eq!(
+            world.resource::<Guide>().current(),
+            Some(Goal::Fire(fire::Stage::Save))
+        );
+        fire::saved(&mut world, name, 164);
+        observe(&mut world);
+        assert!(fire::matching_reload(&world, name, &state));
+        assert!(!fire::matching_reload(&world, "Other battle", &state));
+        state.advance_one_tick();
+        assert!(!fire::matching_reload(&world, name, &state));
+        let mut guide = world.resource_mut::<Guide>();
+        guide.navigate(Control::Restart, 0);
+        guide.navigate(Control::Skip, 0);
+        fire::saved(&mut world, name, 164);
+        observe(&mut world);
+        let state = world.resource::<SimulationResource>().state();
+        assert!(!fire::matching_reload(&world, name, state));
+        assert!(world.resource::<CommandQueue>().is_empty());
     }
 
     #[test]

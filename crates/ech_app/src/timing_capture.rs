@@ -39,7 +39,9 @@ pub(crate) fn scale_roster() -> Option<ech_sim::GameState> {
     if !matches!(count, 1_000 | 5_000 | 10_000 | 20_000) {
         return None;
     }
-    let state = if scale::artillery_enabled() {
+    let state = if scale::support_enabled() {
+        scale::support_roster(count).ok()?
+    } else if scale::artillery_enabled() {
         scale::artillery_roster(count).ok()?
     } else if scale::roles_enabled() {
         scale::mixed_roster(count).ok()?
@@ -660,7 +662,12 @@ fn metadata(world: &mut World, boundary: &str, fixed_room: bool) -> String {
     if fixed_room {
         // Snapshot only at capture boundaries, outside per-tick measurement.
         if let Some(simulation) = world.get_resource::<SimulationResource>() {
-            if scale::artillery_enabled() && std::env::var_os("ECH_TACTICAL_SCALE").is_some() {
+            if (scale::support_enabled() || scale::artillery_enabled())
+                && std::env::var_os("ECH_TACTICAL_SCALE").is_some()
+            {
+                if scale::support_enabled() {
+                    value.push_str(&scale::support_metadata(simulation.state()));
+                }
                 value.push_str(&format!(
                     "ECH_SCALE_ARTILLERY=1\nECH_SCALE_REDEPLOY={:?}\n",
                     std::env::var_os("ECH_SCALE_REDEPLOY")

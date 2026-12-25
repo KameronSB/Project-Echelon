@@ -1,4 +1,4 @@
-//! Immutable V1 Battalion catalogue. Append new IDs and retain old definitions
+//! Immutable Battalion catalogue. Append new IDs and retain old definitions
 //! when changing policy so earlier scenarios and saves replay identically.
 
 use crate::PersonnelCounts;
@@ -22,6 +22,26 @@ pub enum BattalionType {
     MediumArtillery = 7,
     HeavyArtillery = 8,
     SuperHeavyArtillery = 9,
+    LightAntiTank = 10,
+    HeavyAntiTank = 11,
+    LightAntiAir = 12,
+    HeavyAntiAir = 13,
+    CombatEngineer = 14,
+}
+
+/// Combat Support V2 establishment. Equipment counts guns or engineering
+/// sets. Zero means the Battalion does not provide that capability.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct SupportDefinition {
+    pub authorised_equipment: u8,
+    /// Maximum armoured attack points countered in one exchange.
+    pub anti_tank: u16,
+    /// Readiness-scaled rating reserved for a future air model.
+    pub air_defence: u16,
+    /// Full-strength engineering rating, on a scale of 0 to 100.
+    pub engineering: u16,
+    pub deployment_ticks: u64,
+    pub recovery_ticks: u64,
 }
 
 /// Abstract support per Battalion. Ammunition uses whole supply points,
@@ -95,7 +115,16 @@ impl BattalionType {
         Self::LightArmour,
     ];
 
-    pub const ALL: [Self; 10] = [
+    /// Local specialists introduced by Combat Support V2.
+    pub const SUPPORT: [Self; 5] = [
+        Self::LightAntiTank,
+        Self::HeavyAntiTank,
+        Self::LightAntiAir,
+        Self::HeavyAntiAir,
+        Self::CombatEngineer,
+    ];
+
+    pub const ALL: [Self; 15] = [
         Self::Infantry,
         Self::MotorisedInfantry,
         Self::CavalryRecon,
@@ -106,7 +135,31 @@ impl BattalionType {
         Self::MediumArtillery,
         Self::HeavyArtillery,
         Self::SuperHeavyArtillery,
+        Self::LightAntiTank,
+        Self::HeavyAntiTank,
+        Self::LightAntiAir,
+        Self::HeavyAntiAir,
+        Self::CombatEngineer,
     ];
+
+    /// Local capabilities are independent of indirect fire and ammunition.
+    #[must_use]
+    pub const fn support(self) -> Option<&'static SupportDefinition> {
+        match self {
+            Self::LightAntiTank => Some(&LIGHT_AT),
+            Self::HeavyAntiTank => Some(&HEAVY_AT),
+            Self::LightAntiAir => Some(&LIGHT_AA),
+            Self::HeavyAntiAir => Some(&HEAVY_AA),
+            Self::CombatEngineer => Some(&ENGINEERING),
+            _ => None,
+        }
+    }
+
+    /// Protection alone (for example, shielded guns) does not imply armour.
+    #[must_use]
+    pub const fn is_armoured(self) -> bool {
+        matches!(self, Self::LightArmour | Self::ArmouredCarRecon)
+    }
 
     /// Only artillery Battalions can provide indirect fire.
     #[must_use]
@@ -133,6 +186,11 @@ impl BattalionType {
             Self::MediumArtillery => &MEDIUM_ARTILLERY,
             Self::HeavyArtillery => &HEAVY_ARTILLERY,
             Self::SuperHeavyArtillery => &SUPER_HEAVY_ARTILLERY,
+            Self::LightAntiTank => &LIGHT_ANTI_TANK,
+            Self::HeavyAntiTank => &HEAVY_ANTI_TANK,
+            Self::LightAntiAir => &LIGHT_ANTI_AIR,
+            Self::HeavyAntiAir => &HEAVY_ANTI_AIR,
+            Self::CombatEngineer => &COMBAT_ENGINEER,
         }
     }
 }
@@ -329,4 +387,124 @@ const SUPER_HEAVY_SUPPORT: ArtilleryDefinition = ArtilleryDefinition {
     deployment_ticks: 12,
     recovery_ticks: 4,
     ..LIGHT_SUPPORT
+};
+
+// See docs/combat-support-establishments.md for the personnel tables and
+// which equipment and balance figures are abstractions for both countries.
+const LIGHT_ANTI_TANK: BattalionDefinition = BattalionDefinition {
+    label: "Light anti-tank",
+    short_label: "Lt AT",
+    purpose: "Counters armour in nearby battles. Limited against infantry.",
+    personnel: PersonnelCounts::new(344, 123, 17),
+    attack: 4,
+    defence: 6,
+    protection_percent: 0,
+    max_organisation: 85,
+    movement_ticks: [6, 10, 18],
+    attack_percent: [100, 85, 60],
+    supply_percent: 150,
+    observation_radius: 0,
+};
+
+const HEAVY_ANTI_TANK: BattalionDefinition = BattalionDefinition {
+    label: "Heavy anti-tank",
+    short_label: "Hv AT",
+    purpose: "Counters stronger armour. Slow to deploy and expensive to supply.",
+    personnel: PersonnelCounts::new(632, 260, 23),
+    attack: 4,
+    defence: 7,
+    protection_percent: 0,
+    max_organisation: 80,
+    movement_ticks: [8, 13, 25],
+    attack_percent: [100, 70, 45],
+    supply_percent: 250,
+    observation_radius: 0,
+};
+
+const LIGHT_ANTI_AIR: BattalionDefinition = BattalionDefinition {
+    label: "Light anti-air",
+    short_label: "Lt AA",
+    purpose: "Mobile air defence. Air warfare is reserved for a future version.",
+    personnel: PersonnelCounts::new(524, 134, 19),
+    attack: 3,
+    defence: 5,
+    protection_percent: 0,
+    max_organisation: 80,
+    movement_ticks: [6, 10, 18],
+    attack_percent: [100, 80, 60],
+    supply_percent: 150,
+    observation_radius: 0,
+};
+
+const HEAVY_ANTI_AIR: BattalionDefinition = BattalionDefinition {
+    label: "Heavy anti-air",
+    short_label: "Hv AA",
+    purpose: "Heavy guns need extra supply. Air defence has no combat effect yet.",
+    personnel: PersonnelCounts::new(391, 104, 16),
+    attack: 3,
+    defence: 5,
+    protection_percent: 0,
+    max_organisation: 75,
+    movement_ticks: [9, 15, 28],
+    attack_percent: [100, 70, 40],
+    supply_percent: 200,
+    observation_radius: 0,
+};
+
+const COMBAT_ENGINEER: BattalionDefinition = BattalionDefinition {
+    label: "Combat engineers",
+    short_label: "Eng",
+    purpose: "Helps friendly troops cross rivers and prepare defensive positions.",
+    personnel: PersonnelCounts::new(510, 92, 18),
+    attack: 8,
+    defence: 8,
+    protection_percent: 0,
+    max_organisation: 90,
+    movement_ticks: [6, 9, 15],
+    attack_percent: [100, 95, 90],
+    supply_percent: 150,
+    observation_radius: 0,
+};
+
+const LIGHT_AT: SupportDefinition = SupportDefinition {
+    authorised_equipment: 26,
+    anti_tank: 5,
+    air_defence: 0,
+    engineering: 0,
+    deployment_ticks: 3,
+    recovery_ticks: 3,
+};
+
+const HEAVY_AT: SupportDefinition = SupportDefinition {
+    authorised_equipment: 45,
+    anti_tank: 9,
+    deployment_ticks: 5,
+    recovery_ticks: 4,
+    ..LIGHT_AT
+};
+
+const LIGHT_AA: SupportDefinition = SupportDefinition {
+    authorised_equipment: 57,
+    anti_tank: 0,
+    air_defence: 60,
+    engineering: 0,
+    deployment_ticks: 3,
+    recovery_ticks: 3,
+};
+
+const HEAVY_AA: SupportDefinition = SupportDefinition {
+    authorised_equipment: 24,
+    air_defence: 100,
+    deployment_ticks: 6,
+    recovery_ticks: 4,
+    ..LIGHT_AA
+};
+
+const ENGINEERING: SupportDefinition = SupportDefinition {
+    authorised_equipment: 12,
+    anti_tank: 0,
+    air_defence: 0,
+    engineering: 100,
+    deployment_ticks: 3,
+    recovery_ticks: 3,
 };

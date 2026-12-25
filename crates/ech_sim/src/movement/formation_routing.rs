@@ -155,12 +155,13 @@ impl SharedFormationApproach {
                     continue;
                 }
                 // The reverse search still prices the original forward edge.
-                let Some(cost) = duration.checked_add(paced_edge_duration(
+                let Some(cost) = duration.checked_add(route_edge_duration(
                     state,
                     representative,
                     previous,
                     cell,
                     pace,
+                    true,
                 )) else {
                     continue;
                 };
@@ -234,6 +235,7 @@ impl FormationLocalRoutes {
             start,
             UNBOUNDED_ROUTE_HORIZON,
             RouteSearchOptions {
+                formation_field: true,
                 maximum_nodes: Some(maximum_nodes),
                 allowed_cells: Some(assembly),
                 pace,
@@ -262,6 +264,7 @@ impl FormationLocalRoutes {
             start,
             UNBOUNDED_ROUTE_HORIZON,
             RouteSearchOptions {
+                formation_field: true,
                 maximum_nodes: Some(maximum_nodes),
                 excluded_cells: Some(closed),
                 required_control: Some(unit.faction()),

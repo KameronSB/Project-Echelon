@@ -199,6 +199,15 @@ impl SimulationResource {
                 self.state.advance_ticks(192);
                 ech_sim::prepare_counteroffensive_demo(&mut self.state)?;
             }
+            Opening::Support(review) => {
+                let mut game = ech_sim::build_support_northern_italy_free_play(
+                    self.state.map().clone(),
+                    self.state.river_crossings().clone(),
+                )?;
+                game.prepare_support_review(review)?;
+                self.state = game;
+                focus = Some(ech_sim::FormationId::new(110));
+            }
             Opening::Fire(review) => {
                 let mut game = ech_sim::build_artillery_northern_italy_free_play(
                     self.state.map().clone(),
@@ -276,6 +285,7 @@ impl SimulationResource {
     }
 
     /// Applies an authoritative command and returns its deterministic result.
+    #[cfg(any(debug_assertions, test))]
     pub(crate) fn apply_command(&mut self, command: &GameCommand) -> CommandResult {
         self.state.apply_command(command)
     }

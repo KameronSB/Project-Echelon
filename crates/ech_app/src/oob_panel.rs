@@ -30,6 +30,7 @@ const ROW_HEIGHT: f32 = 64.0;
 const FOOTER: f32 = 38.0;
 const MAX_ROWS: usize = 16;
 const CONDITION_TOP: f32 = 37.0;
+#[cfg(any(debug_assertions, test))]
 const FILTERS: [Widget; 4] = [Widget::Echelon, Widget::Kind, Widget::Status, Widget::All];
 const MIN_HUD_CONTENT_HEIGHT: f32 = 300.0;
 

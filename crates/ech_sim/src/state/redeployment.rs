@@ -7,6 +7,14 @@ use serde::{Deserialize, Serialize};
 
 use super::*;
 
+/// Only a pure loading or reassembly countdown can skip strength and
+/// recovery refresh. Travel still passes through ordinary movement.
+pub(super) enum TransportStep {
+    Travel,
+    Countdown,
+    Changed,
+}
+
 /// Host rules for V1 transport. One tick is fifteen simulation minutes.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct RedeploymentRules {
@@ -428,7 +436,9 @@ impl GameState {
         to: MicroHexCoord,
         pace: Option<[u16; 3]>,
     ) -> TravelTicks {
-        let Some(cost) = self.adjacent_travel_cost(id, from, to) else {
+        // Admission prices the route before the transport order exists. Use
+        // the full river charge even when a local engineer is ready.
+        let Some(cost) = self.adjacent_travel_cost_for(id, from, to, false) else {
             return TravelTicks::new(1);
         };
         let delay = pace
@@ -461,26 +471,30 @@ impl GameState {
 
     /// Consume loading and unloading here. Travelling units use the same
     /// adjacent movement, occupancy retry and engagement code as a march.
-    pub(super) fn step_redeployment(&mut self, id: UnitId) -> bool {
+    pub(super) fn step_redeployment(
+        &mut self,
+        id: UnitId,
+        next: Option<MicroHexCoord>,
+    ) -> TransportStep {
         let Some(transit) = self.transport.active.get(&id).copied() else {
             self.clear_movement_plan(id);
-            return true;
+            return TransportStep::Changed;
         };
         let Some(unit) = self.unit(id) else {
-            return true;
+            return TransportStep::Changed;
         };
-        let friendly = Some(TerritorialControl::Controlled(unit.faction()));
+        let faction = unit.faction();
+        let friendly = Some(TerritorialControl::Controlled(faction));
         let position = unit.position();
-        let unsafe_cell = std::iter::once(position)
-            .chain(
-                self.order(id)
-                    .and_then(MovementOrder::active_route)
-                    .and_then(crate::ActiveRouteLeg::next_coordinate),
-            )
-            .find(|&cell| {
-                self.control_at(cell) != friendly
-                    || self.coordinate_has_hostile_occupant_for(id, cell)
-            });
+        let unsafe_cell = std::iter::once(position).chain(next).find(|&cell| {
+            self.control_at(cell) != friendly
+                || self.occupants_at(cell).iter().any(|&other| {
+                    other != id
+                        && self
+                            .unit(other)
+                            .is_some_and(|unit| unit.faction() != faction)
+                })
+        });
         if let Some(cell) = unsafe_cell {
             if let Some(mut status) = self.redeployment(id) {
                 status.phase = RedeploymentPhase::Interrupted;
@@ -489,27 +503,31 @@ impl GameState {
                 self.clear_movement_plan(id);
                 self.transport.held.insert(id, status);
             }
-            return true;
+            return TransportStep::Changed;
         }
         if transit.phase == RedeploymentPhase::Travelling {
-            return false;
+            return TransportStep::Travel;
         }
-        if transit.phase == RedeploymentPhase::Preparing
-            && transit.delay == self.transport.rules.preparation_ticks
-        {
+        let loading = transit.phase == RedeploymentPhase::Preparing
+            && transit.delay == self.transport.rules.preparation_ticks;
+        if loading {
             self.apply_transport_cap(id);
         }
         if let Some(stage) = self.transport.active.get_mut(&id) {
             stage.delay = stage.delay.saturating_sub(1);
             if stage.delay != 0 {
-                return true;
+                return if loading {
+                    TransportStep::Changed
+                } else {
+                    TransportStep::Countdown
+                };
             }
             if stage.phase == RedeploymentPhase::Preparing {
                 stage.phase = RedeploymentPhase::Travelling;
                 if let Some(order) = self.orders.get_mut(&id) {
                     order.bump_revision();
                 }
-                return true;
+                return TransportStep::Changed;
             }
         }
         let completed = self.redeployment(id);
@@ -525,7 +543,7 @@ impl GameState {
             status.eta = TravelTicks::ZERO;
             self.transport.held.insert(id, status);
         }
-        true
+        TransportStep::Changed
     }
 
     pub(super) fn start_reassembly(&mut self, id: UnitId) {
@@ -758,6 +776,60 @@ mod tests {
         };
         matches!(state.apply_command(&command), CommandResult::GroupAreaMove(group)
             if group.assigned.len() == 1 && group.assigned[0].destination == cell(q))
+    }
+
+    #[test]
+    fn transport_countdowns_keep_observable_progress_and_skip_unchanged_summaries() {
+        let map = ech_core::generate_synthetic_map(ech_core::SyntheticMapConfig::demonstration())
+            .unwrap();
+        let mut state = crate::build_provisional_scenario(map).unwrap();
+        let id = UnitId::new(1002);
+        let target = MicroHexCoord::new(-4, 1);
+        let command = GameCommand::Redeploy {
+            unit_ids: vec![id],
+            target,
+            append: false,
+        };
+        let result = state.apply_command(&command);
+        assert!(
+            matches!(&result, CommandResult::GroupAreaMove(group) if group.assigned.len() == 1),
+            "{result:?}"
+        );
+        let mut checked = [false; 2];
+        for _ in 0..96 {
+            let before = state.redeployment(id).unwrap();
+            if before.phase == RedeploymentPhase::Arrived {
+                break;
+            }
+            let work = state.work_diagnostics();
+            let outcome = state.advance_one_tick_detailed();
+            let after = state.redeployment(id).unwrap();
+            let index = match before.phase {
+                RedeploymentPhase::Preparing if state.clock().elapsed().value() > 1 => 0,
+                RedeploymentPhase::Reassembling => 1,
+                _ => continue,
+            };
+            if before.phase == after.phase {
+                assert!(outcome.changed_units().contains(&id));
+                assert!(after.eta < before.eta);
+                assert_eq!(
+                    state.work_diagnostics().since(work).command_summary_units,
+                    0
+                );
+                let leaf = state.oob().battalion_formation_for_unit(id).unwrap();
+                assert_eq!(
+                    state.operational_summary(leaf.id()).unwrap().anchor,
+                    Some(state.unit(id).unwrap().position())
+                );
+                checked[index] = true;
+            }
+        }
+        assert_eq!(checked, [true; 2]);
+        assert_eq!(
+            state.redeployment(id).unwrap().phase,
+            RedeploymentPhase::Arrived
+        );
+        assert_eq!(state.unit(id).unwrap().position(), target);
     }
 
     #[test]

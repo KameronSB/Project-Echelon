@@ -180,6 +180,14 @@ impl Guide {
             self.fire.observe(state);
         }
         if !self.paused
+            && (matches!(self.current(), Some(Goal::Support(_)))
+                || (matches!(self.current(), Some(Goal::Journey(_)))
+                    && self.loan_unit() == support::HEAVY))
+        {
+            self.specialists
+                .observe(state, self.current(), self.fire.battle);
+        }
+        if !self.paused
             && !self.saw_lead
             && let Some(Goal::Role(Stage::Lead(id))) = self.current()
         {

@@ -1,4 +1,4 @@
-//! Indirect fire follows the current command graph. A support relationship
+//! Combat support follows the current command graph. A support relationship
 //! grants neither movement authority nor membership in an operational plan.
 use super::*;
 use crate::{ArtilleryPhase, FireSupportPolicy};
@@ -13,14 +13,24 @@ impl GameState {
             .is_some_and(|ids| ids.contains(&id))
     }
 
-    /// Resolve the first executable recipient of this Battalion's support.
-    /// An artillery Regiment passes support up to its field command. A mixed
-    /// independent Regiment (including a loan host) keeps its own guns.
-    /// Army reserves need an explicit transfer before they can cover a Corps.
+    /// The indirect-fire interface never accepts a direct support weapon.
     #[must_use]
     pub fn artillery_support_command(&self, id: UnitId) -> Option<FormationId> {
-        let gun = self.unit(id).filter(|unit| unit.is_on_map())?;
-        gun.battalion_type()?.artillery()?;
+        self.unit(id)?.battalion_type()?.artillery()?;
+        self.support_command(id)
+    }
+
+    /// Resolve effective support authority independently of physical readiness.
+    /// A dedicated support Regiment passes through to its field command. Mixed
+    /// executable commands and battle groups retain their own specialists.
+    /// An unassigned reserve cannot claim the Army's other branches.
+    #[must_use]
+    pub fn support_command(&self, id: UnitId) -> Option<FormationId> {
+        let source = self.unit(id).filter(|unit| unit.is_on_map())?;
+        let kind = source.battalion_type()?;
+        if kind.artillery().is_none() && kind.support().is_none() {
+            return None;
+        }
         let country = self.unit_country(id)?;
         let leaf = self.oob.battalion_formation_for_unit(id)?;
         let tick = self.clock.elapsed();
@@ -30,7 +40,7 @@ impl GameState {
         let mut current = self.oob.effective_parent(leaf.id(), tick)?;
         loop {
             let command = current.id();
-            if !current.is_active() || current.faction() != gun.faction() {
+            if !current.is_active() || current.faction() != source.faction() {
                 return None;
             }
             if matches!(
@@ -45,7 +55,7 @@ impl GameState {
                 return None;
             }
             if current.capabilities().can_execute_operations()
-                && (group.is_some() || !self.artillery_regiment(command))
+                && (group.is_some() || !self.support_regiment(command))
             {
                 return (self.command_formation_country(command) == Some(country)
                     && self.command_hq_live(command))
@@ -57,7 +67,7 @@ impl GameState {
 
     /// Only direct Battalion children qualify. Use the live reverse OOB index
     /// so that a timed attachment takes effect even between summary refreshes.
-    pub(super) fn artillery_regiment(&self, id: FormationId) -> bool {
+    pub(super) fn support_regiment(&self, id: FormationId) -> bool {
         if self
             .oob
             .formation(id)
@@ -76,21 +86,29 @@ impl GameState {
                         .unit()
                         .and_then(|unit| self.unit(unit))
                         .and_then(Unit::battalion_type)
-                        .and_then(crate::BattalionType::artillery)
-                        .is_some()
+                        .is_some_and(|kind| kind.artillery().is_some() || kind.support().is_some())
             })
+    }
+
+    pub(super) fn artillery_supports(&self, id: UnitId, participants: &[UnitId]) -> bool {
+        self.unit(id)
+            .and_then(Unit::battalion_type)
+            .and_then(crate::BattalionType::artillery)
+            .is_some()
+            && self.supports_participants(id, participants)
     }
 
     /// At least one real participant on this side must still report to the
     /// recipient. Never infer a match from proximity or an organic ancestor.
-    pub(super) fn artillery_supports(&self, id: UnitId, participants: &[UnitId]) -> bool {
-        let Some(command) = self.artillery_support_command(id) else {
+    pub(super) fn supports_participants(&self, id: UnitId, participants: &[UnitId]) -> bool {
+        let Some(command) = self.support_command(id) else {
             return false;
         };
+        let country = self.unit_country(id);
         let tick = self.clock.elapsed();
         participants.iter().any(|&other| {
             other != id
-                && self.unit_country(other) == self.unit_country(id)
+                && self.unit_country(other) == country
                 && self
                     .unit(other)
                     .is_some_and(unit_represents_manoeuvre_strength)
@@ -136,6 +154,119 @@ mod tests {
         RiverCrossings, build_northern_italy_free_play,
     };
     use ech_core::{SyntheticMapConfig, generate_synthetic_map};
+
+    #[test]
+    fn combat_support_organic_review_counts_ready_specialists_outside_attack_totals() {
+        let map = generate_synthetic_map(SyntheticMapConfig::demonstration()).unwrap();
+        let rivers = RiverCrossings::test_environment(&map, &[]);
+        let initial = crate::build_support_northern_italy_free_play(map, rivers).unwrap();
+        for (side, base) in [(FactionId::SideA, 1), (FactionId::SideB, 2)] {
+            let mut game = initial.clone();
+            let owner = game.unique_country_for_faction(side).unwrap();
+            let command = GameCommand::FormArmy {
+                issuing_faction: side,
+                subordinate_formations: vec![
+                    FormationId::new(base * 100 + 10),
+                    FormationId::new(base * 100 + 30),
+                ],
+            };
+            let result = game.apply_country_command(owner, &command).unwrap();
+            let CommandResult::ArmyFormation(crate::ArmyFormationResult::Created { army, .. }) =
+                result
+            else {
+                panic!("{result:?}")
+            };
+            let ready = game.assess_strength(army).unwrap().friendly;
+            assert_eq!(ready.ready_anti_tank, 1);
+            assert_eq!(ready.ready_anti_air, 1);
+            assert_eq!(ready.ready_engineers, 1);
+            let engineer = UnitId::new(base * 1000 + 83);
+            let march = GameCommand::PlayerOrder {
+                unit_ids: vec![engineer],
+                target: game.unit(UnitId::new(base * 1000 + 1)).unwrap().position(),
+                append: false,
+            };
+            game.apply_country_command(owner, &march).unwrap();
+            assert!(game.has_player_order(engineer));
+            let held = game.assess_strength(army).unwrap().friendly;
+            assert_eq!(held.ready_engineers, 0);
+            assert_eq!(held.ready_anti_tank, 1);
+            assert_eq!(held.ready_anti_air, 1);
+            assert_eq!(held.effective.attack, ready.effective.attack);
+        }
+    }
+
+    #[test]
+    fn combat_support_timed_loans_move_one_physical_source_between_effective_commands() {
+        let map = generate_synthetic_map(SyntheticMapConfig::demonstration()).unwrap();
+        let rivers = RiverCrossings::test_environment(&map, &[]);
+        let initial = crate::build_support_northern_italy_free_play(map, rivers).unwrap();
+        for (side, base) in [(FactionId::SideA, 1), (FactionId::SideB, 2)] {
+            let owner = initial.unique_country_for_faction(side).unwrap();
+            let rival = initial.unique_country_for_faction(side.opposite()).unwrap();
+            let division = FormationId::new(base * 100 + 10);
+            let host = FormationId::new(base * 100 + 30);
+            let peer = UnitId::new(base * 1000 + 1);
+            let recipient = UnitId::new(base * 1000 + 20);
+            let enemy = UnitId::new((3 - base) * 1000 + 20);
+            assert_eq!(initial.support_command(peer), None);
+            for number in [81, 82, 83, 85, 86] {
+                let mut game = initial.clone();
+                let id = UnitId::new(base * 1000 + number);
+                let original = (number < 85).then_some(division);
+                let before = game.support_status(id).unwrap();
+                assert_eq!(before.assignment, original);
+                assert_eq!(game.artillery_support_command(id), None);
+                assert_eq!(game.supports_participants(id, &[peer]), original.is_some());
+                assert!(!game.supports_participants(id, &[id, recipient, enemy]));
+                let preview = game
+                    .preview_battle_group(&BattleGroupRequest {
+                        issuing_faction: side,
+                        action: BattleGroupAction::Create {
+                            host,
+                            name: "Temporary specialists".into(),
+                            loan_units: vec![id],
+                            duration_ticks: Some(2),
+                        },
+                    })
+                    .unwrap();
+                let request = GameCommand::ApplyBattleGroup {
+                    approved_handoffs: preview.required_handoffs.clone(),
+                    preview: Box::new(preview),
+                };
+                assert!(game.apply_country_command(rival, &request).is_err());
+                assert_eq!(game.support_command(id), original);
+                assert!(matches!(
+                    game.apply_country_command(owner, &request),
+                    Ok(CommandResult::BattleGroup(
+                        BattleGroupCommandResult::Created { .. }
+                    ))
+                ));
+                game.advance_one_tick();
+                assert_eq!(game.support_command(id), Some(host));
+                assert!(game.supports_participants(id, &[recipient]));
+                assert!(!game.supports_participants(id, &[id, peer, enemy]));
+                assert!(!game.artillery_supports(id, &[recipient]));
+                assert!(
+                    !game
+                        .effective_operational_manoeuvre_battalion_ids(host)
+                        .contains(&id)
+                );
+                assert!(game.player_order_units(host).contains(&id));
+                game.advance_one_tick();
+                assert_eq!(game.support_command(id), original);
+                assert!(!game.supports_participants(id, &[recipient]));
+                assert_eq!(
+                    game.support_status(id).unwrap().operational_equipment,
+                    before.operational_equipment
+                );
+                assert_eq!(
+                    game.oob.definition().formations,
+                    initial.oob.definition().formations
+                );
+            }
+        }
+    }
 
     #[test]
     fn artillery_assessment_requires_ready_supplied_uncommitted_owned_support() {

@@ -70,6 +70,16 @@ impl GameState {
         record.until = 0;
         record.phase = ArtilleryPhase::Ready;
         record.operational_guns = 0;
+        if self.artillery_index.specialists
+            && self
+                .units
+                .get(&id)
+                .and_then(Unit::battalion_type)
+                .and_then(crate::BattalionType::support)
+                .is_some()
+        {
+            record.gun_loss_remainder = 0;
+        }
         if let Some(combat) = combat {
             self.unlink_fire_support(combat, id);
         }

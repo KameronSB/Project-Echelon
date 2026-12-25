@@ -1,8 +1,12 @@
 //! Free Play composes the ordinary Italy roster and versioned simulation policies.
 mod artillery;
-pub use artillery::build_artillery_northern_italy_free_play;
+pub use artillery::{
+    build_artillery_northern_italy_free_play, build_support_northern_italy_free_play,
+};
 mod fire_review;
+mod support_review;
 pub use fire_review::FireReview;
+pub use support_review::SupportReview;
 mod frontage_demo;
 mod intelligence_demo;
 mod march_review;

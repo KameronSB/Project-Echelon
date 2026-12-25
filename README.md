@@ -32,6 +32,14 @@ a fresh manual sandbox with guns on both sides. Select a light artillery
 counter to see its range and fire controls. The [ten guided exercises](docs/artillery-fire-support-v1.md)
 also cover reserve loans, transport, ammunition and saving a live battle.
 
+For anti-tank guns, combat engineers and anti-air units, open **Scenarios
+→ Developer / Legacy → Gameplay review → Combat Support V2**. Choose
+**Mixed support Division → Free play** for a fresh manual game or
+**Anti-tank support comparison → Guided play** to see what changes when
+you release a manual hold. The [nine exercises](docs/combat-support-v2.md)
+use both countries’ physical units. Air-defence ratings are for inspection
+until there is an air combat system.
+
 **[Presentation Scalability V2](docs/presentation-scalability-v2.md)** follows
 the mouse wheel from individual Battalions and HQs through Regiment, Division,
 Corps and Regional views. Click a counted stack to choose the exact units.

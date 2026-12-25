@@ -523,12 +523,34 @@ impl Sheet {
         }
         match tab {
             Page::Overview => {
+                let counts = state.battalion_composition(id);
+                // Read the incremental composition index once. This is a
+                // roster summary, not a forecast of available contributions.
+                let mut anti_tank = 0;
+                let mut engineers = 0;
+                let mut anti_air = 0;
                 let mix = ech_sim::BattalionType::ALL
                     .into_iter()
-                    .zip(state.battalion_composition(id))
+                    .zip(counts)
                     .filter(|(_, count)| *count > 0)
-                    .map(|(kind, count)| format!("{count} × {}", kind.definition().label))
+                    .map(|(kind, count)| {
+                        if let Some(def) = kind.support() {
+                            if def.anti_tank > 0 {
+                                anti_tank += count;
+                            }
+                            if def.engineering > 0 {
+                                engineers += count;
+                            }
+                            if def.air_defence > 0 {
+                                anti_air += count;
+                            }
+                        }
+                        format!("{count} × {}", kind.definition().label)
+                    })
                     .collect::<Vec<_>>();
+                if anti_tank + engineers + anti_air > 0 {
+                    result.row("Specialists", format!("AT {anti_tank} · Engineers {engineers} · AA {anti_air}\nAir combat unavailable"));
+                }
                 result.row(
                     "Effective Battalions",
                     if mix.is_empty() {
@@ -872,6 +894,86 @@ impl Sheet {
         Some(result)
     }
 
+    fn specialist(&mut self, state: &GameState, id: UnitId, def: &ech_sim::SupportDefinition) {
+        let Some(status) = state.support_status(id) else {
+            return;
+        };
+        let deadline = if status.until > state.clock().elapsed().value() {
+            format!(" until tick {}", status.until)
+        } else {
+            String::new()
+        };
+        let gear = if def.engineering > 0 { "Sets" } else { "Guns" };
+        let crew = state
+            .unit_personnel_status(id)
+            .map_or_else(String::new, |s| {
+                format!(" · Crew {}/{}", s.actual.total(), s.authorised.total())
+            });
+        let (role, rating, note) = if def.air_defence > 0 {
+            (
+                "Air defence",
+                def.air_defence,
+                "Future air combat only. Ground movement and self-defence are active.",
+            )
+        } else if def.anti_tank > 0 {
+            (
+                "Anti-tank",
+                def.anti_tank,
+                "Reduces armour power within one hex of the battle. No bonus against infantry.",
+            )
+        } else {
+            (
+                "Engineering",
+                def.engineering,
+                "Share a hex for a river crossing. Stand nearby for prepared defence.",
+            )
+        };
+        self.brief = format!(
+            "{:?}{deadline} · {role} {}/{}\n{gear} {}/{}{crew}",
+            status.phase,
+            status.capacity,
+            rating,
+            status.operational_equipment,
+            def.authorised_equipment
+        );
+        self.row(role, note);
+        if let Some(reason) = status.unavailable {
+            self.row("Unavailable", reason);
+        }
+        if state.has_player_order(id) {
+            self.row(
+                "Manual order",
+                "Resume plan releases the hold and clears remaining waypoints.",
+            );
+        }
+        self.row(
+            "Support for",
+            status
+                .assignment
+                .and_then(|command| state.oob().formation(command))
+                .map_or(
+                    "Unassigned. Ctrl-right-click a friendly HQ to review a loan.",
+                    |f| f.technical_label(),
+                ),
+        );
+        if def.engineering > 0 {
+            self.row(
+                "Local recipient",
+                state.engineering_recipient(id).map_or_else(
+                    || "No eligible Battalion nearby".to_owned(),
+                    |recipient| format!("U{}", recipient.value()),
+                ),
+            );
+        }
+        self.row(
+            "Readiness",
+            format!(
+                "Deploy {} ticks · Recover {} ticks · {} duties completed",
+                def.deployment_ticks, def.recovery_ticks, status.duties
+            ),
+        );
+    }
+
     pub(super) fn unit(sim: &SimulationResource, id: UnitId, tab: Page) -> Option<Self> {
         let state = sim.state();
         let unit = state.unit(id)?;
@@ -977,6 +1079,14 @@ impl Sheet {
                 }
             }
             Page::Overview => {
+                if unit.is_on_map()
+                    && (account.is_some() || !state.uses_explicit_countries())
+                    && let Some(def) = unit
+                        .battalion_type()
+                        .and_then(ech_sim::BattalionType::support)
+                {
+                    result.specialist(state, id, def);
+                }
                 if let Some(definition) = crate::artillery_ui::controlled_guns(sim, id)
                     && let Some(status) = state.artillery_status(id)
                 {

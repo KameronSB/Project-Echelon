@@ -75,6 +75,10 @@ pub(super) fn run(options: &Options, case: Case) -> Result<(), String> {
         .artillery
         .then(|| support_results(&warm.state, case, count))
         .transpose()?;
+    let local = options
+        .support
+        .then(|| specialist_results(&warm.state, case, count))
+        .transpose()?;
     let mut timings = Vec::new();
     for _ in 0..options.repeats {
         let measured = trial(initial.clone(), &requests, case, options.ticks, false)?;
@@ -85,6 +89,11 @@ pub(super) fn run(options: &Options, case: Case) -> Result<(), String> {
             && &support_results(&measured.state, case, count)? != reference
         {
             return Err("repeat diverged from the artillery work reference".into());
+        }
+        if let Some(reference) = &local
+            && &specialist_results(&measured.state, case, count)? != reference
+        {
+            return Err("repeat diverged from the specialist reference".into());
         }
         timings.push(measured.timing);
     }
@@ -98,7 +107,7 @@ pub(super) fn run(options: &Options, case: Case) -> Result<(), String> {
     let report = json!({
         "workload":format!("{case:?}"), "profile":if cfg!(debug_assertions) {"debug"} else {"release"},
         "units":initial.units().len(), "map_cells":initial.map().len(), "divisions":count,
-        "mixed_roles":options.roles,"artillery":support,"outcome":warm.outcome, "timings":timings,
+        "mixed_roles":options.roles,"artillery":support,"specialists":local,"outcome":warm.outcome, "timings":timings,
         "final_digest":ech_sim::FrozenSimulation::capture(&warm.state)
             .and_then(|frozen| frozen.canonical_digest()).map_err(message)?,
         "unmeasured_reference_trials":1, "equal_final_authority_and_work":true,
@@ -113,6 +122,63 @@ pub(super) fn run(options: &Options, case: Case) -> Result<(), String> {
         serde_json::to_vec_pretty(&report).map_err(message)?,
     )
     .map_err(message)
+}
+
+// Read physical records once outside the measured tick loop. A synthetic
+// workload with no deliveries or direct losses must retain every item.
+fn specialist_results(
+    state: &GameState,
+    case: Case,
+    divisions: u32,
+) -> Result<serde_json::Value, String> {
+    let mut at = 0;
+    let mut aa = 0;
+    let mut engineers = 0;
+    let mut at_duties = 0;
+    let mut engineer_duties = 0;
+    let mut equipment = 0;
+    for unit in state.units() {
+        let Some(definition) = unit
+            .battalion_type()
+            .and_then(ech_sim::BattalionType::support)
+        else {
+            continue;
+        };
+        let id = unit.id();
+        let status = state.support_status(id).ok_or("missing specialist")?;
+        let division = ech_sim::FormationId::new((id.value() - 1) / MEMBERS_PER_DIVISION * 20 + 1);
+        if status.operational_equipment != definition.authorised_equipment
+            || status.assignment != Some(division)
+        {
+            return Err(format!(
+                "unexpected equipment or recipient on {id:?}: {status:?}"
+            ));
+        }
+        equipment += u32::from(status.operational_equipment);
+        if definition.anti_tank > 0 {
+            at += 1;
+            at_duties += status.duties;
+        } else if definition.engineering > 0 {
+            engineers += 1;
+            engineer_duties += status.duties;
+        } else {
+            aa += 1;
+            if status.duties != 0 {
+                return Err("air defence spent a duty in a ground battle".into());
+            }
+        }
+    }
+    if [at, engineers, aa] != [divisions; 3]
+        || (case == Case::Combat && (at_duties == 0 || engineer_duties == 0))
+    {
+        return Err(format!(
+            "invalid specialist workload {at}/{engineers}/{aa}, {at_duties} AT and {engineer_duties} engineer duties"
+        ));
+    }
+    Ok(json!({
+        "anti_tank":at, "engineers":engineers, "anti_air":aa, "equipment":equipment,
+        "anti_tank_duties":at_duties, "engineer_duties":engineer_duties
+    }))
 }
 
 // Read work and conservation once, outside the measured tick loop.

@@ -14,6 +14,14 @@ impl GameState {
         let now = self.clock.elapsed().value();
         let mut count = 0usize;
         for unit in self.units() {
+            if let Some(spec) = unit
+                .battalion_type()
+                .and_then(crate::BattalionType::support)
+            {
+                count += 1;
+                self.validate_specialist(unit, spec, now)?;
+                continue;
+            }
             let Some(class) = unit
                 .battalion_type()
                 .and_then(crate::BattalionType::artillery)
@@ -75,6 +83,7 @@ impl GameState {
                 return Err(format!("invalid artillery commitment for {id}"));
             }
         }
+        self.validate_support_reports(now)?;
         if count != self.artillery.records.len()
             || self.artillery.reports.iter().any(|(&id, r)| {
                 self.combat(id)
@@ -92,6 +101,7 @@ impl GameState {
 
     pub(crate) fn restore_artillery_indexes(&mut self) -> Result<(), String> {
         self.artillery_index = Default::default();
+        self.artillery_index.specialists = self.uses_combat_support();
         for id in self.artillery.records.keys().copied().collect::<Vec<_>>() {
             let Some(&record) = self.artillery.records.get(&id) else {
                 continue;

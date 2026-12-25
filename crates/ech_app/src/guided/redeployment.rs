@@ -229,7 +229,7 @@ impl Evidence {
         guide
             .steps
             .first()
-            .is_some_and(|s| matches!(s.0, Goal::Select(RIDER | fire::HEAVY)))
+            .is_some_and(|s| matches!(s.0, Goal::Select(RIDER | fire::HEAVY | support::HEAVY)))
     }
 
     fn recipients(world: &World, guide: &Guide) -> Vec<UnitId> {
@@ -553,6 +553,7 @@ pub(super) fn smoke(world: &mut World, step: u8, directory: &std::path::Path) ->
             goal,
             Goal::Role(_)
                 | Goal::Fire(_)
+                | Goal::Support(_)
                 | Goal::Select(_)
                 | Goal::Order(..)
                 | Goal::Lend
@@ -580,6 +581,9 @@ pub(super) fn smoke(world: &mut World, step: u8, directory: &std::path::Path) ->
         if matches!(
             goal,
             Goal::Select(_)
+                | Goal::Support(
+                    support::Stage::Attack | support::Stage::Inspect(_) | support::Stage::Release
+                )
                 | Goal::Fire(fire::Stage::PolicySet(..))
                 | Goal::Journey(Mode | Send(_) | Redirect)
                 | Goal::Order(..)
@@ -673,6 +677,16 @@ pub(super) fn smoke(world: &mut World, step: u8, directory: &std::path::Path) ->
         Goal::Role(stage @ (Role::Race(_) | Role::Engage)) => {
             (cell_rect(world, stage.anchor()), Some(MouseButton::Right))
         }
+        Goal::Support(stage @ support::Stage::Attack) => {
+            (stage.marker(world), Some(MouseButton::Right))
+        }
+        Goal::Support(stage @ support::Stage::Inspect(_)) => {
+            (stage.marker(world), Some(MouseButton::Left))
+        }
+        Goal::Support(stage) if stage == support::Stage::Release || paused => {
+            (stage.marker(world), None)
+        }
+        Goal::Support(_) => return false,
         Goal::Fire(stage @ fire::Stage::PolicySet(..)) => (stage.marker(world), None),
         Goal::Fire(stage) if paused => (stage.marker(world), None),
         Goal::Fire(_) => return false,
