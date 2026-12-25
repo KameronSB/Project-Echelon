@@ -870,6 +870,7 @@ impl Layout {
                     .is_some_and(|r| r.contains(point - self.area.min))
             })
     }
+    #[cfg(any(debug_assertions, test))]
     fn centre(self, p: Part) -> Option<Vec2> {
         Some(self.area.min + self.bounds(p)?.center())
     }
@@ -882,9 +883,11 @@ fn layout(world: &World) -> Option<Layout> {
         world.get_resource::<CommandTray>()?.active()?.is_none(),
     ))
 }
+#[cfg(any(debug_assertions, test))]
 pub(crate) fn probe_open(world: &World) -> Option<Option<FormationId>> {
     world.get_resource::<CommandTray>()?.active()
 }
+#[cfg(any(debug_assertions, test))]
 pub(crate) fn probe_row(world: &World, id: FormationId) -> Option<Vec2> {
     let tray = world.get_resource::<CommandTray>()?;
     let l = layout(world)?;
@@ -901,6 +904,7 @@ pub(crate) fn probe_row_text(world: &mut World, id: FormationId) -> Option<Strin
         .iter(world)
         .find_map(|(part, text)| (*part == Part::Row(i)).then(|| text.0.clone()))
 }
+#[cfg(any(debug_assertions, test))]
 pub(crate) fn probe_next(world: &World) -> Option<Vec2> {
     layout(world)?.centre(Part::Next)
 }
@@ -937,6 +941,7 @@ pub(crate) fn drag_scroll(world: &mut World, point: Vec2) {
         }
     }
 }
+#[cfg(any(debug_assertions, test))]
 pub(crate) fn probe_manage(world: &World) -> Option<Vec2> {
     layout(world)?.centre(Part::Manage)
 }
@@ -944,6 +949,7 @@ pub(crate) fn probe_manage(world: &World) -> Option<Vec2> {
 pub(crate) fn probe_badge(world: &mut World) -> Option<Vec2> {
     crate::hud::probe_independent_badge(world)
 }
+#[cfg(any(debug_assertions, test))]
 pub(crate) fn probe_close(world: &World) -> Option<Vec2> {
     layout(world)?.centre(Part::Close)
 }

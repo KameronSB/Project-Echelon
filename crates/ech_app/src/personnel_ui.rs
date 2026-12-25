@@ -36,13 +36,13 @@ pub(crate) use manager::{
     CommandCondition, assignment_pointer, dragging_formations, formation_summary, organisation_at,
     scroll_organisation, spawn_organisation_entry, wide_organisation,
 };
-pub(crate) use reinforcement::{
-    assignment_hint, assignment_reason, destination_row_entity, independent_row_entity,
-    propose_card_assignment,
-};
+pub(crate) use reinforcement::{assignment_hint, assignment_reason, propose_card_assignment};
+#[cfg(any(debug_assertions, test))]
+pub(crate) use reinforcement::{destination_row_entity, independent_row_entity};
 pub(crate) use review::confirm_review;
 pub(crate) use review::{open_organisation, review_command};
 mod probe;
+#[cfg(debug_assertions)]
 pub(crate) mod strategic_probe;
 use assignment::{AssignmentFilter, AssignmentRosterStamp};
 mod tooltips;

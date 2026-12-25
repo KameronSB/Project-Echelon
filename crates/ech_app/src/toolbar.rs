@@ -2418,6 +2418,7 @@ fn draft_guidance(tool: &FrontLineToolState, state: &ech_sim::GameState) -> Stri
 }
 
 /// Run the ordinary toolbar handler for an opt-in rendered acceptance probe.
+#[cfg(any(debug_assertions, test))]
 pub(crate) fn press_rendered_hierarchy_button(world: &mut World, entity: Entity) {
     use bevy::ecs::system::RunSystemOnce;
     assert!(crate::hud_probe::rendered_entity(world, entity));

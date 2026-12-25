@@ -145,6 +145,7 @@ pub(crate) fn probe_formation_row_point(
     probe_row(world, Key::Formation(formation))
 }
 
+#[cfg(any(debug_assertions, test))]
 pub(crate) fn probe_unit_row_point(world: &mut World, unit: ech_sim::UnitId) -> Option<Vec2> {
     let key = *world
         .resource::<BrowserCache>()
@@ -154,18 +155,23 @@ pub(crate) fn probe_unit_row_point(world: &mut World, unit: ech_sim::UnitId) -> 
     probe_row(world, key)
 }
 
+#[cfg(any(debug_assertions, test))]
 pub(crate) fn probe_view_point(world: &mut World, index: usize) -> Option<Vec2> {
     probe_point(world, Widget::Tab(*View::ALL.get(index)?))
 }
+#[cfg(any(debug_assertions, test))]
 pub(crate) fn probe_search_point(world: &mut World) -> Option<Vec2> {
     probe_point(world, Widget::Search)
 }
+#[cfg(any(debug_assertions, test))]
 pub(crate) fn probe_next_point(world: &mut World) -> Option<Vec2> {
     probe_point(world, Widget::Next)
 }
+#[cfg(any(debug_assertions, test))]
 pub(crate) fn probe_filter_point(world: &mut World, index: usize) -> Option<Vec2> {
     probe_point(world, *FILTERS.get(index)?)
 }
+#[cfg(any(debug_assertions, test))]
 pub(crate) fn probe_view(world: &World) -> (usize, usize) {
     (
         world.resource::<OobPanelState>().view as usize,
@@ -175,6 +181,7 @@ pub(crate) fn probe_view(world: &World) -> (usize, usize) {
 pub(crate) fn probe_scroll(world: &World) -> usize {
     world.resource::<OobPanelState>().scroll
 }
+#[cfg(any(debug_assertions, test))]
 pub(crate) fn probe_visible_units(world: &World) -> Vec<ech_sim::UnitId> {
     let cache = world.resource::<BrowserCache>();
     cache

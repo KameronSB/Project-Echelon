@@ -276,6 +276,7 @@ impl SimulationResource {
     }
 
     /// Applies an authoritative command and returns its deterministic result.
+    #[cfg(any(debug_assertions, test))]
     pub(crate) fn apply_command(&mut self, command: &GameCommand) -> CommandResult {
         self.state.apply_command(command)
     }

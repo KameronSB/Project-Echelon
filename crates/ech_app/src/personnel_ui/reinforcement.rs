@@ -523,6 +523,7 @@ pub(super) fn handle(world: &mut World, action: Choice) {
 
 /// The native route uses the published row identities before revealing a
 /// clipped button and sending ordinary framework input to its geometry.
+#[cfg(any(debug_assertions, test))]
 pub(crate) fn independent_row_entity(world: &mut World, id: FormationId) -> Option<Entity> {
     let ui = world.resource::<PersonnelUi>();
     if ui.manager.chooser.is_some() || ui.manager.review.is_some() {
@@ -535,12 +536,14 @@ pub(crate) fn independent_row_entity(world: &mut World, id: FormationId) -> Opti
     )
 }
 
+#[cfg(any(debug_assertions, test))]
 pub(crate) fn destination_row_entity(world: &mut World, id: FormationId) -> Option<Entity> {
     let chooser = world.resource::<PersonnelUi>().manager.chooser.as_ref()?;
     let slot = (0..PAGE_SIZE).find(|&s| chooser.row(s).is_some_and(|row| row.id == id))?;
     row_entity(world, manager::Control::Choose(Choice::Corps(slot)))
 }
 
+#[cfg(any(debug_assertions, test))]
 fn row_entity(world: &mut World, control: manager::Control) -> Option<Entity> {
     world
         .query::<(Entity, &Action)>()
