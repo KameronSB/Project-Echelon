@@ -454,10 +454,21 @@ mod tests {
                         .contains(&id)
                 );
             }
-            let report = game.assess_strength(ai.army.unwrap()).unwrap();
-            assert!(report.friendly.ready_anti_tank > 0);
-            assert!(report.friendly.ready_anti_air > 0);
-            assert!(report.friendly.ready_engineers > 0);
+            // The V3.1 opening keeps one Division independent. Organic
+            // support must follow that choice, never the national total.
+            let army = ai.army.unwrap();
+            let report = game.assess_strength(army).unwrap();
+            let members = game
+                .oob
+                .effective_descendant_unit_ids(army, game.clock.elapsed());
+            let engineer = UnitId::new(base * 1000 + 83);
+            let organic = u16::from(members.contains(&engineer));
+            assert_eq!(report.friendly.ready_anti_tank, 1 + organic);
+            assert_eq!(report.friendly.ready_anti_air, 1 + organic);
+            assert_eq!(report.friendly.ready_engineers, organic);
+            println!(
+                "{side:?} Army {army} · organic support {organic}, independent reserve {reserve} assigned"
+            );
             let mut restored = crate::persistence::FrozenSimulation::capture(&game)
                 .unwrap()
                 .restore_with_supply_environment(

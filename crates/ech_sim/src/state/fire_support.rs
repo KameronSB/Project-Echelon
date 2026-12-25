@@ -156,6 +156,47 @@ mod tests {
     use ech_core::{SyntheticMapConfig, generate_synthetic_map};
 
     #[test]
+    fn combat_support_organic_review_counts_ready_specialists_outside_attack_totals() {
+        let map = generate_synthetic_map(SyntheticMapConfig::demonstration()).unwrap();
+        let rivers = RiverCrossings::test_environment(&map, &[]);
+        let initial = crate::build_support_northern_italy_free_play(map, rivers).unwrap();
+        for (side, base) in [(FactionId::SideA, 1), (FactionId::SideB, 2)] {
+            let mut game = initial.clone();
+            let owner = game.unique_country_for_faction(side).unwrap();
+            let command = GameCommand::FormArmy {
+                issuing_faction: side,
+                subordinate_formations: vec![
+                    FormationId::new(base * 100 + 10),
+                    FormationId::new(base * 100 + 30),
+                ],
+            };
+            let result = game.apply_country_command(owner, &command).unwrap();
+            let CommandResult::ArmyFormation(crate::ArmyFormationResult::Created { army, .. }) =
+                result
+            else {
+                panic!("{result:?}")
+            };
+            let ready = game.assess_strength(army).unwrap().friendly;
+            assert_eq!(ready.ready_anti_tank, 1);
+            assert_eq!(ready.ready_anti_air, 1);
+            assert_eq!(ready.ready_engineers, 1);
+            let engineer = UnitId::new(base * 1000 + 83);
+            let march = GameCommand::PlayerOrder {
+                unit_ids: vec![engineer],
+                target: game.unit(UnitId::new(base * 1000 + 1)).unwrap().position(),
+                append: false,
+            };
+            game.apply_country_command(owner, &march).unwrap();
+            assert!(game.has_player_order(engineer));
+            let held = game.assess_strength(army).unwrap().friendly;
+            assert_eq!(held.ready_engineers, 0);
+            assert_eq!(held.ready_anti_tank, 1);
+            assert_eq!(held.ready_anti_air, 1);
+            assert_eq!(held.effective.attack, ready.effective.attack);
+        }
+    }
+
+    #[test]
     fn combat_support_timed_loans_move_one_physical_source_between_effective_commands() {
         let map = generate_synthetic_map(SyntheticMapConfig::demonstration()).unwrap();
         let rivers = RiverCrossings::test_environment(&map, &[]);
