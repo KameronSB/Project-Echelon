@@ -139,7 +139,7 @@ impl GameState {
     }
 
     /// Carry fractional losses between direct combat pulses. Personnel
-    /// replacement never increases the number of surviving guns.
+    /// replacement never increases the number of surviving guns or sets.
     pub(super) fn apply_artillery_gun_losses(&mut self, id: UnitId, strength_loss: u16) {
         if strength_loss == 0 || self.artillery.records.is_empty() {
             return;
@@ -150,11 +150,18 @@ impl GameState {
         let Some(unit) = self.units.get(&id) else {
             return;
         };
-        let Some(class) = unit.battalion_type().and_then(BattalionType::artillery) else {
+        let Some(kind) = unit.battalion_type() else {
             return;
         };
-        let scaled = u32::from(record.gun_loss_remainder)
-            + u32::from(strength_loss) * u32::from(class.authorised_guns);
+        let Some(authorised) = kind
+            .artillery()
+            .map(|class| class.authorised_guns)
+            .or_else(|| kind.support().map(|class| class.authorised_equipment))
+        else {
+            return;
+        };
+        let scaled =
+            u32::from(record.gun_loss_remainder) + u32::from(strength_loss) * u32::from(authorised);
         let maximum = u32::from(unit.maximum_strength().value()).max(1);
         record.operational_guns =
             u32::from(record.operational_guns).saturating_sub(scaled / maximum) as u8;
