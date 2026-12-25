@@ -174,6 +174,19 @@ type ProductionSavePayload = (
     crate::production::Production,
 );
 
+type ArtillerySavePayload = (
+    FrontageMissionSavePayload,
+    crate::state::intelligence::ForcePolicyState,
+    std::collections::BTreeMap<FrontLineOrderId, crate::state::TacticalAdvanceScope>,
+    std::collections::BTreeSet<crate::UnitId>,
+    crate::state::redeployment::Transport,
+    u16,
+    crate::state::CommandLifecycle,
+    u16,
+    [u8; 32],
+    crate::state::artillery::ArtilleryState,
+);
+
 type FrontageMissionSavePayload = (
     ProductionSavePayload,
     Option<crate::Opponent>,
@@ -1178,18 +1191,8 @@ pub fn decode_save(bytes: &[u8]) -> Result<(SaveMetadata, FrozenSimulation), Sav
         let mut geography = None;
         let (decoded, force_policy, scopes, canonical) = if version == ARTILLERY_SAVE_FORMAT_VERSION
         {
-            let envelope: (
-                FrontageMissionSavePayload,
-                crate::state::intelligence::ForcePolicyState,
-                std::collections::BTreeMap<FrontLineOrderId, crate::state::TacticalAdvanceScope>,
-                std::collections::BTreeSet<crate::UnitId>,
-                crate::state::redeployment::Transport,
-                u16,
-                crate::state::CommandLifecycle,
-                u16,
-                [u8; 32],
-                crate::state::artillery::ArtilleryState,
-            ) = codec().deserialize(payload).map_err(codec_error)?;
+            let envelope: ArtillerySavePayload =
+                codec().deserialize(payload).map_err(codec_error)?;
             if envelope.5 != CATALOGUE_VERSION || envelope.7 != ARTILLERY_RULES_VERSION {
                 return Err(SaveError::InvalidState(
                     "unknown artillery or Battalion rules".into(),
