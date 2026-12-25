@@ -452,6 +452,8 @@ fn subject(command: &C, state: &ech_sim::GameState) -> String {
         C::ConvertPersonnel { .. } => "Personnel conversion".into(),
         C::SetAutomaticPersonnelConversion { .. } => "Automatic personnel conversion".into(),
         C::SetUnitReplacementsEnabled { unit_id, .. } => format!("Replacements for unit {unit_id}"),
+        C::EquipmentProduction { .. } => "Equipment production".into(),
+        C::SetEquipmentPriority { .. } => "Equipment priority".into(),
         C::ChangeTemplate { .. } => "Formation template".into(),
         C::AssignArtillery { unit_id, combat_id } => format!(
             "Indirect support for battle {combat_id} from U{}",
@@ -582,6 +584,22 @@ pub(super) fn rejection_reason(result: &R, state: &ech_sim::GameState) -> Option
         R::Personnel(PersonnelCommandResult::Rejected(reason)) => reason.to_string(),
         R::Handoff(ech_sim::HandoffResult::Rejected(reason)) => reason.to_string(),
         R::FireSupportRejected(reason) | R::CommandLifecycleRejected(reason) => reason.clone(),
+        R::EquipmentPriority(EquipmentPriorityResult::Applied) => return None,
+        R::EquipmentProduction(reason) => match reason {
+            ProductionResult::CountryRequired => "country authority required",
+            ProductionResult::Unavailable => "equipment production unavailable",
+            ProductionResult::UnknownModel => "unknown equipment model",
+            ProductionResult::UnknownLine => "production line unavailable",
+            ProductionResult::InvalidPriority => "choose priority 0 to 9",
+            ProductionResult::AboveCapacity => "release a military factory first",
+            ProductionResult::LineLimit => "retire a line to free space",
+            ProductionResult::Applied(_) => return None,
+        }
+        .into(),
+        R::EquipmentPriority(EquipmentPriorityResult::Unavailable) => {
+            "equipment unavailable".into()
+        }
+        R::EquipmentPriority(_) => "select your own unit or formation".into(),
         R::TemplateRejected(error) => error.to_string(),
         R::TemplateChanged(_) | R::FireSupportAssigned { .. } | R::FireSupportPolicySet { .. } => {
             return None;

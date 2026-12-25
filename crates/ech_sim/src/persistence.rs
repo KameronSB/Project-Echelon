@@ -52,6 +52,17 @@ pub const COMBAT_SUPPORT_SAVE_FORMAT_VERSION: u32 = 19;
 /// Adds a country library and explicit indirect targets around the applicable
 /// V1..V19 payload. Both are optional, even in a legacy scenario.
 pub const FORMATION_DESIGNER_SAVE_FORMAT_VERSION: u32 = 20;
+/// Optional, single V21 wrapper over the original map and roster format.
+pub const EQUIPMENT_SAVE_FORMAT_VERSION: u32 = 21;
+const EQUIPMENT_RULES: u32 = 1;
+type EquipmentEnvelope = (
+    u32,
+    u32,
+    Vec<u8>,
+    crate::EquipmentState,
+    crate::EquipmentIndustry,
+    crate::state::allocation::EquipmentDistribution,
+);
 const DESIGN_RULES_VERSION: u32 = 1;
 
 type DesignEnvelope = (
@@ -264,6 +275,9 @@ impl FrozenSimulation {
                     &state.artillery.local,
                     &state.templates,
                     &state.artillery.targets,
+                    &state.equipment,
+                    &state.equipment_industry,
+                    &state.equipment_distribution,
                 ),
             ))
             .map_err(codec_error)?
@@ -419,6 +433,11 @@ impl FrozenSimulation {
             binding.personnel
         });
         self.state.restore_persistence_indexes(map, self.oob)?;
+        if self.state.equipment_enabled() {
+            self.state
+                .restore_equipment()
+                .map_err(SaveError::InvalidState)?;
+        }
         if let Some(mut groups) = self.battle_group_binding {
             groups.rebuild_indexes();
             self.state.battle_groups = groups;
@@ -477,6 +496,19 @@ impl FrozenSimulation {
                 )
             })
             .map_err(|e| SaveError::InvalidState(e.to_string()))?;
+        if self.state.equipment_enabled() {
+            let registry = &self
+                .country_binding
+                .as_ref()
+                .ok_or_else(|| SaveError::InvalidState("Equipment without country owners".into()))?
+                .registry;
+            self.state
+                .validate_equipment_for(registry)
+                .map_err(SaveError::InvalidState)?;
+            self.state
+                .validate_industry_binding(registry)
+                .map_err(SaveError::InvalidState)?;
+        }
         self.state
             .validate_fire_targets()
             .map_err(SaveError::InvalidState)?;
@@ -622,6 +654,13 @@ impl FrozenSimulation {
             &self.state.handoffs.independence,
         )
         .map_err(|e| SaveError::InvalidState(e.to_string()))?;
+        if self.state.equipment_enabled()
+            && let Some(binding) = &self.country_binding
+        {
+            self.state
+                .validate_distribution_for(&oob, &binding.registry)
+                .map_err(SaveError::InvalidState)?;
+        }
         self.state
             .validate_lifecycle(&oob)
             .map_err(SaveError::InvalidState)?;
@@ -677,6 +716,23 @@ impl FrozenSimulation {
 
     /// Deterministic authority-only encoding suitable for continuation evidence.
     pub fn canonical_bytes(&self) -> Result<Vec<u8>, SaveError> {
+        let bytes = self.pre_equipment_bytes()?;
+        if !self.state.equipment_enabled() {
+            return Ok(bytes);
+        }
+        codec()
+            .serialize(&(
+                EQUIPMENT_SAVE_FORMAT_VERSION,
+                EQUIPMENT_RULES,
+                bytes,
+                &self.state.equipment,
+                &self.state.equipment_industry,
+                &self.state.equipment_distribution,
+            ))
+            .map_err(codec_error)
+    }
+
+    fn pre_equipment_bytes(&self) -> Result<Vec<u8>, SaveError> {
         let bytes = self.pre_designer_bytes()?;
         if self.has_design_envelope() {
             codec()
@@ -1226,6 +1282,23 @@ pub fn encode_save(
     } else {
         (version, payload)
     };
+    let (version, payload) = if snapshot.state.equipment_enabled() {
+        (
+            EQUIPMENT_SAVE_FORMAT_VERSION,
+            codec()
+                .serialize(&(
+                    EQUIPMENT_RULES,
+                    version,
+                    payload,
+                    &snapshot.state.equipment,
+                    &snapshot.state.equipment_industry,
+                    &snapshot.state.equipment_distribution,
+                ))
+                .map_err(codec_error)?,
+        )
+    } else {
+        (version, payload)
+    };
     if payload.len() > MAX_SAVE_BYTES.saturating_sub(HEADER_BYTES) {
         return Err(SaveError::TooLarge);
     }
@@ -1274,6 +1347,7 @@ pub fn decode_save(bytes: &[u8]) -> Result<(SaveMetadata, FrozenSimulation), Sav
         ARTILLERY_SAVE_FORMAT_VERSION,
         COMBAT_SUPPORT_SAVE_FORMAT_VERSION,
         FORMATION_DESIGNER_SAVE_FORMAT_VERSION,
+        EQUIPMENT_SAVE_FORMAT_VERSION,
     ]
     .contains(&version)
     {
@@ -1291,7 +1365,23 @@ pub fn decode_save(bytes: &[u8]) -> Result<(SaveMetadata, FrozenSimulation), Sav
     if blake3::hash(payload).as_bytes().as_slice() != &bytes[20..HEADER_BYTES] {
         return Err(SaveError::IntegrityMismatch);
     }
-    // Decode exactly one outer layer. Never recurse into another header.
+    // Each optional wrapper occurs at most once, in strictly decreasing order.
+    let equipment = if version == EQUIPMENT_SAVE_FORMAT_VERSION {
+        let envelope: EquipmentEnvelope = codec().deserialize(payload).map_err(codec_error)?;
+        if envelope.0 != EQUIPMENT_RULES
+            || !(PRODUCTION_SAVE_FORMAT_VERSION..=FORMATION_DESIGNER_SAVE_FORMAT_VERSION)
+                .contains(&envelope.1)
+            || codec().serialize(&envelope).map_err(codec_error)? != payload
+        {
+            return Err(SaveError::InvalidState("Invalid equipment envelope".into()));
+        }
+        Some(envelope)
+    } else {
+        None
+    };
+    let (version, payload) = equipment
+        .as_ref()
+        .map_or((version, payload), |e| (e.1, e.2.as_slice()));
     let design = if version == FORMATION_DESIGNER_SAVE_FORMAT_VERSION {
         let envelope: DesignEnvelope = codec().deserialize(payload).map_err(codec_error)?;
         if envelope.0 != DESIGN_RULES_VERSION
@@ -1682,6 +1772,16 @@ pub fn decode_save(bytes: &[u8]) -> Result<(SaveMetadata, FrozenSimulation), Sav
     if let Some((_, _, _, templates, targets)) = design {
         snapshot.state.templates = templates;
         snapshot.state.artillery.targets = targets;
+    }
+    if let Some((_, _, _, inventory, industry, distribution)) = equipment {
+        snapshot.state.equipment = inventory;
+        snapshot.state.equipment_industry = industry;
+        snapshot.state.equipment_distribution = distribution;
+        if !snapshot.state.equipment_enabled() {
+            return Err(SaveError::InvalidState(
+                "Missing equipment authority".into(),
+            ));
+        }
     }
     metadata.validate()?;
     snapshot.validate()?;

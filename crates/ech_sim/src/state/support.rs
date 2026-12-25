@@ -169,7 +169,7 @@ impl GameState {
         defenders: &[UnitId],
         changed: &mut Vec<UnitId>,
     ) -> CombatSupportReport {
-        if !self.has_specialists() {
+        if !self.has_specialists() && !self.equipment_enabled() {
             return CombatSupportReport::default();
         }
         let target = combat.target();
@@ -193,7 +193,11 @@ impl GameState {
             defender_specialist,
             engineer,
         };
-        self.artillery.local.insert(combat.id(), report);
+        // Only a V19 support roster persists local specialist reports.
+        // Organic companies on other equipment rosters still modify combat.
+        if self.has_specialists() {
+            self.artillery.local.insert(combat.id(), report);
+        }
         report
     }
 
@@ -220,10 +224,13 @@ impl GameState {
             * u32::from(unit.maximum_strength().value())
             + u32::from(r.gun_loss_remainder);
         if r.operational_guns > spec.authorised_equipment
-            || (r.operational_guns > 0
+            // With replacements, missing guns no longer encode cumulative
+            // loss. The equipment ledger validates the reachable residue,
+            // holdings and country balance separately.
+            || (!self.equipment_enabled() && r.operational_guns > 0
                 && !losses.is_multiple_of(u32::from(spec.authorised_equipment)))
             || r.gun_loss_remainder >= unit.maximum_strength().value()
-            || (r.operational_guns == 0 && r.gun_loss_remainder != 0)
+            || (!self.equipment_enabled() && r.operational_guns == 0 && r.gun_loss_remainder != 0)
             || r.policy != FireSupportPolicy::Automatic
             || r.combat.is_some()
             || r.initial_ammunition != 0

@@ -298,12 +298,49 @@ impl GameState {
         }
     }
 
+    /// Called immediately before the occupancy revision advances. A friendly
+    /// move cannot remove a hostile obstruction unless the origin was already
+    /// blocked for the other side. A gap (spawn, removal, unsafe entry) keeps
+    /// the proof cold until the next complete check. Readers still see Pending.
+    pub(super) fn note_supply_entry(
+        &mut self,
+        origin: MicroHexCoord,
+        faction: FactionId,
+        destination: TerritorialControl,
+    ) {
+        let cache = &mut self.supply.cache;
+        if cache.observed.is_some()
+            && cache.clear_through == self.occupancy_revision
+            && destination != TerritorialControl::Controlled(faction.opposite())
+            && !cache.blocked.contains(&(faction.opposite(), origin))
+        {
+            cache.clear_through = self.occupancy_revision.saturating_add(1);
+        }
+    }
+
     fn refresh_supply_fields(&mut self) {
         let revisions = self.supply_input_revisions();
         if self.supply.cache.observed == Some(revisions) {
             return;
         }
         self.supply.cache.work.cache_input_checks += 1;
+        let cache = &mut self.supply.cache;
+        if cache.clear_through == self.occupancy_revision
+            && self.occupancy_revision != u64::MAX
+            && self.control_revision != u64::MAX
+            && self.combat_revision != u64::MAX
+            && cache.observed.is_some_and(|(control, _, combat)| {
+                control == self.control_revision && combat == self.combat_revision
+            })
+        {
+            cache.observed = Some(revisions);
+            return;
+        }
+        cache.clear_through = self.occupancy_revision;
+        cache.work.obstruction_cells_checked = cache
+            .work
+            .obstruction_cells_checked
+            .saturating_add(self.occupancy.len() as u64);
         let mut blocked = BTreeSet::new();
         for (&coordinate, ids) in &self.occupancy {
             for id in ids {
@@ -426,6 +463,34 @@ impl GameState {
         )
     }
 
+    /// Stock changes remain visible to the client. Command summaries reduce
+    /// position, organisation and physical power, none of which is changed
+    /// by a supply cycle. The supply phase already notifies strength and
+    /// planners of modifier changes. Keep each reserve notification and
+    /// every independent change, including equipment deliveries.
+    pub(super) fn publish_supply_changes(
+        &mut self,
+        changed: &mut Vec<UnitId>,
+        progress_only: &mut Vec<UnitId>,
+    ) {
+        let mut supply = self.process_supply();
+        if !self.command.reserve_by_unit.is_empty() {
+            supply.retain(|id| {
+                if self.command.reserve_by_unit.contains_key(id) {
+                    changed.push(*id);
+                    false
+                } else {
+                    true
+                }
+            });
+        }
+        if progress_only.is_empty() && !supply.is_empty() {
+            *progress_only = supply;
+        } else {
+            progress_only.extend(supply);
+        }
+    }
+
     /// End-tick order: ordinary movement/capture/combat complete; refresh fields;
     /// on cadence consume demand, ration/refill once; then Organisation recovery.
     /// Combat and planning consume the previous completed tick's stock modifier.
@@ -441,13 +506,9 @@ impl GameState {
                 return changed;
             };
             let mut claims = RefillClaims::new();
-            let ids = self.units.keys().copied().collect::<Vec<_>>();
-            let mut old_modifiers = BTreeMap::new();
-            for id in ids {
-                let Some(unit) = self.units.get(&id) else {
-                    continue;
-                };
-                old_modifiers.insert(id, self.supply.modifiers(unit).0);
+            let mut old_modifiers = Vec::new();
+            changed.reserve(self.units.len());
+            for (&id, unit) in &self.units {
                 let demand = self.supply_demand(unit);
                 let (source, _) = self.supply_connection(unit);
                 self.supply.cache.work.cycle_unit_visits += 1;
@@ -455,11 +516,18 @@ impl GameState {
                     continue;
                 };
                 stock.last_demand = demand;
+                let opening = stock.stock;
                 stock.last_consumed = stock.stock.min(demand);
                 stock.stock -= stock.last_consumed;
                 stock.last_refill = 0;
                 self.supply.cache.work.consumed += u64::from(stock.last_consumed);
                 if unit.is_on_map() {
+                    // Delivery can only increase the post-consumption stock.
+                    // Ammunition diverts at most one newly credited point.
+                    // Full effectiveness here therefore stays full throughout.
+                    if config.stock_modifier(unit.role(), stock.stock) != 10_000 {
+                        old_modifiers.push((id, config.stock_modifier(unit.role(), opening)));
+                    }
                     let request = config
                         .capacity(unit.role())
                         .saturating_sub(stock.stock)
@@ -541,13 +609,12 @@ impl GameState {
                 .saturating_add(config.cycle_ticks);
             self.supply.cache.work.cycles += 1;
             self.unit_state_revision = self.unit_state_revision.saturating_add(1);
-            let coordinates = changed
-                .iter()
-                .filter_map(|id| self.units.get(id))
-                .filter(|unit| {
-                    old_modifiers.get(&unit.id()).copied() != Some(self.supply.modifiers(unit).0)
+            let coordinates = old_modifiers
+                .into_iter()
+                .filter_map(|(id, previous)| {
+                    let unit = self.units.get(&id)?;
+                    (previous != self.supply.modifiers(unit).0).then_some(unit.position())
                 })
-                .map(Unit::position)
                 .collect::<Vec<_>>();
             // Local consumed attack-power inputs include nonparticipant peers.
             // This wake keeps retained planner equality in charge of decisions;

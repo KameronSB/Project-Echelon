@@ -143,6 +143,41 @@ fn attack(game: &mut GameState, id: UnitId, target: MicroHexCoord) {
 }
 
 #[test]
+fn organic_fire_and_the_last_tank_do_not_require_a_specialist_roster() {
+    for side in [FactionId::SideA, FactionId::SideB] {
+        let mut game = fixture(side, BattalionType::Infantry);
+        // Retain this isolated combat fixture's countries without installing
+        // personnel or national supply, then exercise its real inventory.
+        game.countries.unit_owners = game
+            .units()
+            .map(|unit| (unit.id(), game.unit_country(unit.id()).unwrap()))
+            .collect();
+        game.countries.explicit = true;
+        game.initialise_equipment().unwrap();
+        assert!(!game.has_specialists());
+        assert_eq!(
+            game.estimate_anti_tank(TARGET, &[FIRST_INFANTRY], &[FIRST_ARMOUR]),
+            (2, None)
+        );
+        let family = crate::EquipmentFamily::LightTank;
+        let count = game.unit_equipment(FIRST_ARMOUR, family).authorised;
+        game.opening_shortage(FIRST_ARMOUR, family, count - 1, 0)
+            .unwrap();
+        attack(&mut game, FIRST_ARMOUR, TARGET);
+        let battle = game.active_combat_at(TARGET).unwrap();
+        game.apply_artillery_gun_losses(FIRST_ARMOUR, 100);
+        game.advance_ticks(4);
+        assert_eq!(game.unit_equipment(FIRST_ARMOUR, family).held, 0);
+        assert!(game.engagement_for_unit(FIRST_ARMOUR).is_none());
+        assert!(game.engagement_for_unit(FIRST_INFANTRY).is_none());
+        assert!(game.active_combat_at(TARGET).is_none());
+        assert!(game.combat_support_report(battle).is_none());
+        game.validate_combat_indexes().unwrap();
+        game.validate_equipment().unwrap();
+    }
+}
+
+#[test]
 fn armour_only_reduction_is_bounded_and_matches_both_factions_actual_losses() {
     use BattalionType::*;
     for side in [FactionId::SideA, FactionId::SideB] {

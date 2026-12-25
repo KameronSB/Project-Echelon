@@ -72,11 +72,20 @@ pub struct RedeploymentStatus {
     pub blocked_at: Option<MicroHexCoord>,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct FriendlyEdge {
+    revision: u64,
+    from: MicroHexCoord,
+    next: Option<MicroHexCoord>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 struct Transit {
     phase: RedeploymentPhase,
     delay: u16,
     travel: TravelTicks,
+    #[serde(skip)]
+    friendly: NonAuthoritative<Option<FriendlyEdge>>,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
@@ -378,6 +387,7 @@ impl GameState {
                 phase: RedeploymentPhase::Preparing,
                 delay: self.transport.rules.preparation_ticks,
                 travel,
+                friendly: NonAuthoritative::default(),
             },
         );
     }
@@ -476,24 +486,46 @@ impl GameState {
         id: UnitId,
         next: Option<MicroHexCoord>,
     ) -> TransportStep {
-        let Some(transit) = self.transport.active.get(&id).copied() else {
+        let Some(transit) = self.transport.active.get_mut(&id) else {
             self.clear_movement_plan(id);
             return TransportStep::Changed;
         };
-        let Some(unit) = self.unit(id) else {
+        let Some(unit) = self.units.get(&id) else {
             return TransportStep::Changed;
         };
         let faction = unit.faction();
         let friendly = Some(TerritorialControl::Controlled(faction));
         let position = unit.position();
-        let unsafe_cell = std::iter::once(position).chain(next).find(|&cell| {
-            self.control_at(cell) != friendly
-                || self.occupants_at(cell).iter().any(|&other| {
-                    other != id
-                        && self
-                            .unit(other)
-                            .is_some_and(|unit| unit.faction() != faction)
-                })
+        // During a countdown the unit's faction is immutable. Recheck the
+        // exact cells on an edge change, a control edit or a cold restore.
+        // Saturating revision counters cease to certify unchanged input.
+        let edge = FriendlyEdge {
+            revision: self.control_revision,
+            from: position,
+            next,
+        };
+        let unsafe_cell = if edge.revision != u64::MAX && *transit.friendly == Some(edge) {
+            None
+        } else {
+            let lost = std::iter::once(position)
+                .chain(next)
+                .find(|cell| self.control.get(cell).copied() != friendly);
+            if lost.is_none() {
+                *transit.friendly = Some(edge);
+            }
+            lost
+        };
+        // Placement, entry and restore reject mixed-faction stacks. The
+        // mover witnesses the origin. Always test the next stack live,
+        // including a hostile arrival without a change in territory.
+        let unsafe_cell = unsafe_cell.or_else(|| {
+            next.filter(|cell| {
+                self.occupancy
+                    .get(cell)
+                    .and_then(|stack| stack.first())
+                    .and_then(|other| self.units.get(other))
+                    .is_some_and(|other| other.faction() != faction)
+            })
         });
         if let Some(cell) = unsafe_cell {
             if let Some(mut status) = self.redeployment(id) {
@@ -947,6 +979,38 @@ mod tests {
         let restored = snapshot.restore(state.map.clone()).unwrap();
         assert_eq!(state, &restored);
         restored
+    }
+
+    #[test]
+    fn warm_transport_edge_observes_territory_and_occupancy_changes_after_restore() {
+        for change in 0..3 {
+            let mut game = fixture();
+            assert!(send(&mut game, 4, false));
+            game.advance_one_tick();
+            let blocked = cell(if change == 0 { -4 } else { -3 });
+            if change == 2 {
+                game.insert_unit(Unit::new(
+                    UnitId::new(2),
+                    FactionId::SideB,
+                    "Screen",
+                    blocked,
+                    MovementProfile::ProvisionalGround,
+                ))
+                .unwrap();
+            } else {
+                game.set_control(blocked, TerritorialControl::Controlled(FactionId::SideB))
+                    .unwrap();
+            }
+            let mut cold = restart(&game);
+            assert_eq!(
+                game.advance_one_tick_detailed(),
+                cold.advance_one_tick_detailed()
+            );
+            assert_eq!(game, cold);
+            let status = game.redeployment(ID).unwrap();
+            assert_eq!(status.phase, RedeploymentPhase::Interrupted);
+            assert_eq!(status.blocked_at, Some(blocked));
+        }
     }
 
     #[test]

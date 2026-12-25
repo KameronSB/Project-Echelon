@@ -499,6 +499,7 @@ pub enum AttackUnitFailureReason {
         combat_id: CombatId,
     },
     ParticipationCapacityUnavailable,
+    NoOperationalWeapons,
 }
 
 pub type AttackRejection = AttackUnitFailureReason;

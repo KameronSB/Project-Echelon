@@ -162,6 +162,11 @@ pub struct Unit {
     staffing_combat_basis_points: Option<u16>,
     #[serde(skip)]
     staffing_recovery_basis_points: Option<u16>,
+    // Reconstructed from the physical inventory at the save boundary.
+    #[serde(skip)]
+    equipment_ceiling: Option<u16>,
+    #[serde(skip)]
+    reduced_mobility: bool,
 }
 
 impl Unit {
@@ -262,6 +267,8 @@ impl Unit {
             disposition: UnitDisposition::Active,
             staffing_combat_basis_points: None,
             staffing_recovery_basis_points: None,
+            equipment_ceiling: None,
+            reduced_mobility: false,
         }
     }
 
@@ -404,7 +411,9 @@ impl Unit {
     /// capability.
     #[must_use]
     pub fn can_capture_territory(&self) -> bool {
-        self.role == UnitRole::Battalion && self.is_organised_combat_unit()
+        self.role == UnitRole::Battalion
+            && self.is_organised_combat_unit()
+            && self.equipment_combat_basis_points() > 0
     }
 
     /// Provisional stack footprint. Both current roles use one point, while
@@ -421,6 +430,26 @@ impl Unit {
     /// must never directly mutate a unit coordinate.
     pub(crate) fn set_position(&mut self, position: MicroHexCoord) {
         self.position = position;
+    }
+
+    pub(crate) fn set_equipment_capability(&mut self, ceiling: u16, reduced_mobility: bool) {
+        self.equipment_ceiling = (ceiling < 10_000).then_some(ceiling);
+        self.reduced_mobility = reduced_mobility;
+    }
+
+    /// Direct-fire ceiling from operational weapons, before terrain and supply.
+    pub fn equipment_combat_basis_points(&self) -> u16 {
+        self.equipment_ceiling.unwrap_or(10_000)
+    }
+
+    /// A short motor pool incurs a slow column pace on newly priced edges.
+    /// The immutable profile still identifies the original unit class.
+    pub fn march_profile(&self) -> MovementProfile {
+        if self.reduced_mobility {
+            MovementProfile::Specialised(crate::BattalionType::HeavyArtillery)
+        } else {
+            self.movement_profile()
+        }
     }
 
     /// Staffing is the sole manpower power factor in personnel-enabled sessions.

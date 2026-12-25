@@ -67,7 +67,13 @@ impl GameCommand {
     /// Tactical side asserted by a resource command, for routing and validation.
     fn personnel_side(&self) -> Option<FactionId> {
         match self {
-            Self::SetSupplyFactories {
+            Self::EquipmentProduction {
+                issuing_faction, ..
+            }
+            | Self::SetEquipmentPriority {
+                issuing_faction, ..
+            }
+            | Self::SetSupplyFactories {
                 issuing_faction, ..
             }
             | Self::ConvertPersonnel {
@@ -139,6 +145,9 @@ impl GameState {
         if let Some(side) = command.personnel_side() {
             return side == country.faction
                 && match command {
+                    GameCommand::SetEquipmentPriority { target, .. } => {
+                        self.equipment_target_owner(*target) == Some(actor)
+                    }
                     GameCommand::SetUnitReplacementsEnabled { unit_id, .. } => {
                         self.unit_country(*unit_id) == Some(actor)
                     }
@@ -389,7 +398,9 @@ impl GameState {
         use GameCommand::*;
         let owns = |id| self.unit(id).is_some_and(|unit| unit.faction() == faction);
         match command {
-            GameCommand::SetSupplyFactories { .. } => false,
+            GameCommand::SetSupplyFactories { .. }
+            | GameCommand::EquipmentProduction { .. }
+            | GameCommand::SetEquipmentPriority { .. } => false,
             AssignFrontageMission {
                 issuing_faction,
                 preview,

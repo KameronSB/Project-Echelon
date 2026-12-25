@@ -89,7 +89,7 @@ impl SharedFormationApproach {
         state.record_work(crate::WorkMetric::MovementSearches, 1);
         let bounds = OriginBounds::new(&remaining);
         let [plain, hill, mountain] =
-            pace.unwrap_or_else(|| representative.movement_profile().terrain_ticks());
+            pace.unwrap_or_else(|| representative.march_profile().terrain_ticks());
         let min_step = u64::from(plain.min(hill).min(mountain));
         let heuristic = |cell| bounds.distance(cell).saturating_mul(min_step);
         let may_transit = |cell| {

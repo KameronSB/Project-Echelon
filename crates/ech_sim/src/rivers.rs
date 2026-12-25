@@ -289,7 +289,7 @@ impl GameState {
             return None;
         }
         let terrain_and_elevation = unit
-            .movement_profile()
+            .march_profile()
             .adjacent_entry_duration(source_tile, destination_tile);
         let contact_friction = if self.has_hostile_adjacent(unit.faction(), source)
             || self.has_hostile_adjacent(unit.faction(), destination)

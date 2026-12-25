@@ -52,6 +52,9 @@ pub use defensive_encounter::{
     DefensiveEncounter, DefensiveEncounterCase, DefensiveEncounterObservation,
     EncounterUnitObservation, build_defensive_encounter, observe_defensive_encounter,
 };
+mod equipment;
+pub use equipment::*;
+pub use state::allocation::*;
 mod formation_templates;
 pub use formation_templates::*;
 mod free_play;

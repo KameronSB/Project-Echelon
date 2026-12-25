@@ -141,7 +141,14 @@ impl GameState {
     /// Carry fractional losses between direct combat pulses. Personnel
     /// replacement never increases the number of surviving guns or sets.
     pub(super) fn apply_artillery_gun_losses(&mut self, id: UnitId, strength_loss: u16) {
-        if strength_loss == 0 || self.artillery.records.is_empty() {
+        if strength_loss == 0 {
+            return;
+        }
+        if self.equipment_enabled() {
+            self.lose_equipment(id, strength_loss);
+            return;
+        }
+        if self.artillery.records.is_empty() {
             return;
         }
         let Some(record) = self.artillery.records.get_mut(&id) else {
