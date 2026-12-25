@@ -12,7 +12,7 @@ fn artillery_support_and_regimental_staff_are_separate_from_manoeuvre_roles() {
     for (index, kind) in BattalionType::ALL.into_iter().enumerate() {
         assert_eq!(index, kind as usize);
         assert_eq!(
-            kind.artillery().is_none(),
+            kind.artillery().is_none() && kind.support().is_none(),
             BattalionType::MANOEUVRE.contains(&kind)
         );
     }
@@ -58,6 +58,40 @@ fn artillery_support_and_regimental_staff_are_separate_from_manoeuvre_roles() {
         + 3 * LightArtillery.definition().personnel.total()
         + MediumArtillery.definition().personnel.total();
     assert_eq!(personnel, 2800);
+}
+
+#[test]
+fn specialist_establishments_are_distinct_from_armour_and_indirect_fire() {
+    for kind in BattalionType::ALL {
+        assert_eq!(
+            kind.support().is_some(),
+            BattalionType::SUPPORT.contains(&kind)
+        );
+        assert_eq!(kind.is_armoured(), matches!(kind as u8, 4 | 5));
+    }
+    for (kind, people, equipment) in [
+        (BattalionType::LightAntiTank, 484, 26),
+        (BattalionType::HeavyAntiTank, 915, 45),
+        (BattalionType::LightAntiAir, 677, 57),
+        (BattalionType::HeavyAntiAir, 511, 24),
+        (BattalionType::CombatEngineer, 620, 12),
+    ] {
+        let definition = kind.definition();
+        let support = kind.support().unwrap();
+        assert!(kind.artillery().is_none());
+        assert_eq!(definition.personnel.total(), people);
+        assert_eq!(support.authorised_equipment, equipment);
+        assert!(support.deployment_ticks > 0 && support.recovery_ticks > 0);
+        assert_eq!(
+            [support.anti_tank, support.air_defence, support.engineering]
+                .into_iter()
+                .filter(|&rating| rating > 0)
+                .count(),
+            1
+        );
+        assert!(definition.attack < BattalionType::Infantry.definition().attack);
+        assert!(definition.supply_percent > 100);
+    }
 }
 
 fn duel(attacker: BattalionType, defender: BattalionType, terrain: TerrainClass) -> GameState {
