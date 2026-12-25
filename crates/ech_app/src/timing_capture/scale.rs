@@ -33,6 +33,69 @@ pub(super) fn artillery_enabled() -> bool {
     std::env::var("ECH_SCALE_ARTILLERY").as_deref() == Ok("1")
 }
 
+pub(super) fn support_enabled() -> bool {
+    std::env::var("ECH_SCALE_SUPPORT").as_deref() == Ok("1")
+}
+
+/// Keep the original commands, movement mix and stack density. Alternate
+/// the defender's first rear cell between an AT unit and an engineer so
+/// both effects are exercised alongside artillery in the same camera sweep.
+pub(super) fn support_roster(count: usize) -> Result<ech_sim::GameState, String> {
+    use ech_sim::{BattalionType::*, MovementProfile};
+    crate::personnel_ui::personnel_fixture::fixture_with_profiles(count, |division, offset| {
+        let column = division / 2 % 10;
+        let row = division / 20;
+        let light = (column.div_ceil(2) + row).is_multiple_of(2);
+        let at = if light { LightAntiTank } else { HeavyAntiTank };
+        let (rear, other) = if row.is_multiple_of(2) {
+            (at, CombatEngineer)
+        } else {
+            (CombatEngineer, at)
+        };
+        let kind = match offset {
+            0 => LightArmour,
+            1 => rear,
+            2 => match (column.div_ceil(2) + division % 2 + row) % 4 {
+                0 => LightArtillery,
+                1 => MediumArtillery,
+                2 => HeavyArtillery,
+                _ => SuperHeavyArtillery,
+            },
+            3 => other,
+            4 if light => LightAntiAir,
+            4 => HeavyAntiAir,
+            5 => Infantry,
+            6 => MotorisedInfantry,
+            7 => CavalryRecon,
+            _ => ArmouredCarRecon,
+        };
+        MovementProfile::Specialised(kind)
+    })
+}
+
+pub(super) fn support_metadata(state: &ech_sim::GameState) -> String {
+    let mut classes = std::collections::BTreeMap::new();
+    let (mut at, mut eng, mut aa) = (0u64, 0u64, 0u64);
+    for u in state.units() {
+        if let Some(kind) = u.battalion_type()
+            && let Some(spec) = kind.support()
+            && let Some(s) = state.support_status(u.id())
+        {
+            *classes.entry(kind).or_insert(0usize) += 1;
+            if spec.anti_tank > 0 {
+                at += s.duties;
+            } else if spec.engineering > 0 {
+                eng += s.duties;
+            } else {
+                aa += s.duties;
+            }
+        }
+    }
+    format!(
+        "ECH_SCALE_SUPPORT=1\nspecialists={classes:?}\nanti_tank_duties={at}\nengineer_duties={eng}\nair_duties={aa}\n"
+    )
+}
+
 /// One gun Battalion, eight mixed manoeuvre leaves and the original HQ per
 /// Division. The second column stays behind the lead on both sides. At every
 /// row's q=1 fight, Side A's heavy and Side B's light guns are both in range.
@@ -486,6 +549,42 @@ mod tests {
         assert_eq!(fight(&mut sim).unwrap(), 240);
         sim.state().validate_combat_indexes().unwrap();
         sim.state().validate_movement_order_index().unwrap();
+    }
+
+    #[test]
+    fn combat_support_scale_exercises_both_factions_and_live_defences() {
+        let state = support_roster(1_000).unwrap();
+        let mut sim = SimulationResource::new(state);
+        move_roster_with_transport(&mut sim, true).unwrap();
+        let mut movement = std::collections::BTreeSet::new();
+        for u in sim.state().units() {
+            if let Some(kind) = u.battalion_type()
+                && kind.support().is_some()
+                && u.position().q().abs() > 4
+            {
+                movement.insert((
+                    u.faction(),
+                    kind,
+                    sim.state().redeployment(u.id()).is_some(),
+                ));
+            }
+        }
+        assert_eq!(movement.len(), 2 * 5 * 2);
+        assert_eq!(sim.state().redeploying_units().count(), 480);
+        for _ in 0..64 {
+            sim.advance_one_tick();
+        }
+        assert_eq!(sim.state().active_movement_order_ids().len(), 0);
+        assert_eq!(fight(&mut sim).unwrap(), 240);
+        for _ in 0..8 {
+            sim.advance_one_tick();
+        }
+        let metadata = support_metadata(sim.state());
+        assert!(!metadata.contains("anti_tank_duties=0"), "{metadata}");
+        assert!(!metadata.contains("engineer_duties=0"), "{metadata}");
+        assert!(metadata.contains("air_duties=0"));
+        assert!(sim.state().artillery_work().contributions > 0);
+        sim.state().validate_combat_indexes().unwrap();
     }
 
     #[test]
