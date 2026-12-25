@@ -196,6 +196,9 @@ pub(crate) struct MicroStackCache {
     stamp: Option<Stamp>,
     facts: BTreeMap<UnitId, Fact>,
     groups: BTreeMap<GroupKey, Group>,
+    /// Occupied Battalion-only blocks whose tactical faces need rebuilding.
+    /// Membership and activity remain current for open stack browsers.
+    deferred: BTreeSet<(MicroHexCoord, FactionId)>,
     combats: BTreeMap<CombatId, CombatSnapshot>,
     entries: Vec<LocalEntry>,
     entry_scratch: Vec<LocalEntry>,
@@ -218,12 +221,24 @@ impl MicroStackCache {
         );
     }
 
+    #[cfg(test)]
     fn refresh(
         &mut self,
         state: &GameState,
         policy: CombatVisibilityPolicy,
         changed: &BTreeSet<UnitId>,
         authority_changed: bool,
+    ) {
+        self.refresh_for_view(state, policy, changed, authority_changed, true);
+    }
+
+    fn refresh_for_view(
+        &mut self,
+        state: &GameState,
+        policy: CombatVisibilityPolicy,
+        changed: &BTreeSet<UnitId>,
+        authority_changed: bool,
+        tactical: bool,
     ) {
         #[cfg(test)]
         {
@@ -235,10 +250,10 @@ impl MicroStackCache {
         // Advancing time marks the simulation changed, even for an entirely
         // stationary world. Keep the conservative fallback wherever a plan
         // can change reserve duty or order activity without a focused ID.
-        if self.stamp == Some(stamp)
+        let unchanged = self.stamp == Some(stamp)
             && changed.is_empty()
-            && (!authority_changed || !stamp.unfocused_duty)
-        {
+            && (!authority_changed || !stamp.unfocused_duty);
+        if unchanged && (!tactical || self.deferred.is_empty()) {
             return;
         }
         let started = std::time::Instant::now();
@@ -246,7 +261,7 @@ impl MicroStackCache {
         // unit. With no focused IDs supplied, a changed authority is a safe
         // bounded fallback; idle camera frames never enter this path.
         let all = self.stamp.is_none_or(|old| stamp.structural(old))
-            || (changed.is_empty() && (self.stamp != Some(stamp) || authority_changed));
+            || (changed.is_empty() && !unchanged);
         let mut ids = if all {
             self.facts
                 .keys()
@@ -307,6 +322,17 @@ impl MicroStackCache {
             if self.facts.get(&id) == next.as_ref() {
                 continue;
             }
+            // Organisation and strength pulses leave membership intact.
+            if let (Some(old), Some(new)) = (self.facts.get_mut(&id), next.as_ref())
+                && old.key == new.key
+                && old.operational_reserve == new.operational_reserve
+                && old.committed_reserve == new.committed_reserve
+                && old.battle_reserve == new.battle_reserve
+            {
+                old.readiness = new.readiness;
+                dirty.insert(old.key);
+                continue;
+            }
             if let Some(old) = self.facts.remove(&id)
                 && let Some(group) = self.groups.get_mut(&old.key)
             {
@@ -332,11 +358,37 @@ impl MicroStackCache {
         if all {
             dirty.extend(self.groups.keys().copied());
         }
-        let dirty_blocks: BTreeSet<_> = dirty
+        let mut dirty_blocks: BTreeSet<_> = dirty
             .iter()
             .map(|key| (key.coordinate, key.faction))
             .collect();
+        if tactical {
+            for (coordinate, faction) in std::mem::take(&mut self.deferred) {
+                dirty_blocks.insert((coordinate, faction));
+                let filter = StackFilter::local(coordinate, faction);
+                dirty.extend(self.local_groups(filter).map(|(&key, _)| key));
+            }
+        } else {
+            for &block in &dirty_blocks {
+                let filter = StackFilter::local(block.0, block.1);
+                let mut occupied = false;
+                let mut has_hq = false;
+                for (key, _) in self.local_groups(filter) {
+                    occupied = true;
+                    has_hq |= key.headquarters.is_some();
+                }
+                if occupied && !has_hq {
+                    self.deferred.insert(block);
+                } else if self.deferred.remove(&block) {
+                    // An arriving HQ needs the entire mixed layout now.
+                    dirty.extend(self.local_groups(filter).map(|(&key, _)| key));
+                }
+            }
+        }
         for key in dirty {
+            if self.deferred.contains(&(key.coordinate, key.faction)) {
+                continue;
+            }
             if let Some(group) = self.groups.get_mut(&key) {
                 let hq_formation = key
                     .headquarters
@@ -418,6 +470,9 @@ impl MicroStackCache {
                     .is_some_and(|entry| (entry.filter.coordinate, entry.filter.faction) == block)
                 {
                     previous.next();
+                }
+                if self.deferred.contains(&block) {
+                    continue;
                 }
                 let groups: Vec<_> = self
                     .local_groups(StackFilter::local(coordinate, faction))
@@ -1010,15 +1065,17 @@ pub(super) fn register(app: &mut App) {
 
 fn refresh_cache(
     simulation: Res<SimulationResource>,
+    overview: Option<Res<crate::overview::Overview>>,
     policy: Res<CombatVisibilityPolicy>,
     invalidations: Res<PresentationInvalidations>,
     mut cache: ResMut<MicroStackCache>,
 ) {
-    cache.refresh(
+    cache.refresh_for_view(
         simulation.state(),
         *policy,
         invalidations.changed_units(),
         simulation.is_changed(),
+        overview.is_none_or(|view| view.level == crate::overview::RepresentationLevel::Tactical),
     );
 }
 
@@ -1978,6 +2035,57 @@ mod tests {
 
     fn refresh(cache: &mut MicroStackCache, state: &GameState) {
         cache.refresh_for_test(state);
+    }
+
+    #[test]
+    fn micro_stack_deferred_rows_keep_browsers_and_hq_faces_live_and_rejoin_tactical() {
+        let (mut state, unit, coord) = super::super::tests::presentation_combat_state();
+        let faction = state.unit(unit).unwrap().faction();
+        let mut cache = MicroStackCache::default();
+        let policy = CombatVisibilityPolicy::default();
+        cache.refresh_for_view(&state, policy, &BTreeSet::new(), true, false);
+        assert!(cache.deferred.contains(&(coord, faction)));
+        assert!(cache.entries.is_empty());
+        let hq = UnitId::new(99009);
+        state
+            .insert_unit(Unit::new_with_role(
+                hq,
+                faction,
+                "HQ",
+                coord,
+                MovementProfile::ProvisionalGround,
+                UnitRole::Headquarters,
+            ))
+            .unwrap();
+        cache.refresh_for_view(&state, policy, &BTreeSet::from([hq]), true, false);
+        assert!(!cache.deferred.contains(&(coord, faction)));
+        assert!(!cache.deferred.is_empty());
+        let mut full = MicroStackCache::default();
+        refresh(&mut full, &state);
+        assert_eq!(cache.facts, full.facts);
+        for row in &full.entries {
+            assert_eq!(cache.members(row.filter), full.members(row.filter));
+            assert_eq!(
+                cache.access_label(row.filter),
+                full.access_label(row.filter)
+            );
+        }
+        for isolated in [false, true] {
+            let visible = |entry: &LocalEntry| entry.eligible_face(true, isolated).cloned();
+            assert_eq!(
+                cache.entries.iter().filter_map(visible).collect::<Vec<_>>(),
+                full.entries.iter().filter_map(visible).collect::<Vec<_>>()
+            );
+        }
+        let generation = cache.content_generation;
+        cache.refresh_for_view(&state, policy, &BTreeSet::new(), false, true);
+        assert_eq!(cache.last_source_visits, 0);
+        assert!(cache.deferred.is_empty());
+        assert_eq!(cache.entries, full.entries);
+        assert_eq!(cache.groups, full.groups);
+        assert_eq!(cache.content_generation, generation + 1);
+        cache.refresh_for_view(&state, policy, &BTreeSet::new(), false, true);
+        assert_eq!(cache.content_generation, generation + 1);
     }
 
     #[test]
