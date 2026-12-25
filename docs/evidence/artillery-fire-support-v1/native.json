@@ -1,0 +1,6640 @@
+{
+  "pairedfoot": {
+    "1000": {
+      "units": 1000,
+      "side": "baseline",
+      "repeat": 1,
+      "executable_sha256": "98034CD9B6EBA953829264E0FECF606EDF8A63EC0B1151BF77B0FCAC81617290",
+      "authority": [
+        "78e4657e4a8ffded9e8c94d5590edf0c9912a92d1176fbe29b25119c405a95ce",
+        "5f12b10e1072cf20e21ecb5f6401c6a815f58605192418447ffa4bb780f87fdd"
+      ],
+      "movement_admission_ms": 14.8532,
+      "stack_check_and_attack_admission_ms": 0.067,
+      "four_unit_stacks": 240,
+      "ticks": 368,
+      "started_unix_ms": 1798161216191,
+      "capture": "pairedfoot-1000",
+      "role_flags": [],
+      "map_sha256": "7809AA2E5873BD0432475B4ADD175408D37ADEEC7EFEEEFD61242AACE0883F12",
+      "co_resident_games": 0,
+      "peak_sampled_MiB": 805.6,
+      "phases": {
+        "strategic": {
+          "samples": 149,
+          "faces_max": 26,
+          "live_entities_max": 5749,
+          "views": {
+            "Auto - Regional": 150
+          },
+          "frame_ms": {
+            "p50": 3.6598,
+            "p95": 4.6862,
+            "p99": 5.9319,
+            "max": 7.9336
+          },
+          "fps": 262.229,
+          "tick_ms": {
+            "p50": 0.0062,
+            "p95": 0.0211,
+            "p99": 1.4013,
+            "max": 1.4013
+          },
+          "rss_MiB": 767.3,
+          "private_MiB": 1131.5,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 0,
+          "image_clone_bytes": 0,
+          "ticks": 60,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 0,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "operational": {
+          "samples": 149,
+          "faces_max": 61,
+          "live_entities_max": 6069,
+          "views": {
+            "Auto - Division": 150
+          },
+          "frame_ms": {
+            "p50": 4.2475,
+            "p95": 8.4991,
+            "p99": 10.0129,
+            "max": 13.237
+          },
+          "fps": 207.95,
+          "tick_ms": {
+            "p50": 0.0067,
+            "p95": 0.013,
+            "p99": 0.015,
+            "max": 0.015
+          },
+          "rss_MiB": 770.7,
+          "private_MiB": 1135.8,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 2,
+          "image_clone_bytes": 396288,
+          "ticks": 60,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 81,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "tactical": {
+          "samples": 149,
+          "faces_max": 88,
+          "live_entities_max": 6374,
+          "views": {
+            "Auto - Tactical": 150
+          },
+          "frame_ms": {
+            "p50": 3.9166,
+            "p95": 4.9025,
+            "p99": 7.0494,
+            "max": 9.7482
+          },
+          "fps": 244.662,
+          "tick_ms": {
+            "p50": 0.0074,
+            "p95": 0.0144,
+            "p99": 0.0155,
+            "max": 0.0155
+          },
+          "rss_MiB": 772.7,
+          "private_MiB": 1137.5,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 13,
+          "image_clone_bytes": 1901312,
+          "ticks": 60,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 64,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "crowded": {
+          "samples": 149,
+          "faces_max": 567,
+          "live_entities_max": 6069,
+          "views": {
+            "Tactical": 150
+          },
+          "frame_ms": {
+            "p50": 3.901,
+            "p95": 4.5622,
+            "p99": 5.2981,
+            "max": 11.0929
+          },
+          "fps": 249.158,
+          "tick_ms": {
+            "p50": 0.0067,
+            "p95": 0.011,
+            "p99": 0.0146,
+            "max": 0.0146
+          },
+          "rss_MiB": 781.4,
+          "private_MiB": 1145.6,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 1,
+          "image_clone_bytes": 0,
+          "ticks": 60,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 0,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "selection": {
+          "samples": 47,
+          "faces_max": 90,
+          "live_entities_max": 6116,
+          "views": {
+            "Auto - Tactical": 48
+          },
+          "frame_ms": {
+            "p50": 5.188,
+            "p95": 7.5106,
+            "p99": 14.3856,
+            "max": 14.3856
+          },
+          "fps": 183.836,
+          "tick_ms": {},
+          "rss_MiB": 790.8,
+          "private_MiB": 1155.1,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 5,
+          "image_clone_bytes": 657664,
+          "ticks": 0,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 0,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "wheel": {
+          "samples": 71,
+          "faces_max": 142,
+          "live_entities_max": 7051,
+          "views": {
+            "Auto - Tactical": 22,
+            "Auto - Regiment": 11,
+            "Auto - Division": 13,
+            "Auto - Corps": 15,
+            "Auto - Regional": 11
+          },
+          "frame_ms": {
+            "p50": 5.7728,
+            "p95": 7.6959,
+            "p99": 14.0465,
+            "max": 14.0465
+          },
+          "fps": 166.26,
+          "tick_ms": {},
+          "rss_MiB": 798.8,
+          "private_MiB": 1162.4,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 33,
+          "image_clone_bytes": 5580800,
+          "ticks": 0,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 187,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "dense": {
+          "samples": 51,
+          "faces_max": 29,
+          "live_entities_max": 6958,
+          "views": {
+            "Auto - Tactical": 52
+          },
+          "frame_ms": {
+            "p50": 3.9565,
+            "p95": 5.7334,
+            "p99": 8.5657,
+            "max": 8.5657
+          },
+          "fps": 239.932,
+          "tick_ms": {},
+          "rss_MiB": 800.8,
+          "private_MiB": 1163.9,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 3,
+          "image_clone_bytes": 380928,
+          "ticks": 0,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 0,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "combat": {
+          "samples": 63,
+          "faces_max": 29,
+          "live_entities_max": 6364,
+          "views": {
+            "Auto - Tactical": 64
+          },
+          "frame_ms": {
+            "p50": 4.3598,
+            "p95": 5.0124,
+            "p99": 6.7779,
+            "max": 6.7779
+          },
+          "fps": 223.351,
+          "tick_ms": {
+            "p50": 0.0086,
+            "p95": 0.0539,
+            "p99": 0.065,
+            "max": 0.065
+          },
+          "rss_MiB": 804.8,
+          "private_MiB": 1168.7,
+          "micro_visits": 1160,
+          "macro_visits": 0,
+          "image_writes": 0,
+          "image_clone_bytes": 0,
+          "ticks": 64,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 0,
+          "moving_peak": 0,
+          "battles_peak": 5,
+          "active_movement_frames": 0,
+          "active_battle_frames": 64
+        },
+        "movement.active": {
+          "samples": 18,
+          "faces_max": 103,
+          "live_entities_max": 7053,
+          "views": {
+            "Auto - Regiment": 18
+          },
+          "frame_ms": {
+            "p50": 5.371,
+            "p95": 13.8609,
+            "p99": 13.8609,
+            "max": 13.8609
+          },
+          "fps": 146.409,
+          "tick_ms": {
+            "p50": 0.1017,
+            "p95": 2.7127,
+            "p99": 2.7127,
+            "max": 2.7127
+          },
+          "rss_MiB": 800.1,
+          "private_MiB": 1163.3,
+          "micro_visits": 9430,
+          "macro_visits": 1695,
+          "image_writes": 0,
+          "image_clone_bytes": 0,
+          "ticks": 18,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 0,
+          "moving_peak": 965,
+          "battles_peak": 0,
+          "active_movement_frames": 17,
+          "active_battle_frames": 0
+        }
+      }
+    },
+    "5000": {
+      "units": 5000,
+      "side": "baseline",
+      "repeat": 1,
+      "executable_sha256": "98034CD9B6EBA953829264E0FECF606EDF8A63EC0B1151BF77B0FCAC81617290",
+      "authority": [
+        "ad724e13bdafbaed1f10d2f2c50ccd03b26f33aa7bcb66e8da431e2801b9d0e6",
+        "a0d755f0b1eac32467589374295efb2275166fe302172c409220c9503d4bd199"
+      ],
+      "movement_admission_ms": 93.5813,
+      "stack_check_and_attack_admission_ms": 0.2049,
+      "four_unit_stacks": 1200,
+      "ticks": 368,
+      "started_unix_ms": 1798161226286,
+      "capture": "pairedfoot-5000",
+      "role_flags": [],
+      "map_sha256": "7809AA2E5873BD0432475B4ADD175408D37ADEEC7EFEEEFD61242AACE0883F12",
+      "co_resident_games": 0,
+      "peak_sampled_MiB": 882.8,
+      "phases": {
+        "strategic": {
+          "samples": 149,
+          "faces_max": 67,
+          "live_entities_max": 14369,
+          "views": {
+            "Auto - Regional": 150
+          },
+          "frame_ms": {
+            "p50": 4.301,
+            "p95": 5.8403,
+            "p99": 8.7021,
+            "max": 11.2719
+          },
+          "fps": 220.608,
+          "tick_ms": {
+            "p50": 0.0082,
+            "p95": 0.0173,
+            "p99": 6.8145,
+            "max": 6.8145
+          },
+          "rss_MiB": 818.0,
+          "private_MiB": 1192.6,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 0,
+          "image_clone_bytes": 0,
+          "ticks": 60,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 0,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "operational": {
+          "samples": 149,
+          "faces_max": 276,
+          "live_entities_max": 15984,
+          "views": {
+            "Auto - Division": 150
+          },
+          "frame_ms": {
+            "p50": 5.2146,
+            "p95": 8.1523,
+            "p99": 12.4736,
+            "max": 14.4624
+          },
+          "fps": 171.246,
+          "tick_ms": {
+            "p50": 0.0089,
+            "p95": 0.0137,
+            "p99": 0.0156,
+            "max": 0.0156
+          },
+          "rss_MiB": 825.3,
+          "private_MiB": 1201.1,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 2,
+          "image_clone_bytes": 396288,
+          "ticks": 60,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 381,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "tactical": {
+          "samples": 149,
+          "faces_max": 213,
+          "live_entities_max": 16579,
+          "views": {
+            "Auto - Tactical": 150
+          },
+          "frame_ms": {
+            "p50": 5.4133,
+            "p95": 8.0752,
+            "p99": 10.2441,
+            "max": 14.7708
+          },
+          "fps": 175.096,
+          "tick_ms": {
+            "p50": 0.0129,
+            "p95": 0.023,
+            "p99": 0.0263,
+            "max": 0.0263
+          },
+          "rss_MiB": 829.9,
+          "private_MiB": 1206.0,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 11,
+          "image_clone_bytes": 1601792,
+          "ticks": 60,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 144,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "crowded": {
+          "samples": 149,
+          "faces_max": 2834,
+          "live_entities_max": 15169,
+          "views": {
+            "Tactical": 150
+          },
+          "frame_ms": {
+            "p50": 5.0429,
+            "p95": 6.1656,
+            "p99": 9.0017,
+            "max": 15.5132
+          },
+          "fps": 189.863,
+          "tick_ms": {
+            "p50": 0.0095,
+            "p95": 0.0132,
+            "p99": 0.0155,
+            "max": 0.0155
+          },
+          "rss_MiB": 842.7,
+          "private_MiB": 1218.7,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 1,
+          "image_clone_bytes": 0,
+          "ticks": 60,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 0,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "selection": {
+          "samples": 47,
+          "faces_max": 216,
+          "live_entities_max": 15216,
+          "views": {
+            "Auto - Tactical": 48
+          },
+          "frame_ms": {
+            "p50": 5.8724,
+            "p95": 7.235,
+            "p99": 14.4613,
+            "max": 14.4613
+          },
+          "fps": 168.344,
+          "tick_ms": {},
+          "rss_MiB": 851.3,
+          "private_MiB": 1229.0,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 0,
+          "image_clone_bytes": 0,
+          "ticks": 0,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 0,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "wheel": {
+          "samples": 71,
+          "faces_max": 660,
+          "live_entities_max": 18626,
+          "views": {
+            "Auto - Tactical": 21,
+            "Auto - Regiment": 9,
+            "Auto - Division": 14,
+            "Auto - Corps": 14,
+            "Auto - Regional": 14
+          },
+          "frame_ms": {
+            "p50": 10.3639,
+            "p95": 18.1078,
+            "p99": 20.3342,
+            "max": 20.3342
+          },
+          "fps": 88.684,
+          "tick_ms": {},
+          "rss_MiB": 869.9,
+          "private_MiB": 1246.6,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 30,
+          "image_clone_bytes": 5268224,
+          "ticks": 0,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 682,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "dense": {
+          "samples": 51,
+          "faces_max": 81,
+          "live_entities_max": 16903,
+          "views": {
+            "Auto - Tactical": 52
+          },
+          "frame_ms": {
+            "p50": 4.9134,
+            "p95": 6.8776,
+            "p99": 12.0181,
+            "max": 12.0181
+          },
+          "fps": 189.347,
+          "tick_ms": {},
+          "rss_MiB": 876.8,
+          "private_MiB": 1253.8,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 3,
+          "image_clone_bytes": 380928,
+          "ticks": 0,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 0,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "combat": {
+          "samples": 63,
+          "faces_max": 81,
+          "live_entities_max": 15404,
+          "views": {
+            "Auto - Tactical": 64
+          },
+          "frame_ms": {
+            "p50": 5.3165,
+            "p95": 6.4422,
+            "p99": 15.0568,
+            "max": 15.0568
+          },
+          "fps": 176.964,
+          "tick_ms": {
+            "p50": 0.0128,
+            "p95": 0.2107,
+            "p99": 0.3065,
+            "max": 0.3065
+          },
+          "rss_MiB": 879.4,
+          "private_MiB": 1257.0,
+          "micro_visits": 5800,
+          "macro_visits": 0,
+          "image_writes": 32,
+          "image_clone_bytes": 4063232,
+          "ticks": 64,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 0,
+          "moving_peak": 0,
+          "battles_peak": 25,
+          "active_movement_frames": 0,
+          "active_battle_frames": 64
+        },
+        "movement.active": {
+          "samples": 18,
+          "faces_max": 260,
+          "live_entities_max": 18628,
+          "views": {
+            "Auto - Division": 18
+          },
+          "frame_ms": {
+            "p50": 10.7145,
+            "p95": 51.7801,
+            "p99": 51.7801,
+            "max": 51.7801
+          },
+          "fps": 60.97,
+          "tick_ms": {
+            "p50": 0.5216,
+            "p95": 14.5608,
+            "p99": 14.5608,
+            "max": 14.5608
+          },
+          "rss_MiB": 876.7,
+          "private_MiB": 1253.8,
+          "micro_visits": 47150,
+          "macro_visits": 8475,
+          "image_writes": 2,
+          "image_clone_bytes": 347904,
+          "ticks": 18,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 6,
+          "moving_peak": 4825,
+          "battles_peak": 0,
+          "active_movement_frames": 17,
+          "active_battle_frames": 0
+        }
+      }
+    },
+    "10000": {
+      "units": 10000,
+      "side": "baseline",
+      "repeat": 1,
+      "executable_sha256": "98034CD9B6EBA953829264E0FECF606EDF8A63EC0B1151BF77B0FCAC81617290",
+      "authority": [
+        "b00305ce4b2d15a5c4930ce5f898092aeaafe61714dd9818793919a847859939",
+        "f55518a9ac62eccdbf7877c7f2364cd5427cc151a17a72b86462646e26c661f3"
+      ],
+      "movement_admission_ms": 204.0482,
+      "stack_check_and_attack_admission_ms": 0.3456,
+      "four_unit_stacks": 2400,
+      "ticks": 368,
+      "started_unix_ms": 1798161237923,
+      "capture": "pairedfoot-10000",
+      "role_flags": [],
+      "map_sha256": "7809AA2E5873BD0432475B4ADD175408D37ADEEC7EFEEEFD61242AACE0883F12",
+      "co_resident_games": 0,
+      "peak_sampled_MiB": 968.4,
+      "phases": {
+        "strategic": {
+          "samples": 149,
+          "faces_max": 117,
+          "live_entities_max": 24939,
+          "views": {
+            "Auto - Regional": 150
+          },
+          "frame_ms": {
+            "p50": 5.0273,
+            "p95": 6.1313,
+            "p99": 9.4211,
+            "max": 21.0417
+          },
+          "fps": 188.369,
+          "tick_ms": {
+            "p50": 0.0082,
+            "p95": 0.011,
+            "p99": 15.443,
+            "max": 15.443
+          },
+          "rss_MiB": 863.8,
+          "private_MiB": 1244.6,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 0,
+          "image_clone_bytes": 0,
+          "ticks": 60,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 0,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "operational": {
+          "samples": 149,
+          "faces_max": 298,
+          "live_entities_max": 27199,
+          "views": {
+            "Auto - Division": 150
+          },
+          "frame_ms": {
+            "p50": 6.3291,
+            "p95": 9.7404,
+            "p99": 18.6118,
+            "max": 21.4428
+          },
+          "fps": 139.706,
+          "tick_ms": {
+            "p50": 0.0092,
+            "p95": 0.0135,
+            "p99": 0.0138,
+            "max": 0.0138
+          },
+          "rss_MiB": 872.3,
+          "private_MiB": 1253.6,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 2,
+          "image_clone_bytes": 396288,
+          "ticks": 60,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 524,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "tactical": {
+          "samples": 149,
+          "faces_max": 215,
+          "live_entities_max": 27769,
+          "views": {
+            "Auto - Tactical": 150
+          },
+          "frame_ms": {
+            "p50": 5.0975,
+            "p95": 7.4802,
+            "p99": 11.5858,
+            "max": 17.4895
+          },
+          "fps": 176.464,
+          "tick_ms": {
+            "p50": 0.0086,
+            "p95": 0.0132,
+            "p99": 0.0156,
+            "max": 0.0156
+          },
+          "rss_MiB": 877.0,
+          "private_MiB": 1257.7,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 12,
+          "image_clone_bytes": 1751552,
+          "ticks": 60,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 144,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "crowded": {
+          "samples": 149,
+          "faces_max": 5668,
+          "live_entities_max": 25739,
+          "views": {
+            "Tactical": 150
+          },
+          "frame_ms": {
+            "p50": 6.3461,
+            "p95": 8.0216,
+            "p99": 14.3017,
+            "max": 16.0562
+          },
+          "fps": 149.316,
+          "tick_ms": {
+            "p50": 0.0104,
+            "p95": 0.015,
+            "p99": 0.0175,
+            "max": 0.0175
+          },
+          "rss_MiB": 893.9,
+          "private_MiB": 1278.2,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 1,
+          "image_clone_bytes": 0,
+          "ticks": 60,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 0,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "selection": {
+          "samples": 47,
+          "faces_max": 218,
+          "live_entities_max": 25786,
+          "views": {
+            "Auto - Tactical": 48
+          },
+          "frame_ms": {
+            "p50": 6.5495,
+            "p95": 8.2854,
+            "p99": 15.4256,
+            "max": 15.4256
+          },
+          "fps": 151.25,
+          "tick_ms": {},
+          "rss_MiB": 902.2,
+          "private_MiB": 1287.4,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 0,
+          "image_clone_bytes": 0,
+          "ticks": 0,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 0,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "wheel": {
+          "samples": 71,
+          "faces_max": 1279,
+          "live_entities_max": 33036,
+          "views": {
+            "Auto - Tactical": 21,
+            "Auto - Regiment": 9,
+            "Auto - Division": 14,
+            "Auto - Corps": 14,
+            "Auto - Regional": 14
+          },
+          "frame_ms": {
+            "p50": 14.5388,
+            "p95": 32.1094,
+            "p99": 33.4107,
+            "max": 33.4107
+          },
+          "fps": 58.563,
+          "tick_ms": {},
+          "rss_MiB": 948.0,
+          "private_MiB": 1340.6,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 31,
+          "image_clone_bytes": 5472000,
+          "ticks": 0,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 1450,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "dense": {
+          "samples": 51,
+          "faces_max": 79,
+          "live_entities_max": 28838,
+          "views": {
+            "Auto - Tactical": 52
+          },
+          "frame_ms": {
+            "p50": 5.8992,
+            "p95": 8.7219,
+            "p99": 14.0097,
+            "max": 14.0097
+          },
+          "fps": 153.287,
+          "tick_ms": {},
+          "rss_MiB": 961.1,
+          "private_MiB": 1355.3,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 4,
+          "image_clone_bytes": 507904,
+          "ticks": 0,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 0,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "combat": {
+          "samples": 63,
+          "faces_max": 79,
+          "live_entities_max": 26639,
+          "views": {
+            "Auto - Tactical": 64
+          },
+          "frame_ms": {
+            "p50": 6.5011,
+            "p95": 8.0938,
+            "p99": 25.9391,
+            "max": 25.9391
+          },
+          "fps": 140.367,
+          "tick_ms": {
+            "p50": 0.0146,
+            "p95": 0.3677,
+            "p99": 0.6102,
+            "max": 0.6102
+          },
+          "rss_MiB": 962.4,
+          "private_MiB": 1357.2,
+          "micro_visits": 11600,
+          "macro_visits": 0,
+          "image_writes": 32,
+          "image_clone_bytes": 4063232,
+          "ticks": 64,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 0,
+          "moving_peak": 0,
+          "battles_peak": 50,
+          "active_movement_frames": 0,
+          "active_battle_frames": 64
+        },
+        "movement.active": {
+          "samples": 18,
+          "faces_max": 294,
+          "live_entities_max": 33038,
+          "views": {
+            "Auto - Division": 18
+          },
+          "frame_ms": {
+            "p50": 17.5931,
+            "p95": 125.8108,
+            "p99": 125.8108,
+            "max": 125.8108
+          },
+          "fps": 32.254,
+          "tick_ms": {
+            "p50": 1.3155,
+            "p95": 30.879,
+            "p99": 30.879,
+            "max": 30.879
+          },
+          "rss_MiB": 961.0,
+          "private_MiB": 1355.3,
+          "micro_visits": 94300,
+          "macro_visits": 16950,
+          "image_writes": 1,
+          "image_clone_bytes": 198144,
+          "ticks": 18,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 7,
+          "moving_peak": 9650,
+          "battles_peak": 0,
+          "active_movement_frames": 17,
+          "active_battle_frames": 0
+        }
+      }
+    },
+    "20000": {
+      "units": 20000,
+      "side": "baseline",
+      "repeat": 1,
+      "executable_sha256": "98034CD9B6EBA953829264E0FECF606EDF8A63EC0B1151BF77B0FCAC81617290",
+      "authority": [
+        "2ec6e5c26b3bf2b62d7c537f1f35a5b9389870380556c6b936986e635ba9d3f6",
+        "bfd079490d0d056c9888c69995f05fab3cd1c62bb74901bf0380461ba5b5017f"
+      ],
+      "movement_admission_ms": 419.3212,
+      "stack_check_and_attack_admission_ms": 0.6522,
+      "four_unit_stacks": 4800,
+      "ticks": 368,
+      "started_unix_ms": 1798161200868,
+      "capture": "pairedfoot-20000",
+      "role_flags": [],
+      "map_sha256": "7809AA2E5873BD0432475B4ADD175408D37ADEEC7EFEEEFD61242AACE0883F12",
+      "co_resident_games": 0,
+      "peak_sampled_MiB": 1087.1,
+      "phases": {
+        "strategic": {
+          "samples": 149,
+          "faces_max": 154,
+          "live_entities_max": 46074,
+          "views": {
+            "Auto - Regional": 150
+          },
+          "frame_ms": {
+            "p50": 6.1763,
+            "p95": 7.7002,
+            "p99": 12.7875,
+            "max": 38.6139
+          },
+          "fps": 148.9,
+          "tick_ms": {
+            "p50": 0.0085,
+            "p95": 0.0128,
+            "p99": 31.7125,
+            "max": 31.7125
+          },
+          "rss_MiB": 942.1,
+          "private_MiB": 1338.2,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 0,
+          "image_clone_bytes": 0,
+          "ticks": 60,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 0,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "operational": {
+          "samples": 149,
+          "faces_max": 296,
+          "live_entities_max": 48354,
+          "views": {
+            "Auto - Division": 150
+          },
+          "frame_ms": {
+            "p50": 8.6629,
+            "p95": 13.5936,
+            "p99": 18.7803,
+            "max": 22.3425
+          },
+          "fps": 108.906,
+          "tick_ms": {
+            "p50": 0.0112,
+            "p95": 0.021,
+            "p99": 0.0341,
+            "max": 0.0341
+          },
+          "rss_MiB": 951.6,
+          "private_MiB": 1348.9,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 2,
+          "image_clone_bytes": 396288,
+          "ticks": 60,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 531,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "tactical": {
+          "samples": 149,
+          "faces_max": 215,
+          "live_entities_max": 48919,
+          "views": {
+            "Auto - Tactical": 150
+          },
+          "frame_ms": {
+            "p50": 5.7154,
+            "p95": 7.9941,
+            "p99": 12.1793,
+            "max": 17.8739
+          },
+          "fps": 157.32,
+          "tick_ms": {
+            "p50": 0.0087,
+            "p95": 0.0136,
+            "p99": 0.0155,
+            "max": 0.0155
+          },
+          "rss_MiB": 956.2,
+          "private_MiB": 1352.6,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 12,
+          "image_clone_bytes": 1751552,
+          "ticks": 60,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 144,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "crowded": {
+          "samples": 149,
+          "faces_max": 8494,
+          "live_entities_max": 46874,
+          "views": {
+            "Tactical": 150
+          },
+          "frame_ms": {
+            "p50": 8.1382,
+            "p95": 12.8377,
+            "p99": 18.4179,
+            "max": 19.5499
+          },
+          "fps": 112.268,
+          "tick_ms": {
+            "p50": 0.012,
+            "p95": 0.0206,
+            "p99": 0.0256,
+            "max": 0.0256
+          },
+          "rss_MiB": 981.8,
+          "private_MiB": 1380.9,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 1,
+          "image_clone_bytes": 0,
+          "ticks": 60,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 0,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "selection": {
+          "samples": 47,
+          "faces_max": 218,
+          "live_entities_max": 46921,
+          "views": {
+            "Auto - Tactical": 48
+          },
+          "frame_ms": {
+            "p50": 7.9757,
+            "p95": 10.125,
+            "p99": 17.1593,
+            "max": 17.1593
+          },
+          "fps": 122.115,
+          "tick_ms": {},
+          "rss_MiB": 987.2,
+          "private_MiB": 1386.2,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 0,
+          "image_clone_bytes": 0,
+          "ticks": 0,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 0,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "wheel": {
+          "samples": 71,
+          "faces_max": 1541,
+          "live_entities_max": 57966,
+          "views": {
+            "Auto - Tactical": 21,
+            "Auto - Regiment": 9,
+            "Auto - Division": 14,
+            "Auto - Corps": 14,
+            "Auto - Regional": 14
+          },
+          "frame_ms": {
+            "p50": 17.3324,
+            "p95": 39.4763,
+            "p99": 53.9435,
+            "max": 53.9435
+          },
+          "fps": 48.303,
+          "tick_ms": {},
+          "rss_MiB": 1056.6,
+          "private_MiB": 1465.1,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 29,
+          "image_clone_bytes": 5075712,
+          "ticks": 0,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 2468,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "dense": {
+          "samples": 51,
+          "faces_max": 79,
+          "live_entities_max": 50253,
+          "views": {
+            "Auto - Tactical": 52
+          },
+          "frame_ms": {
+            "p50": 7.2905,
+            "p95": 10.5696,
+            "p99": 15.962,
+            "max": 15.962
+          },
+          "fps": 126.471,
+          "tick_ms": {},
+          "rss_MiB": 1073.8,
+          "private_MiB": 1484.5,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 4,
+          "image_clone_bytes": 507904,
+          "ticks": 0,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 0,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "combat": {
+          "samples": 63,
+          "faces_max": 79,
+          "live_entities_max": 48144,
+          "views": {
+            "Auto - Tactical": 64
+          },
+          "frame_ms": {
+            "p50": 8.0246,
+            "p95": 10.1588,
+            "p99": 44.6322,
+            "max": 44.6322
+          },
+          "fps": 110.757,
+          "tick_ms": {
+            "p50": 0.0196,
+            "p95": 0.6768,
+            "p99": 1.3549,
+            "max": 1.3549
+          },
+          "rss_MiB": 1075.9,
+          "private_MiB": 1486.5,
+          "micro_visits": 23200,
+          "macro_visits": 0,
+          "image_writes": 32,
+          "image_clone_bytes": 4063232,
+          "ticks": 64,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 0,
+          "moving_peak": 0,
+          "battles_peak": 100,
+          "active_movement_frames": 0,
+          "active_battle_frames": 64
+        },
+        "movement.active": {
+          "samples": 18,
+          "faces_max": 297,
+          "live_entities_max": 55723,
+          "views": {
+            "Auto - Division": 18
+          },
+          "frame_ms": {
+            "p50": 26.2182,
+            "p95": 201.2794,
+            "p99": 201.2794,
+            "max": 201.2794
+          },
+          "fps": 21.529,
+          "tick_ms": {
+            "p50": 2.8107,
+            "p95": 59.2932,
+            "p99": 59.2932,
+            "max": 59.2932
+          },
+          "rss_MiB": 1073.0,
+          "private_MiB": 1483.8,
+          "micro_visits": 188600,
+          "macro_visits": 33900,
+          "image_writes": 1,
+          "image_clone_bytes": 198144,
+          "ticks": 18,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 3,
+          "moving_peak": 19300,
+          "battles_peak": 0,
+          "active_movement_frames": 17,
+          "active_battle_frames": 0
+        }
+      }
+    }
+  },
+  "foot": {
+    "1000": {
+      "units": 1000,
+      "side": "branch",
+      "repeat": 1,
+      "executable_sha256": "126CD2073506AD613436499E79E7C9E8D5371F68615F2866B077A466AB18015A",
+      "authority": [
+        "78e4657e4a8ffded9e8c94d5590edf0c9912a92d1176fbe29b25119c405a95ce",
+        "5f12b10e1072cf20e21ecb5f6401c6a815f58605192418447ffa4bb780f87fdd"
+      ],
+      "movement_admission_ms": 14.6587,
+      "stack_check_and_attack_admission_ms": 0.0565,
+      "four_unit_stacks": 240,
+      "ticks": 368,
+      "started_unix_ms": 1798161074636,
+      "capture": "foot-1000",
+      "role_flags": [],
+      "map_sha256": "7809AA2E5873BD0432475B4ADD175408D37ADEEC7EFEEEFD61242AACE0883F12",
+      "co_resident_games": 0,
+      "peak_sampled_MiB": 805.8,
+      "phases": {
+        "strategic": {
+          "samples": 149,
+          "faces_max": 26,
+          "live_entities_max": 5761,
+          "views": {
+            "Auto - Regional": 150
+          },
+          "frame_ms": {
+            "p50": 3.5355,
+            "p95": 4.3719,
+            "p99": 5.5794,
+            "max": 8.8361
+          },
+          "fps": 272.488,
+          "tick_ms": {
+            "p50": 0.0069,
+            "p95": 0.0129,
+            "p99": 1.4797,
+            "max": 1.4797
+          },
+          "rss_MiB": 772.9,
+          "private_MiB": 1137.4,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 0,
+          "image_clone_bytes": 0,
+          "ticks": 60,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 0,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "operational": {
+          "samples": 149,
+          "faces_max": 61,
+          "live_entities_max": 6081,
+          "views": {
+            "Auto - Division": 150
+          },
+          "frame_ms": {
+            "p50": 3.9565,
+            "p95": 4.8798,
+            "p99": 5.5219,
+            "max": 6.2713
+          },
+          "fps": 245.737,
+          "tick_ms": {
+            "p50": 0.0082,
+            "p95": 0.0144,
+            "p99": 0.0167,
+            "max": 0.0167
+          },
+          "rss_MiB": 773.1,
+          "private_MiB": 1138.2,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 2,
+          "image_clone_bytes": 396288,
+          "ticks": 60,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 81,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "tactical": {
+          "samples": 149,
+          "faces_max": 88,
+          "live_entities_max": 6386,
+          "views": {
+            "Auto - Tactical": 150
+          },
+          "frame_ms": {
+            "p50": 3.8436,
+            "p95": 4.8066,
+            "p99": 7.6187,
+            "max": 9.4771
+          },
+          "fps": 251.151,
+          "tick_ms": {
+            "p50": 0.0077,
+            "p95": 0.0135,
+            "p99": 0.0163,
+            "max": 0.0163
+          },
+          "rss_MiB": 775.1,
+          "private_MiB": 1139.6,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 13,
+          "image_clone_bytes": 1901312,
+          "ticks": 60,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 64,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "crowded": {
+          "samples": 149,
+          "faces_max": 567,
+          "live_entities_max": 6081,
+          "views": {
+            "Tactical": 150
+          },
+          "frame_ms": {
+            "p50": 3.7299,
+            "p95": 4.7158,
+            "p99": 5.2005,
+            "max": 11.1705
+          },
+          "fps": 259.39,
+          "tick_ms": {
+            "p50": 0.0073,
+            "p95": 0.0153,
+            "p99": 0.019,
+            "max": 0.019
+          },
+          "rss_MiB": 782.8,
+          "private_MiB": 1146.8,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 1,
+          "image_clone_bytes": 0,
+          "ticks": 60,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 0,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "selection": {
+          "samples": 47,
+          "faces_max": 90,
+          "live_entities_max": 6128,
+          "views": {
+            "Auto - Tactical": 48
+          },
+          "frame_ms": {
+            "p50": 5.1241,
+            "p95": 6.3682,
+            "p99": 14.3126,
+            "max": 14.3126
+          },
+          "fps": 189.359,
+          "tick_ms": {},
+          "rss_MiB": 792.9,
+          "private_MiB": 1157.2,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 5,
+          "image_clone_bytes": 657664,
+          "ticks": 0,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 0,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "wheel": {
+          "samples": 71,
+          "faces_max": 142,
+          "live_entities_max": 7063,
+          "views": {
+            "Auto - Tactical": 22,
+            "Auto - Regiment": 11,
+            "Auto - Division": 13,
+            "Auto - Corps": 15,
+            "Auto - Regional": 11
+          },
+          "frame_ms": {
+            "p50": 5.6039,
+            "p95": 7.6884,
+            "p99": 13.9787,
+            "max": 13.9787
+          },
+          "fps": 170.34,
+          "tick_ms": {},
+          "rss_MiB": 799.3,
+          "private_MiB": 1162.7,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 33,
+          "image_clone_bytes": 5580800,
+          "ticks": 0,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 187,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "dense": {
+          "samples": 51,
+          "faces_max": 29,
+          "live_entities_max": 6970,
+          "views": {
+            "Auto - Tactical": 52
+          },
+          "frame_ms": {
+            "p50": 3.8782,
+            "p95": 4.9221,
+            "p99": 8.092,
+            "max": 8.092
+          },
+          "fps": 246.815,
+          "tick_ms": {},
+          "rss_MiB": 802.8,
+          "private_MiB": 1166.2,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 3,
+          "image_clone_bytes": 380928,
+          "ticks": 0,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 0,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "combat": {
+          "samples": 63,
+          "faces_max": 29,
+          "live_entities_max": 6376,
+          "views": {
+            "Auto - Tactical": 64
+          },
+          "frame_ms": {
+            "p50": 4.3535,
+            "p95": 4.9711,
+            "p99": 6.649,
+            "max": 6.649
+          },
+          "fps": 225.201,
+          "tick_ms": {
+            "p50": 0.0089,
+            "p95": 0.0488,
+            "p99": 0.0783,
+            "max": 0.0783
+          },
+          "rss_MiB": 805.8,
+          "private_MiB": 1169.9,
+          "micro_visits": 1160,
+          "macro_visits": 0,
+          "image_writes": 0,
+          "image_clone_bytes": 0,
+          "ticks": 64,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 0,
+          "moving_peak": 0,
+          "battles_peak": 5,
+          "active_movement_frames": 0,
+          "active_battle_frames": 64
+        },
+        "movement.active": {
+          "samples": 18,
+          "faces_max": 103,
+          "live_entities_max": 7065,
+          "views": {
+            "Auto - Regiment": 18
+          },
+          "frame_ms": {
+            "p50": 6.0806,
+            "p95": 14.7724,
+            "p99": 14.7724,
+            "max": 14.7724
+          },
+          "fps": 133.916,
+          "tick_ms": {
+            "p50": 0.1066,
+            "p95": 2.7395,
+            "p99": 2.7395,
+            "max": 2.7395
+          },
+          "rss_MiB": 801.6,
+          "private_MiB": 1164.9,
+          "micro_visits": 9430,
+          "macro_visits": 1695,
+          "image_writes": 0,
+          "image_clone_bytes": 0,
+          "ticks": 18,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 0,
+          "moving_peak": 965,
+          "battles_peak": 0,
+          "active_movement_frames": 17,
+          "active_battle_frames": 0
+        }
+      }
+    },
+    "5000": {
+      "units": 5000,
+      "side": "branch",
+      "repeat": 1,
+      "executable_sha256": "126CD2073506AD613436499E79E7C9E8D5371F68615F2866B077A466AB18015A",
+      "authority": [
+        "ad724e13bdafbaed1f10d2f2c50ccd03b26f33aa7bcb66e8da431e2801b9d0e6",
+        "a0d755f0b1eac32467589374295efb2275166fe302172c409220c9503d4bd199"
+      ],
+      "movement_admission_ms": 94.4955,
+      "stack_check_and_attack_admission_ms": 0.1748,
+      "four_unit_stacks": 1200,
+      "ticks": 368,
+      "started_unix_ms": 1798161084561,
+      "capture": "foot-5000",
+      "role_flags": [],
+      "map_sha256": "7809AA2E5873BD0432475B4ADD175408D37ADEEC7EFEEEFD61242AACE0883F12",
+      "co_resident_games": 0,
+      "peak_sampled_MiB": 880.1,
+      "phases": {
+        "strategic": {
+          "samples": 149,
+          "faces_max": 67,
+          "live_entities_max": 14381,
+          "views": {
+            "Auto - Regional": 150
+          },
+          "frame_ms": {
+            "p50": 4.1732,
+            "p95": 5.3294,
+            "p99": 9.6926,
+            "max": 12.0314
+          },
+          "fps": 228.63,
+          "tick_ms": {
+            "p50": 0.007,
+            "p95": 0.0136,
+            "p99": 7.2993,
+            "max": 7.2993
+          },
+          "rss_MiB": 818.4,
+          "private_MiB": 1192.2,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 0,
+          "image_clone_bytes": 0,
+          "ticks": 60,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 0,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "operational": {
+          "samples": 149,
+          "faces_max": 276,
+          "live_entities_max": 15996,
+          "views": {
+            "Auto - Division": 150
+          },
+          "frame_ms": {
+            "p50": 5.3644,
+            "p95": 8.203,
+            "p99": 13.2768,
+            "max": 15.1704
+          },
+          "fps": 165.322,
+          "tick_ms": {
+            "p50": 0.0085,
+            "p95": 0.0132,
+            "p99": 0.0146,
+            "max": 0.0146
+          },
+          "rss_MiB": 826.0,
+          "private_MiB": 1200.9,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 2,
+          "image_clone_bytes": 396288,
+          "ticks": 60,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 381,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "tactical": {
+          "samples": 149,
+          "faces_max": 213,
+          "live_entities_max": 16591,
+          "views": {
+            "Auto - Tactical": 150
+          },
+          "frame_ms": {
+            "p50": 4.4701,
+            "p95": 6.2069,
+            "p99": 9.1935,
+            "max": 15.1294
+          },
+          "fps": 203.829,
+          "tick_ms": {
+            "p50": 0.0074,
+            "p95": 0.0137,
+            "p99": 0.0226,
+            "max": 0.0226
+          },
+          "rss_MiB": 828.9,
+          "private_MiB": 1204.0,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 11,
+          "image_clone_bytes": 1601792,
+          "ticks": 60,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 144,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "crowded": {
+          "samples": 149,
+          "faces_max": 2834,
+          "live_entities_max": 15181,
+          "views": {
+            "Tactical": 150
+          },
+          "frame_ms": {
+            "p50": 5.0127,
+            "p95": 6.2011,
+            "p99": 8.795,
+            "max": 13.8946
+          },
+          "fps": 191.842,
+          "tick_ms": {
+            "p50": 0.0082,
+            "p95": 0.0137,
+            "p99": 0.0163,
+            "max": 0.0163
+          },
+          "rss_MiB": 839.8,
+          "private_MiB": 1217.9,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 1,
+          "image_clone_bytes": 0,
+          "ticks": 60,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 0,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "selection": {
+          "samples": 47,
+          "faces_max": 216,
+          "live_entities_max": 15228,
+          "views": {
+            "Auto - Tactical": 48
+          },
+          "frame_ms": {
+            "p50": 5.8002,
+            "p95": 8.0946,
+            "p99": 14.7225,
+            "max": 14.7225
+          },
+          "fps": 170.579,
+          "tick_ms": {},
+          "rss_MiB": 849.0,
+          "private_MiB": 1224.7,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 0,
+          "image_clone_bytes": 0,
+          "ticks": 0,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 0,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "wheel": {
+          "samples": 71,
+          "faces_max": 660,
+          "live_entities_max": 18638,
+          "views": {
+            "Auto - Tactical": 21,
+            "Auto - Regiment": 9,
+            "Auto - Division": 14,
+            "Auto - Corps": 14,
+            "Auto - Regional": 14
+          },
+          "frame_ms": {
+            "p50": 10.9054,
+            "p95": 19.0149,
+            "p99": 19.6229,
+            "max": 19.6229
+          },
+          "fps": 88.496,
+          "tick_ms": {},
+          "rss_MiB": 870.1,
+          "private_MiB": 1245.9,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 30,
+          "image_clone_bytes": 5268224,
+          "ticks": 0,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 682,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "dense": {
+          "samples": 51,
+          "faces_max": 81,
+          "live_entities_max": 16915,
+          "views": {
+            "Auto - Tactical": 52
+          },
+          "frame_ms": {
+            "p50": 4.8657,
+            "p95": 7.8466,
+            "p99": 12.995,
+            "max": 12.995
+          },
+          "fps": 185.715,
+          "tick_ms": {},
+          "rss_MiB": 877.3,
+          "private_MiB": 1253.5,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 3,
+          "image_clone_bytes": 380928,
+          "ticks": 0,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 0,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "combat": {
+          "samples": 63,
+          "faces_max": 81,
+          "live_entities_max": 15416,
+          "views": {
+            "Auto - Tactical": 64
+          },
+          "frame_ms": {
+            "p50": 5.3816,
+            "p95": 6.2535,
+            "p99": 14.7399,
+            "max": 14.7399
+          },
+          "fps": 177.132,
+          "tick_ms": {
+            "p50": 0.0116,
+            "p95": 0.2074,
+            "p99": 0.3455,
+            "max": 0.3455
+          },
+          "rss_MiB": 879.5,
+          "private_MiB": 1256.4,
+          "micro_visits": 5800,
+          "macro_visits": 0,
+          "image_writes": 32,
+          "image_clone_bytes": 4063232,
+          "ticks": 64,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 0,
+          "moving_peak": 0,
+          "battles_peak": 25,
+          "active_movement_frames": 0,
+          "active_battle_frames": 64
+        },
+        "movement.active": {
+          "samples": 18,
+          "faces_max": 260,
+          "live_entities_max": 18640,
+          "views": {
+            "Auto - Division": 18
+          },
+          "frame_ms": {
+            "p50": 10.7985,
+            "p95": 53.6415,
+            "p99": 53.6415,
+            "max": 53.6415
+          },
+          "fps": 57.065,
+          "tick_ms": {
+            "p50": 0.5834,
+            "p95": 14.3944,
+            "p99": 14.3944,
+            "max": 14.3944
+          },
+          "rss_MiB": 876.8,
+          "private_MiB": 1253.1,
+          "micro_visits": 47150,
+          "macro_visits": 8475,
+          "image_writes": 2,
+          "image_clone_bytes": 347904,
+          "ticks": 18,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 6,
+          "moving_peak": 4825,
+          "battles_peak": 0,
+          "active_movement_frames": 17,
+          "active_battle_frames": 0
+        }
+      }
+    },
+    "10000": {
+      "units": 10000,
+      "side": "branch",
+      "repeat": 1,
+      "executable_sha256": "126CD2073506AD613436499E79E7C9E8D5371F68615F2866B077A466AB18015A",
+      "authority": [
+        "b00305ce4b2d15a5c4930ce5f898092aeaafe61714dd9818793919a847859939",
+        "f55518a9ac62eccdbf7877c7f2364cd5427cc151a17a72b86462646e26c661f3"
+      ],
+      "movement_admission_ms": 199.6439,
+      "stack_check_and_attack_admission_ms": 0.3286,
+      "four_unit_stacks": 2400,
+      "ticks": 368,
+      "started_unix_ms": 1798161096153,
+      "capture": "foot-10000",
+      "role_flags": [],
+      "map_sha256": "7809AA2E5873BD0432475B4ADD175408D37ADEEC7EFEEEFD61242AACE0883F12",
+      "co_resident_games": 0,
+      "peak_sampled_MiB": 964.0,
+      "phases": {
+        "strategic": {
+          "samples": 149,
+          "faces_max": 117,
+          "live_entities_max": 24951,
+          "views": {
+            "Auto - Regional": 150
+          },
+          "frame_ms": {
+            "p50": 5.0072,
+            "p95": 6.4516,
+            "p99": 10.6425,
+            "max": 20.8884
+          },
+          "fps": 186.942,
+          "tick_ms": {
+            "p50": 0.008,
+            "p95": 0.0143,
+            "p99": 15.2125,
+            "max": 15.2125
+          },
+          "rss_MiB": 864.5,
+          "private_MiB": 1246.8,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 0,
+          "image_clone_bytes": 0,
+          "ticks": 60,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 0,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "operational": {
+          "samples": 149,
+          "faces_max": 298,
+          "live_entities_max": 27211,
+          "views": {
+            "Auto - Division": 150
+          },
+          "frame_ms": {
+            "p50": 6.7501,
+            "p95": 10.4199,
+            "p99": 19.2552,
+            "max": 22.0526
+          },
+          "fps": 132.724,
+          "tick_ms": {
+            "p50": 0.0105,
+            "p95": 0.0156,
+            "p99": 0.0237,
+            "max": 0.0237
+          },
+          "rss_MiB": 874.2,
+          "private_MiB": 1256.9,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 2,
+          "image_clone_bytes": 396288,
+          "ticks": 60,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 524,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "tactical": {
+          "samples": 149,
+          "faces_max": 215,
+          "live_entities_max": 27781,
+          "views": {
+            "Auto - Tactical": 150
+          },
+          "frame_ms": {
+            "p50": 5.0842,
+            "p95": 7.0422,
+            "p99": 11.4131,
+            "max": 17.1985
+          },
+          "fps": 176.55,
+          "tick_ms": {
+            "p50": 0.0083,
+            "p95": 0.0135,
+            "p99": 0.018,
+            "max": 0.018
+          },
+          "rss_MiB": 878.1,
+          "private_MiB": 1259.9,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 12,
+          "image_clone_bytes": 1751552,
+          "ticks": 60,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 144,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "crowded": {
+          "samples": 149,
+          "faces_max": 5668,
+          "live_entities_max": 25751,
+          "views": {
+            "Tactical": 150
+          },
+          "frame_ms": {
+            "p50": 6.1621,
+            "p95": 8.0402,
+            "p99": 13.9224,
+            "max": 16.4035
+          },
+          "fps": 151.372,
+          "tick_ms": {
+            "p50": 0.0104,
+            "p95": 0.0165,
+            "p99": 0.0211,
+            "max": 0.0211
+          },
+          "rss_MiB": 895.2,
+          "private_MiB": 1280.8,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 1,
+          "image_clone_bytes": 0,
+          "ticks": 60,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 0,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "selection": {
+          "samples": 47,
+          "faces_max": 218,
+          "live_entities_max": 25798,
+          "views": {
+            "Auto - Tactical": 48
+          },
+          "frame_ms": {
+            "p50": 6.6322,
+            "p95": 8.2163,
+            "p99": 16.3685,
+            "max": 16.3685
+          },
+          "fps": 149.142,
+          "tick_ms": {},
+          "rss_MiB": 905.9,
+          "private_MiB": 1291.8,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 0,
+          "image_clone_bytes": 0,
+          "ticks": 0,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 0,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "wheel": {
+          "samples": 71,
+          "faces_max": 1279,
+          "live_entities_max": 33048,
+          "views": {
+            "Auto - Tactical": 21,
+            "Auto - Regiment": 9,
+            "Auto - Division": 14,
+            "Auto - Corps": 14,
+            "Auto - Regional": 14
+          },
+          "frame_ms": {
+            "p50": 14.4611,
+            "p95": 32.1514,
+            "p99": 33.7233,
+            "max": 33.7233
+          },
+          "fps": 60.209,
+          "tick_ms": {},
+          "rss_MiB": 951.0,
+          "private_MiB": 1345.5,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 29,
+          "image_clone_bytes": 5075712,
+          "ticks": 0,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 1450,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "dense": {
+          "samples": 51,
+          "faces_max": 79,
+          "live_entities_max": 28850,
+          "views": {
+            "Auto - Tactical": 52
+          },
+          "frame_ms": {
+            "p50": 6.3929,
+            "p95": 8.5885,
+            "p99": 14.1662,
+            "max": 14.1662
+          },
+          "fps": 147.835,
+          "tick_ms": {},
+          "rss_MiB": 961.6,
+          "private_MiB": 1357.7,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 4,
+          "image_clone_bytes": 507904,
+          "ticks": 0,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 0,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "combat": {
+          "samples": 63,
+          "faces_max": 79,
+          "live_entities_max": 26651,
+          "views": {
+            "Auto - Tactical": 64
+          },
+          "frame_ms": {
+            "p50": 6.5531,
+            "p95": 8.0985,
+            "p99": 24.6213,
+            "max": 24.6213
+          },
+          "fps": 140.796,
+          "tick_ms": {
+            "p50": 0.0153,
+            "p95": 0.3606,
+            "p99": 0.5806,
+            "max": 0.5806
+          },
+          "rss_MiB": 962.9,
+          "private_MiB": 1359.4,
+          "micro_visits": 11600,
+          "macro_visits": 0,
+          "image_writes": 32,
+          "image_clone_bytes": 4063232,
+          "ticks": 64,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 0,
+          "moving_peak": 0,
+          "battles_peak": 50,
+          "active_movement_frames": 0,
+          "active_battle_frames": 64
+        },
+        "movement.active": {
+          "samples": 18,
+          "faces_max": 294,
+          "live_entities_max": 33050,
+          "views": {
+            "Auto - Division": 18
+          },
+          "frame_ms": {
+            "p50": 17.6155,
+            "p95": 103.3553,
+            "p99": 103.3553,
+            "max": 103.3553
+          },
+          "fps": 35.245,
+          "tick_ms": {
+            "p50": 1.2437,
+            "p95": 31.357,
+            "p99": 31.357,
+            "max": 31.357
+          },
+          "rss_MiB": 961.4,
+          "private_MiB": 1357.5,
+          "micro_visits": 94300,
+          "macro_visits": 16950,
+          "image_writes": 1,
+          "image_clone_bytes": 198144,
+          "ticks": 18,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 7,
+          "moving_peak": 9650,
+          "battles_peak": 0,
+          "active_movement_frames": 17,
+          "active_battle_frames": 0
+        }
+      }
+    },
+    "20000": {
+      "units": 20000,
+      "side": "branch",
+      "repeat": 1,
+      "executable_sha256": "126CD2073506AD613436499E79E7C9E8D5371F68615F2866B077A466AB18015A",
+      "authority": [
+        "2ec6e5c26b3bf2b62d7c537f1f35a5b9389870380556c6b936986e635ba9d3f6",
+        "bfd079490d0d056c9888c69995f05fab3cd1c62bb74901bf0380461ba5b5017f"
+      ],
+      "movement_admission_ms": 413.942,
+      "stack_check_and_attack_admission_ms": 0.6826,
+      "four_unit_stacks": 4800,
+      "ticks": 368,
+      "started_unix_ms": 1798161059411,
+      "capture": "foot-20000",
+      "role_flags": [],
+      "map_sha256": "7809AA2E5873BD0432475B4ADD175408D37ADEEC7EFEEEFD61242AACE0883F12",
+      "co_resident_games": 0,
+      "peak_sampled_MiB": 1099.3,
+      "phases": {
+        "strategic": {
+          "samples": 149,
+          "faces_max": 154,
+          "live_entities_max": 46086,
+          "views": {
+            "Auto - Regional": 150
+          },
+          "frame_ms": {
+            "p50": 6.1135,
+            "p95": 11.5574,
+            "p99": 23.8531,
+            "max": 38.6944
+          },
+          "fps": 143.425,
+          "tick_ms": {
+            "p50": 0.0091,
+            "p95": 0.0126,
+            "p99": 31.4012,
+            "max": 31.4012
+          },
+          "rss_MiB": 944.3,
+          "private_MiB": 1361.3,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 0,
+          "image_clone_bytes": 0,
+          "ticks": 60,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 0,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "operational": {
+          "samples": 149,
+          "faces_max": 296,
+          "live_entities_max": 48366,
+          "views": {
+            "Auto - Division": 150
+          },
+          "frame_ms": {
+            "p50": 7.0761,
+            "p95": 13.3639,
+            "p99": 18.8567,
+            "max": 23.5167
+          },
+          "fps": 118.79,
+          "tick_ms": {
+            "p50": 0.0103,
+            "p95": 0.014,
+            "p99": 0.0261,
+            "max": 0.0261
+          },
+          "rss_MiB": 954.2,
+          "private_MiB": 1372.3,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 2,
+          "image_clone_bytes": 396288,
+          "ticks": 60,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 531,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "tactical": {
+          "samples": 149,
+          "faces_max": 215,
+          "live_entities_max": 48931,
+          "views": {
+            "Auto - Tactical": 150
+          },
+          "frame_ms": {
+            "p50": 5.7171,
+            "p95": 8.5925,
+            "p99": 11.4344,
+            "max": 17.673
+          },
+          "fps": 156.233,
+          "tick_ms": {
+            "p50": 0.0092,
+            "p95": 0.0148,
+            "p99": 0.0185,
+            "max": 0.0185
+          },
+          "rss_MiB": 959.4,
+          "private_MiB": 1376.9,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 12,
+          "image_clone_bytes": 1751552,
+          "ticks": 60,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 144,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "crowded": {
+          "samples": 149,
+          "faces_max": 8494,
+          "live_entities_max": 46886,
+          "views": {
+            "Tactical": 150
+          },
+          "frame_ms": {
+            "p50": 7.9109,
+            "p95": 11.3984,
+            "p99": 18.9749,
+            "max": 19.7658
+          },
+          "fps": 115.986,
+          "tick_ms": {
+            "p50": 0.0113,
+            "p95": 0.0145,
+            "p99": 0.02,
+            "max": 0.02
+          },
+          "rss_MiB": 984.2,
+          "private_MiB": 1404.1,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 1,
+          "image_clone_bytes": 0,
+          "ticks": 60,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 0,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "selection": {
+          "samples": 47,
+          "faces_max": 218,
+          "live_entities_max": 46933,
+          "views": {
+            "Auto - Tactical": 48
+          },
+          "frame_ms": {
+            "p50": 7.4396,
+            "p95": 8.6421,
+            "p99": 16.4802,
+            "max": 16.4802
+          },
+          "fps": 132.075,
+          "tick_ms": {},
+          "rss_MiB": 989.6,
+          "private_MiB": 1409.2,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 0,
+          "image_clone_bytes": 0,
+          "ticks": 0,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 0,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "wheel": {
+          "samples": 71,
+          "faces_max": 1541,
+          "live_entities_max": 57978,
+          "views": {
+            "Auto - Tactical": 21,
+            "Auto - Regiment": 9,
+            "Auto - Division": 14,
+            "Auto - Corps": 14,
+            "Auto - Regional": 14
+          },
+          "frame_ms": {
+            "p50": 17.7701,
+            "p95": 42.673,
+            "p99": 51.5872,
+            "max": 51.5872
+          },
+          "fps": 48.898,
+          "tick_ms": {},
+          "rss_MiB": 1060.6,
+          "private_MiB": 1489.2,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 27,
+          "image_clone_bytes": 4679424,
+          "ticks": 0,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 2468,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "dense": {
+          "samples": 51,
+          "faces_max": 79,
+          "live_entities_max": 50265,
+          "views": {
+            "Auto - Tactical": 52
+          },
+          "frame_ms": {
+            "p50": 7.4116,
+            "p95": 10.3826,
+            "p99": 15.6356,
+            "max": 15.6356
+          },
+          "fps": 124.735,
+          "tick_ms": {},
+          "rss_MiB": 1079.7,
+          "private_MiB": 1510.2,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 4,
+          "image_clone_bytes": 507904,
+          "ticks": 0,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 0,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "combat": {
+          "samples": 63,
+          "faces_max": 79,
+          "live_entities_max": 48156,
+          "views": {
+            "Auto - Tactical": 64
+          },
+          "frame_ms": {
+            "p50": 8.3527,
+            "p95": 11.5485,
+            "p99": 46.2254,
+            "max": 46.2254
+          },
+          "fps": 106.159,
+          "tick_ms": {
+            "p50": 0.0207,
+            "p95": 0.6719,
+            "p99": 1.3457,
+            "max": 1.3457
+          },
+          "rss_MiB": 1081.0,
+          "private_MiB": 1511.2,
+          "micro_visits": 23200,
+          "macro_visits": 0,
+          "image_writes": 32,
+          "image_clone_bytes": 4063232,
+          "ticks": 64,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 0,
+          "moving_peak": 0,
+          "battles_peak": 100,
+          "active_movement_frames": 0,
+          "active_battle_frames": 64
+        },
+        "movement.active": {
+          "samples": 18,
+          "faces_max": 297,
+          "live_entities_max": 55735,
+          "views": {
+            "Auto - Division": 18
+          },
+          "frame_ms": {
+            "p50": 25.4892,
+            "p95": 198.7651,
+            "p99": 198.7651,
+            "max": 198.7651
+          },
+          "fps": 21.443,
+          "tick_ms": {
+            "p50": 2.7197,
+            "p95": 62.5025,
+            "p99": 62.5025,
+            "max": 62.5025
+          },
+          "rss_MiB": 1079.4,
+          "private_MiB": 1509.9,
+          "micro_visits": 188600,
+          "macro_visits": 33900,
+          "image_writes": 1,
+          "image_clone_bytes": 198144,
+          "ticks": 18,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 3,
+          "moving_peak": 19300,
+          "battles_peak": 0,
+          "active_movement_frames": 17,
+          "active_battle_frames": 0
+        }
+      }
+    }
+  },
+  "pairedmix": {
+    "1000": {
+      "units": 1000,
+      "side": "baseline",
+      "repeat": 1,
+      "executable_sha256": "98034CD9B6EBA953829264E0FECF606EDF8A63EC0B1151BF77B0FCAC81617290",
+      "authority": [
+        "82eca6152e0e63ee5a4a8b76724ab2c7e6aa20cf4e4cae15eab3c6aec2840154",
+        "8d1e4c64f414641eba6b92f9b61a00312b43fb44d358fd224172f490889d6aa1"
+      ],
+      "movement_admission_ms": 28.1181,
+      "stack_check_and_attack_admission_ms": 0.0637,
+      "four_unit_stacks": 240,
+      "ticks": 368,
+      "started_unix_ms": 1798161131425,
+      "capture": "pairedmix-1000",
+      "role_flags": [
+        "ECH_SCALE_ROLES=1",
+        "ECH_SCALE_REDEPLOY=Some(\"1\")",
+        "ECH_SCALE_ROLES=1",
+        "ECH_SCALE_REDEPLOY=Some(\"1\")"
+      ],
+      "map_sha256": "7809AA2E5873BD0432475B4ADD175408D37ADEEC7EFEEEFD61242AACE0883F12",
+      "co_resident_games": 0,
+      "peak_sampled_MiB": 816.3,
+      "phases": {
+        "strategic": {
+          "samples": 149,
+          "faces_max": 26,
+          "live_entities_max": 5749,
+          "views": {
+            "Auto - Regional": 150
+          },
+          "frame_ms": {
+            "p50": 3.9325,
+            "p95": 5.2446,
+            "p99": 5.9901,
+            "max": 6.8704
+          },
+          "fps": 246.149,
+          "tick_ms": {
+            "p50": 0.0094,
+            "p95": 0.0172,
+            "p99": 1.6148,
+            "max": 1.6148
+          },
+          "rss_MiB": 770.7,
+          "private_MiB": 1134.8,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 0,
+          "image_clone_bytes": 0,
+          "ticks": 60,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 0,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "operational": {
+          "samples": 149,
+          "faces_max": 61,
+          "live_entities_max": 6069,
+          "views": {
+            "Auto - Division": 150
+          },
+          "frame_ms": {
+            "p50": 3.9552,
+            "p95": 5.1555,
+            "p99": 6.0778,
+            "max": 7.4997
+          },
+          "fps": 242.837,
+          "tick_ms": {
+            "p50": 0.0078,
+            "p95": 0.0134,
+            "p99": 0.0235,
+            "max": 0.0235
+          },
+          "rss_MiB": 774.3,
+          "private_MiB": 1139.3,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 8,
+          "image_clone_bytes": 1585152,
+          "ticks": 60,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 81,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "tactical": {
+          "samples": 149,
+          "faces_max": 88,
+          "live_entities_max": 6374,
+          "views": {
+            "Auto - Tactical": 150
+          },
+          "frame_ms": {
+            "p50": 4.3938,
+            "p95": 5.9673,
+            "p99": 7.4378,
+            "max": 24.2131
+          },
+          "fps": 212.334,
+          "tick_ms": {
+            "p50": 0.0086,
+            "p95": 0.0154,
+            "p99": 0.0181,
+            "max": 0.0181
+          },
+          "rss_MiB": 778.4,
+          "private_MiB": 1142.9,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 35,
+          "image_clone_bytes": 4694784,
+          "ticks": 60,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 64,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "crowded": {
+          "samples": 149,
+          "faces_max": 567,
+          "live_entities_max": 6069,
+          "views": {
+            "Tactical": 150
+          },
+          "frame_ms": {
+            "p50": 4.7032,
+            "p95": 6.4269,
+            "p99": 7.1204,
+            "max": 25.4865
+          },
+          "fps": 201.691,
+          "tick_ms": {
+            "p50": 0.0118,
+            "p95": 0.019,
+            "p99": 0.0301,
+            "max": 0.0301
+          },
+          "rss_MiB": 785.3,
+          "private_MiB": 1149.2,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 1,
+          "image_clone_bytes": 0,
+          "ticks": 60,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 0,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "selection": {
+          "samples": 47,
+          "faces_max": 90,
+          "live_entities_max": 6116,
+          "views": {
+            "Auto - Tactical": 48
+          },
+          "frame_ms": {
+            "p50": 5.7897,
+            "p95": 7.2421,
+            "p99": 14.8135,
+            "max": 14.8135
+          },
+          "fps": 169.462,
+          "tick_ms": {},
+          "rss_MiB": 799.4,
+          "private_MiB": 1163.7,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 12,
+          "image_clone_bytes": 1546496,
+          "ticks": 0,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 0,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "wheel": {
+          "samples": 71,
+          "faces_max": 142,
+          "live_entities_max": 7051,
+          "views": {
+            "Auto - Tactical": 22,
+            "Auto - Regiment": 11,
+            "Auto - Division": 13,
+            "Auto - Corps": 15,
+            "Auto - Regional": 11
+          },
+          "frame_ms": {
+            "p50": 6.1411,
+            "p95": 8.6839,
+            "p99": 14.629,
+            "max": 14.629
+          },
+          "fps": 152.783,
+          "tick_ms": {},
+          "rss_MiB": 806.7,
+          "private_MiB": 1169.7,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 73,
+          "image_clone_bytes": 13079552,
+          "ticks": 0,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 187,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "dense": {
+          "samples": 51,
+          "faces_max": 29,
+          "live_entities_max": 6957,
+          "views": {
+            "Auto - Tactical": 52
+          },
+          "frame_ms": {
+            "p50": 4.1334,
+            "p95": 5.2437,
+            "p99": 8.3675,
+            "max": 8.3675
+          },
+          "fps": 233.533,
+          "tick_ms": {},
+          "rss_MiB": 813.9,
+          "private_MiB": 1176.6,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 12,
+          "image_clone_bytes": 1523712,
+          "ticks": 0,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 0,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "combat": {
+          "samples": 63,
+          "faces_max": 29,
+          "live_entities_max": 6363,
+          "views": {
+            "Auto - Tactical": 64
+          },
+          "frame_ms": {
+            "p50": 4.8829,
+            "p95": 13.8159,
+            "p99": 31.4241,
+            "max": 31.4241
+          },
+          "fps": 146.781,
+          "tick_ms": {
+            "p50": 0.011,
+            "p95": 0.5405,
+            "p99": 0.791,
+            "max": 0.791
+          },
+          "rss_MiB": 816.2,
+          "private_MiB": 1179.8,
+          "micro_visits": 7680,
+          "macro_visits": 394,
+          "image_writes": 149,
+          "image_clone_bytes": 7237632,
+          "ticks": 64,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 0,
+          "moving_peak": 0,
+          "battles_peak": 5,
+          "active_movement_frames": 0,
+          "active_battle_frames": 64
+        },
+        "movement.active": {
+          "samples": 18,
+          "faces_max": 103,
+          "live_entities_max": 7052,
+          "views": {
+            "Auto - Regiment": 18
+          },
+          "frame_ms": {
+            "p50": 8.4673,
+            "p95": 25.9076,
+            "p99": 25.9076,
+            "max": 25.9076
+          },
+          "fps": 91.868,
+          "tick_ms": {
+            "p50": 0.6374,
+            "p95": 2.1627,
+            "p99": 2.1627,
+            "max": 2.1627
+          },
+          "rss_MiB": 811.7,
+          "private_MiB": 1174.4,
+          "micro_visits": 9503,
+          "macro_visits": 6830,
+          "image_writes": 12,
+          "image_clone_bytes": 2377728,
+          "ticks": 18,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 0,
+          "moving_peak": 965,
+          "battles_peak": 0,
+          "active_movement_frames": 17,
+          "active_battle_frames": 0
+        }
+      }
+    },
+    "5000": {
+      "units": 5000,
+      "side": "baseline",
+      "repeat": 1,
+      "executable_sha256": "98034CD9B6EBA953829264E0FECF606EDF8A63EC0B1151BF77B0FCAC81617290",
+      "authority": [
+        "c4e12e93c76e2ee4b4e1dae6c0013fb7d125fe65f05e1c59b845808847b74d9e",
+        "83e7505a44202dfa0b12774066974088d41733e53a826edf309986a2166bf457"
+      ],
+      "movement_admission_ms": 102.4621,
+      "stack_check_and_attack_admission_ms": 0.1881,
+      "four_unit_stacks": 1200,
+      "ticks": 368,
+      "started_unix_ms": 1798161172850,
+      "capture": "pairedmix2-5000",
+      "role_flags": [
+        "ECH_SCALE_ROLES=1",
+        "ECH_SCALE_REDEPLOY=Some(\"1\")",
+        "ECH_SCALE_ROLES=1",
+        "ECH_SCALE_REDEPLOY=Some(\"1\")"
+      ],
+      "map_sha256": "7809AA2E5873BD0432475B4ADD175408D37ADEEC7EFEEEFD61242AACE0883F12",
+      "co_resident_games": 0,
+      "peak_sampled_MiB": 891.4,
+      "phases": {
+        "strategic": {
+          "samples": 149,
+          "faces_max": 67,
+          "live_entities_max": 14369,
+          "views": {
+            "Auto - Regional": 150
+          },
+          "frame_ms": {
+            "p50": 4.7463,
+            "p95": 6.0007,
+            "p99": 7.6973,
+            "max": 13.8139
+          },
+          "fps": 204.144,
+          "tick_ms": {
+            "p50": 0.0093,
+            "p95": 0.0179,
+            "p99": 7.9892,
+            "max": 7.9892
+          },
+          "rss_MiB": 820.5,
+          "private_MiB": 1194.4,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 0,
+          "image_clone_bytes": 0,
+          "ticks": 60,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 0,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "operational": {
+          "samples": 149,
+          "faces_max": 276,
+          "live_entities_max": 15984,
+          "views": {
+            "Auto - Division": 150
+          },
+          "frame_ms": {
+            "p50": 5.8627,
+            "p95": 9.2146,
+            "p99": 14.4273,
+            "max": 17.2131
+          },
+          "fps": 151.389,
+          "tick_ms": {
+            "p50": 0.0105,
+            "p95": 0.0145,
+            "p99": 0.0167,
+            "max": 0.0167
+          },
+          "rss_MiB": 829.7,
+          "private_MiB": 1204.2,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 13,
+          "image_clone_bytes": 2575872,
+          "ticks": 60,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 381,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "tactical": {
+          "samples": 149,
+          "faces_max": 213,
+          "live_entities_max": 16579,
+          "views": {
+            "Auto - Tactical": 150
+          },
+          "frame_ms": {
+            "p50": 5.254,
+            "p95": 7.4995,
+            "p99": 11.2715,
+            "max": 29.1041
+          },
+          "fps": 172.556,
+          "tick_ms": {
+            "p50": 0.009,
+            "p95": 0.0166,
+            "p99": 0.0208,
+            "max": 0.0208
+          },
+          "rss_MiB": 835.6,
+          "private_MiB": 1209.9,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 29,
+          "image_clone_bytes": 3887360,
+          "ticks": 60,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 144,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "crowded": {
+          "samples": 149,
+          "faces_max": 2834,
+          "live_entities_max": 15169,
+          "views": {
+            "Tactical": 150
+          },
+          "frame_ms": {
+            "p50": 5.4644,
+            "p95": 7.3323,
+            "p99": 9.1564,
+            "max": 27.3479
+          },
+          "fps": 171.032,
+          "tick_ms": {
+            "p50": 0.0105,
+            "p95": 0.0177,
+            "p99": 0.0269,
+            "max": 0.0269
+          },
+          "rss_MiB": 845.1,
+          "private_MiB": 1220.1,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 1,
+          "image_clone_bytes": 0,
+          "ticks": 60,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 0,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "selection": {
+          "samples": 47,
+          "faces_max": 216,
+          "live_entities_max": 15216,
+          "views": {
+            "Auto - Tactical": 48
+          },
+          "frame_ms": {
+            "p50": 6.226,
+            "p95": 9.6865,
+            "p99": 15.133,
+            "max": 15.133
+          },
+          "fps": 148.718,
+          "tick_ms": {},
+          "rss_MiB": 852.4,
+          "private_MiB": 1227.4,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 0,
+          "image_clone_bytes": 0,
+          "ticks": 0,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 0,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "wheel": {
+          "samples": 71,
+          "faces_max": 660,
+          "live_entities_max": 18626,
+          "views": {
+            "Auto - Tactical": 21,
+            "Auto - Regiment": 9,
+            "Auto - Division": 14,
+            "Auto - Corps": 14,
+            "Auto - Regional": 14
+          },
+          "frame_ms": {
+            "p50": 11.6078,
+            "p95": 20.2062,
+            "p99": 21.2123,
+            "max": 21.2123
+          },
+          "fps": 84.321,
+          "tick_ms": {},
+          "rss_MiB": 877.2,
+          "private_MiB": 1252.0,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 59,
+          "image_clone_bytes": 10658560,
+          "ticks": 0,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 682,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "dense": {
+          "samples": 51,
+          "faces_max": 81,
+          "live_entities_max": 16902,
+          "views": {
+            "Auto - Tactical": 52
+          },
+          "frame_ms": {
+            "p50": 5.0358,
+            "p95": 7.5046,
+            "p99": 13.3227,
+            "max": 13.3227
+          },
+          "fps": 182.133,
+          "tick_ms": {},
+          "rss_MiB": 888.9,
+          "private_MiB": 1264.2,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 16,
+          "image_clone_bytes": 2031616,
+          "ticks": 0,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 0,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "combat": {
+          "samples": 63,
+          "faces_max": 81,
+          "live_entities_max": 15403,
+          "views": {
+            "Auto - Tactical": 64
+          },
+          "frame_ms": {
+            "p50": 6.1679,
+            "p95": 22.383,
+            "p99": 23.8989,
+            "max": 23.8989
+          },
+          "fps": 99.15,
+          "tick_ms": {
+            "p50": 0.0138,
+            "p95": 2.6989,
+            "p99": 2.8371,
+            "max": 2.8371
+          },
+          "rss_MiB": 891.3,
+          "private_MiB": 1266.4,
+          "micro_visits": 38364,
+          "macro_visits": 3447,
+          "image_writes": 244,
+          "image_clone_bytes": 14348288,
+          "ticks": 64,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 0,
+          "moving_peak": 0,
+          "battles_peak": 25,
+          "active_movement_frames": 0,
+          "active_battle_frames": 64
+        },
+        "movement.active": {
+          "samples": 18,
+          "faces_max": 264,
+          "live_entities_max": 18627,
+          "views": {
+            "Auto - Division": 18
+          },
+          "frame_ms": {
+            "p50": 23.2699,
+            "p95": 45.4029,
+            "p99": 45.4029,
+            "max": 45.4029
+          },
+          "fps": 37.377,
+          "tick_ms": {
+            "p50": 3.1481,
+            "p95": 9.6603,
+            "p99": 9.6603,
+            "max": 9.6603
+          },
+          "rss_MiB": 885.5,
+          "private_MiB": 1260.8,
+          "micro_visits": 47514,
+          "macro_visits": 35150,
+          "image_writes": 6,
+          "image_clone_bytes": 1140480,
+          "ticks": 18,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 3,
+          "moving_peak": 4825,
+          "battles_peak": 0,
+          "active_movement_frames": 17,
+          "active_battle_frames": 0
+        }
+      }
+    },
+    "10000": {
+      "units": 10000,
+      "side": "baseline",
+      "repeat": 1,
+      "executable_sha256": "98034CD9B6EBA953829264E0FECF606EDF8A63EC0B1151BF77B0FCAC81617290",
+      "authority": [
+        "ce377f0f94e65cf1075edbcf767a7dd357fb5d2a67eb4b7082597f8fc4fdbf59",
+        "3e834a832b127ee7a55a3b99e2a959022ad0e835e5fc22eca407a133a0f4db1d"
+      ],
+      "movement_admission_ms": 202.2758,
+      "stack_check_and_attack_admission_ms": 0.3992,
+      "four_unit_stacks": 2400,
+      "ticks": 368,
+      "started_unix_ms": 1798161185758,
+      "capture": "pairedmix2-10000",
+      "role_flags": [
+        "ECH_SCALE_ROLES=1",
+        "ECH_SCALE_REDEPLOY=Some(\"1\")",
+        "ECH_SCALE_ROLES=1",
+        "ECH_SCALE_REDEPLOY=Some(\"1\")"
+      ],
+      "map_sha256": "7809AA2E5873BD0432475B4ADD175408D37ADEEC7EFEEEFD61242AACE0883F12",
+      "co_resident_games": 0,
+      "peak_sampled_MiB": 988.2,
+      "phases": {
+        "strategic": {
+          "samples": 149,
+          "faces_max": 117,
+          "live_entities_max": 24939,
+          "views": {
+            "Auto - Regional": 150
+          },
+          "frame_ms": {
+            "p50": 5.2046,
+            "p95": 6.5061,
+            "p99": 10.828,
+            "max": 21.3612
+          },
+          "fps": 181.653,
+          "tick_ms": {
+            "p50": 0.0091,
+            "p95": 0.0152,
+            "p99": 15.3346,
+            "max": 15.3346
+          },
+          "rss_MiB": 862.6,
+          "private_MiB": 1242.8,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 0,
+          "image_clone_bytes": 0,
+          "ticks": 60,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 0,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "operational": {
+          "samples": 149,
+          "faces_max": 298,
+          "live_entities_max": 27199,
+          "views": {
+            "Auto - Division": 150
+          },
+          "frame_ms": {
+            "p50": 6.5265,
+            "p95": 10.9358,
+            "p99": 16.4465,
+            "max": 25.4077
+          },
+          "fps": 134.3,
+          "tick_ms": {
+            "p50": 0.0093,
+            "p95": 0.0141,
+            "p99": 0.0174,
+            "max": 0.0174
+          },
+          "rss_MiB": 875.6,
+          "private_MiB": 1255.9,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 14,
+          "image_clone_bytes": 2774016,
+          "ticks": 60,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 524,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "tactical": {
+          "samples": 149,
+          "faces_max": 215,
+          "live_entities_max": 27769,
+          "views": {
+            "Auto - Tactical": 150
+          },
+          "frame_ms": {
+            "p50": 5.2108,
+            "p95": 7.6936,
+            "p99": 11.7294,
+            "max": 31.7076
+          },
+          "fps": 169.577,
+          "tick_ms": {
+            "p50": 0.008,
+            "p95": 0.0144,
+            "p99": 0.0209,
+            "max": 0.0209
+          },
+          "rss_MiB": 881.9,
+          "private_MiB": 1261.4,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 34,
+          "image_clone_bytes": 4545024,
+          "ticks": 60,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 144,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "crowded": {
+          "samples": 149,
+          "faces_max": 5668,
+          "live_entities_max": 25739,
+          "views": {
+            "Tactical": 150
+          },
+          "frame_ms": {
+            "p50": 6.4659,
+            "p95": 8.6871,
+            "p99": 15.0522,
+            "max": 29.8584
+          },
+          "fps": 142.555,
+          "tick_ms": {
+            "p50": 0.0113,
+            "p95": 0.0174,
+            "p99": 0.0233,
+            "max": 0.0233
+          },
+          "rss_MiB": 898.2,
+          "private_MiB": 1281.3,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 1,
+          "image_clone_bytes": 0,
+          "ticks": 60,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 0,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "selection": {
+          "samples": 47,
+          "faces_max": 218,
+          "live_entities_max": 25786,
+          "views": {
+            "Auto - Tactical": 48
+          },
+          "frame_ms": {
+            "p50": 8.2416,
+            "p95": 14.0061,
+            "p99": 20.1641,
+            "max": 20.1641
+          },
+          "fps": 114.125,
+          "tick_ms": {},
+          "rss_MiB": 907.5,
+          "private_MiB": 1291.4,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 0,
+          "image_clone_bytes": 0,
+          "ticks": 0,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 0,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "wheel": {
+          "samples": 71,
+          "faces_max": 1279,
+          "live_entities_max": 33036,
+          "views": {
+            "Auto - Tactical": 21,
+            "Auto - Regiment": 9,
+            "Auto - Division": 14,
+            "Auto - Corps": 14,
+            "Auto - Regional": 14
+          },
+          "frame_ms": {
+            "p50": 14.5906,
+            "p95": 34.5755,
+            "p99": 44.1507,
+            "max": 44.1507
+          },
+          "fps": 54.753,
+          "tick_ms": {},
+          "rss_MiB": 955.8,
+          "private_MiB": 1347.1,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 71,
+          "image_clone_bytes": 12401408,
+          "ticks": 0,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 1450,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "dense": {
+          "samples": 51,
+          "faces_max": 79,
+          "live_entities_max": 28837,
+          "views": {
+            "Auto - Tactical": 52
+          },
+          "frame_ms": {
+            "p50": 6.4994,
+            "p95": 9.3252,
+            "p99": 15.6626,
+            "max": 15.6626
+          },
+          "fps": 142.982,
+          "tick_ms": {},
+          "rss_MiB": 978.6,
+          "private_MiB": 1371.4,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 17,
+          "image_clone_bytes": 2158592,
+          "ticks": 0,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 0,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "combat": {
+          "samples": 63,
+          "faces_max": 79,
+          "live_entities_max": 26638,
+          "views": {
+            "Auto - Tactical": 64
+          },
+          "frame_ms": {
+            "p50": 8.0919,
+            "p95": 43.2351,
+            "p99": 59.4111,
+            "max": 59.4111
+          },
+          "fps": 59.26,
+          "tick_ms": {
+            "p50": 0.0205,
+            "p95": 5.6144,
+            "p99": 8.1768,
+            "max": 8.1768
+          },
+          "rss_MiB": 983.4,
+          "private_MiB": 1376.9,
+          "micro_visits": 76720,
+          "macro_visits": 6892,
+          "image_writes": 217,
+          "image_clone_bytes": 12697600,
+          "ticks": 64,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 0,
+          "moving_peak": 0,
+          "battles_peak": 50,
+          "active_movement_frames": 0,
+          "active_battle_frames": 64
+        },
+        "movement.active": {
+          "samples": 18,
+          "faces_max": 301,
+          "live_entities_max": 33037,
+          "views": {
+            "Auto - Division": 18
+          },
+          "frame_ms": {
+            "p50": 40.0611,
+            "p95": 82.3289,
+            "p99": 82.3289,
+            "max": 82.3289
+          },
+          "fps": 22.041,
+          "tick_ms": {
+            "p50": 6.1744,
+            "p95": 19.2338,
+            "p99": 19.2338,
+            "max": 19.2338
+          },
+          "rss_MiB": 973.9,
+          "private_MiB": 1366.7,
+          "micro_visits": 95033,
+          "macro_visits": 70299,
+          "image_writes": 2,
+          "image_clone_bytes": 396288,
+          "ticks": 18,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 3,
+          "moving_peak": 9650,
+          "battles_peak": 0,
+          "active_movement_frames": 17,
+          "active_battle_frames": 0
+        }
+      }
+    },
+    "20000": {
+      "units": 20000,
+      "side": "baseline",
+      "repeat": 1,
+      "executable_sha256": "98034CD9B6EBA953829264E0FECF606EDF8A63EC0B1151BF77B0FCAC81617290",
+      "authority": [
+        "1ced5dce9f507cc3f433fb091fb377c20290556a6be37664c02accb8178a5cf0",
+        "9017d3865656f12fc0372fd333f2b8e749443c02f0c682b90f1f794418cadd43"
+      ],
+      "movement_admission_ms": 417.6572,
+      "stack_check_and_attack_admission_ms": 0.8005,
+      "four_unit_stacks": 4800,
+      "ticks": 368,
+      "started_unix_ms": 1798161112901,
+      "capture": "pairedmix-20000",
+      "role_flags": [
+        "ECH_SCALE_ROLES=1",
+        "ECH_SCALE_REDEPLOY=Some(\"1\")",
+        "ECH_SCALE_ROLES=1",
+        "ECH_SCALE_REDEPLOY=Some(\"1\")"
+      ],
+      "map_sha256": "7809AA2E5873BD0432475B4ADD175408D37ADEEC7EFEEEFD61242AACE0883F12",
+      "co_resident_games": 0,
+      "peak_sampled_MiB": 1125.2,
+      "phases": {
+        "strategic": {
+          "samples": 149,
+          "faces_max": 154,
+          "live_entities_max": 46074,
+          "views": {
+            "Auto - Regional": 150
+          },
+          "frame_ms": {
+            "p50": 6.129,
+            "p95": 7.3881,
+            "p99": 12.7048,
+            "max": 38.1746
+          },
+          "fps": 149.991,
+          "tick_ms": {
+            "p50": 0.0091,
+            "p95": 0.0144,
+            "p99": 31.1435,
+            "max": 31.1435
+          },
+          "rss_MiB": 943.3,
+          "private_MiB": 1338.3,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 0,
+          "image_clone_bytes": 0,
+          "ticks": 60,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 0,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "operational": {
+          "samples": 149,
+          "faces_max": 296,
+          "live_entities_max": 48354,
+          "views": {
+            "Auto - Division": 150
+          },
+          "frame_ms": {
+            "p50": 7.1047,
+            "p95": 10.6296,
+            "p99": 18.63,
+            "max": 25.5186
+          },
+          "fps": 125.807,
+          "tick_ms": {
+            "p50": 0.01,
+            "p95": 0.0143,
+            "p99": 0.0147,
+            "max": 0.0147
+          },
+          "rss_MiB": 955.4,
+          "private_MiB": 1351.0,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 14,
+          "image_clone_bytes": 2774016,
+          "ticks": 60,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 531,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "tactical": {
+          "samples": 149,
+          "faces_max": 215,
+          "live_entities_max": 48919,
+          "views": {
+            "Auto - Tactical": 150
+          },
+          "frame_ms": {
+            "p50": 6.0587,
+            "p95": 8.0362,
+            "p99": 11.3769,
+            "max": 31.3972
+          },
+          "fps": 152.759,
+          "tick_ms": {
+            "p50": 0.0098,
+            "p95": 0.015,
+            "p99": 0.0189,
+            "max": 0.0189
+          },
+          "rss_MiB": 962.3,
+          "private_MiB": 1357.2,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 35,
+          "image_clone_bytes": 4672000,
+          "ticks": 60,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 144,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "crowded": {
+          "samples": 149,
+          "faces_max": 8494,
+          "live_entities_max": 46874,
+          "views": {
+            "Tactical": 150
+          },
+          "frame_ms": {
+            "p50": 7.7509,
+            "p95": 10.6078,
+            "p99": 20.1646,
+            "max": 31.8848
+          },
+          "fps": 116.583,
+          "tick_ms": {
+            "p50": 0.0111,
+            "p95": 0.0142,
+            "p99": 0.0181,
+            "max": 0.0181
+          },
+          "rss_MiB": 986.5,
+          "private_MiB": 1383.7,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 1,
+          "image_clone_bytes": 0,
+          "ticks": 60,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 0,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "selection": {
+          "samples": 47,
+          "faces_max": 218,
+          "live_entities_max": 46921,
+          "views": {
+            "Auto - Tactical": 48
+          },
+          "frame_ms": {
+            "p50": 7.6365,
+            "p95": 9.7557,
+            "p99": 17.6836,
+            "max": 17.6836
+          },
+          "fps": 127.818,
+          "tick_ms": {},
+          "rss_MiB": 992.0,
+          "private_MiB": 1389.0,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 0,
+          "image_clone_bytes": 0,
+          "ticks": 0,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 0,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "wheel": {
+          "samples": 71,
+          "faces_max": 1541,
+          "live_entities_max": 57966,
+          "views": {
+            "Auto - Tactical": 21,
+            "Auto - Regiment": 9,
+            "Auto - Division": 14,
+            "Auto - Corps": 14,
+            "Auto - Regional": 14
+          },
+          "frame_ms": {
+            "p50": 16.8098,
+            "p95": 40.3372,
+            "p99": 51.2364,
+            "max": 51.2364
+          },
+          "fps": 48.888,
+          "tick_ms": {},
+          "rss_MiB": 1064.8,
+          "private_MiB": 1471.0,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 66,
+          "image_clone_bytes": 11481856,
+          "ticks": 0,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 2468,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "dense": {
+          "samples": 51,
+          "faces_max": 79,
+          "live_entities_max": 50252,
+          "views": {
+            "Auto - Tactical": 52
+          },
+          "frame_ms": {
+            "p50": 9.4822,
+            "p95": 13.9708,
+            "p99": 21.4686,
+            "max": 21.4686
+          },
+          "fps": 100.381,
+          "tick_ms": {},
+          "rss_MiB": 1101.2,
+          "private_MiB": 1510.1,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 18,
+          "image_clone_bytes": 2285568,
+          "ticks": 0,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 0,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "combat": {
+          "samples": 63,
+          "faces_max": 79,
+          "live_entities_max": 48143,
+          "views": {
+            "Auto - Tactical": 64
+          },
+          "frame_ms": {
+            "p50": 9.4559,
+            "p95": 82.3057,
+            "p99": 87.8937,
+            "max": 87.8937
+          },
+          "fps": 37.337,
+          "tick_ms": {
+            "p50": 0.0248,
+            "p95": 11.4014,
+            "p99": 13.03,
+            "max": 13.03
+          },
+          "rss_MiB": 1105.8,
+          "private_MiB": 1515.1,
+          "micro_visits": 153436,
+          "macro_visits": 13784,
+          "image_writes": 226,
+          "image_clone_bytes": 13586432,
+          "ticks": 64,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 0,
+          "moving_peak": 0,
+          "battles_peak": 100,
+          "active_movement_frames": 0,
+          "active_battle_frames": 64
+        },
+        "movement.active": {
+          "samples": 18,
+          "faces_max": 304,
+          "live_entities_max": 55722,
+          "views": {
+            "Auto - Division": 18
+          },
+          "frame_ms": {
+            "p50": 86.698,
+            "p95": 164.4856,
+            "p99": 164.4856,
+            "max": 164.4856
+          },
+          "fps": 11.351,
+          "tick_ms": {
+            "p50": 17.0269,
+            "p95": 39.5197,
+            "p99": 39.5197,
+            "max": 39.5197
+          },
+          "rss_MiB": 1097.3,
+          "private_MiB": 1507.0,
+          "micro_visits": 190064,
+          "macro_visits": 140600,
+          "image_writes": 1,
+          "image_clone_bytes": 198144,
+          "ticks": 18,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 1,
+          "moving_peak": 19300,
+          "battles_peak": 0,
+          "active_movement_frames": 17,
+          "active_battle_frames": 0
+        }
+      }
+    }
+  },
+  "mix": {
+    "1000": {
+      "units": 1000,
+      "side": "branch",
+      "repeat": 1,
+      "executable_sha256": "126CD2073506AD613436499E79E7C9E8D5371F68615F2866B077A466AB18015A",
+      "authority": [
+        "82eca6152e0e63ee5a4a8b76724ab2c7e6aa20cf4e4cae15eab3c6aec2840154",
+        "8d1e4c64f414641eba6b92f9b61a00312b43fb44d358fd224172f490889d6aa1"
+      ],
+      "movement_admission_ms": 26.6118,
+      "stack_check_and_attack_admission_ms": 0.0615,
+      "four_unit_stacks": 240,
+      "ticks": 368,
+      "started_unix_ms": 1798161021924,
+      "capture": "mix-1000",
+      "role_flags": [
+        "ECH_SCALE_ROLES=1",
+        "ECH_SCALE_REDEPLOY=Some(\"1\")",
+        "ECH_SCALE_ROLES=1",
+        "ECH_SCALE_REDEPLOY=Some(\"1\")"
+      ],
+      "map_sha256": "7809AA2E5873BD0432475B4ADD175408D37ADEEC7EFEEEFD61242AACE0883F12",
+      "co_resident_games": 0,
+      "peak_sampled_MiB": 815.4,
+      "phases": {
+        "strategic": {
+          "samples": 149,
+          "faces_max": 26,
+          "live_entities_max": 5761,
+          "views": {
+            "Auto - Regional": 150
+          },
+          "frame_ms": {
+            "p50": 3.7001,
+            "p95": 4.5346,
+            "p99": 7.0903,
+            "max": 8.8407
+          },
+          "fps": 260.195,
+          "tick_ms": {
+            "p50": 0.0071,
+            "p95": 0.0142,
+            "p99": 1.5336,
+            "max": 1.5336
+          },
+          "rss_MiB": 769.3,
+          "private_MiB": 1134.1,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 0,
+          "image_clone_bytes": 0,
+          "ticks": 60,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 0,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "operational": {
+          "samples": 149,
+          "faces_max": 61,
+          "live_entities_max": 6081,
+          "views": {
+            "Auto - Division": 150
+          },
+          "frame_ms": {
+            "p50": 3.817,
+            "p95": 4.9047,
+            "p99": 6.7125,
+            "max": 8.4411
+          },
+          "fps": 251.015,
+          "tick_ms": {
+            "p50": 0.0066,
+            "p95": 0.0138,
+            "p99": 0.0228,
+            "max": 0.0228
+          },
+          "rss_MiB": 774.6,
+          "private_MiB": 1140.2,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 8,
+          "image_clone_bytes": 1585152,
+          "ticks": 60,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 81,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "tactical": {
+          "samples": 149,
+          "faces_max": 88,
+          "live_entities_max": 6386,
+          "views": {
+            "Auto - Tactical": 150
+          },
+          "frame_ms": {
+            "p50": 3.735,
+            "p95": 4.6819,
+            "p99": 6.8977,
+            "max": 25.9319
+          },
+          "fps": 248.067,
+          "tick_ms": {
+            "p50": 0.0065,
+            "p95": 0.0122,
+            "p99": 0.014,
+            "max": 0.014
+          },
+          "rss_MiB": 778.5,
+          "private_MiB": 1143.7,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 35,
+          "image_clone_bytes": 4694784,
+          "ticks": 60,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 64,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "crowded": {
+          "samples": 149,
+          "faces_max": 567,
+          "live_entities_max": 6081,
+          "views": {
+            "Tactical": 150
+          },
+          "frame_ms": {
+            "p50": 3.7577,
+            "p95": 4.4951,
+            "p99": 5.3505,
+            "max": 26.5807
+          },
+          "fps": 252.084,
+          "tick_ms": {
+            "p50": 0.0068,
+            "p95": 0.0124,
+            "p99": 0.0197,
+            "max": 0.0197
+          },
+          "rss_MiB": 785.1,
+          "private_MiB": 1149.7,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 1,
+          "image_clone_bytes": 0,
+          "ticks": 60,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 0,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "selection": {
+          "samples": 47,
+          "faces_max": 90,
+          "live_entities_max": 6128,
+          "views": {
+            "Auto - Tactical": 48
+          },
+          "frame_ms": {
+            "p50": 5.4214,
+            "p95": 7.3178,
+            "p99": 16.0427,
+            "max": 16.0427
+          },
+          "fps": 181.12,
+          "tick_ms": {},
+          "rss_MiB": 795.1,
+          "private_MiB": 1159.8,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 12,
+          "image_clone_bytes": 1546496,
+          "ticks": 0,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 0,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "wheel": {
+          "samples": 71,
+          "faces_max": 142,
+          "live_entities_max": 7063,
+          "views": {
+            "Auto - Tactical": 22,
+            "Auto - Regiment": 11,
+            "Auto - Division": 13,
+            "Auto - Corps": 15,
+            "Auto - Regional": 11
+          },
+          "frame_ms": {
+            "p50": 5.7379,
+            "p95": 8.4074,
+            "p99": 13.5287,
+            "max": 13.5287
+          },
+          "fps": 163.347,
+          "tick_ms": {},
+          "rss_MiB": 805.8,
+          "private_MiB": 1169.6,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 77,
+          "image_clone_bytes": 13872128,
+          "ticks": 0,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 187,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "dense": {
+          "samples": 51,
+          "faces_max": 29,
+          "live_entities_max": 6969,
+          "views": {
+            "Auto - Tactical": 52
+          },
+          "frame_ms": {
+            "p50": 4.005,
+            "p95": 5.1697,
+            "p99": 8.1397,
+            "max": 8.1397
+          },
+          "fps": 237.493,
+          "tick_ms": {},
+          "rss_MiB": 813.3,
+          "private_MiB": 1176.7,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 12,
+          "image_clone_bytes": 1523712,
+          "ticks": 0,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 0,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "combat": {
+          "samples": 63,
+          "faces_max": 29,
+          "live_entities_max": 6375,
+          "views": {
+            "Auto - Tactical": 64
+          },
+          "frame_ms": {
+            "p50": 4.5532,
+            "p95": 8.1399,
+            "p99": 9.3107,
+            "max": 9.3107
+          },
+          "fps": 187.9,
+          "tick_ms": {
+            "p50": 0.0093,
+            "p95": 0.4967,
+            "p99": 0.6076,
+            "max": 0.6076
+          },
+          "rss_MiB": 815.4,
+          "private_MiB": 1179.6,
+          "micro_visits": 7680,
+          "macro_visits": 394,
+          "image_writes": 149,
+          "image_clone_bytes": 7237632,
+          "ticks": 64,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 0,
+          "moving_peak": 0,
+          "battles_peak": 5,
+          "active_movement_frames": 0,
+          "active_battle_frames": 64
+        },
+        "movement.active": {
+          "samples": 18,
+          "faces_max": 103,
+          "live_entities_max": 7064,
+          "views": {
+            "Auto - Regiment": 18
+          },
+          "frame_ms": {
+            "p50": 8.6175,
+            "p95": 24.1429,
+            "p99": 24.1429,
+            "max": 24.1429
+          },
+          "fps": 93.444,
+          "tick_ms": {
+            "p50": 0.676,
+            "p95": 1.7947,
+            "p99": 1.7947,
+            "max": 1.7947
+          },
+          "rss_MiB": 810.5,
+          "private_MiB": 1174.0,
+          "micro_visits": 9503,
+          "macro_visits": 6830,
+          "image_writes": 12,
+          "image_clone_bytes": 2377728,
+          "ticks": 18,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 0,
+          "moving_peak": 965,
+          "battles_peak": 0,
+          "active_movement_frames": 17,
+          "active_battle_frames": 0
+        }
+      }
+    },
+    "5000": {
+      "units": 5000,
+      "side": "branch",
+      "repeat": 1,
+      "executable_sha256": "126CD2073506AD613436499E79E7C9E8D5371F68615F2866B077A466AB18015A",
+      "authority": [
+        "c4e12e93c76e2ee4b4e1dae6c0013fb7d125fe65f05e1c59b845808847b74d9e",
+        "83e7505a44202dfa0b12774066974088d41733e53a826edf309986a2166bf457"
+      ],
+      "movement_admission_ms": 100.1783,
+      "stack_check_and_attack_admission_ms": 0.1932,
+      "four_unit_stacks": 1200,
+      "ticks": 368,
+      "started_unix_ms": 1798161032102,
+      "capture": "mix-5000",
+      "role_flags": [
+        "ECH_SCALE_ROLES=1",
+        "ECH_SCALE_REDEPLOY=Some(\"1\")",
+        "ECH_SCALE_ROLES=1",
+        "ECH_SCALE_REDEPLOY=Some(\"1\")"
+      ],
+      "map_sha256": "7809AA2E5873BD0432475B4ADD175408D37ADEEC7EFEEEFD61242AACE0883F12",
+      "co_resident_games": 0,
+      "peak_sampled_MiB": 897.6,
+      "phases": {
+        "strategic": {
+          "samples": 149,
+          "faces_max": 67,
+          "live_entities_max": 14381,
+          "views": {
+            "Auto - Regional": 150
+          },
+          "frame_ms": {
+            "p50": 4.3683,
+            "p95": 5.4561,
+            "p99": 8.5987,
+            "max": 12.2765
+          },
+          "fps": 220.355,
+          "tick_ms": {
+            "p50": 0.0093,
+            "p95": 0.0147,
+            "p99": 7.4113,
+            "max": 7.4113
+          },
+          "rss_MiB": 820.0,
+          "private_MiB": 1194.0,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 0,
+          "image_clone_bytes": 0,
+          "ticks": 60,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 0,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "operational": {
+          "samples": 149,
+          "faces_max": 276,
+          "live_entities_max": 15996,
+          "views": {
+            "Auto - Division": 150
+          },
+          "frame_ms": {
+            "p50": 5.3625,
+            "p95": 8.6015,
+            "p99": 16.5435,
+            "max": 16.635
+          },
+          "fps": 164.776,
+          "tick_ms": {
+            "p50": 0.009,
+            "p95": 0.0137,
+            "p99": 0.0156,
+            "max": 0.0156
+          },
+          "rss_MiB": 828.8,
+          "private_MiB": 1203.4,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 13,
+          "image_clone_bytes": 2575872,
+          "ticks": 60,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 381,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "tactical": {
+          "samples": 149,
+          "faces_max": 213,
+          "live_entities_max": 16591,
+          "views": {
+            "Auto - Tactical": 150
+          },
+          "frame_ms": {
+            "p50": 5.2359,
+            "p95": 8.3861,
+            "p99": 9.9162,
+            "max": 29.1477
+          },
+          "fps": 174.23,
+          "tick_ms": {
+            "p50": 0.0105,
+            "p95": 0.0251,
+            "p99": 0.0386,
+            "max": 0.0386
+          },
+          "rss_MiB": 835.2,
+          "private_MiB": 1210.2,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 29,
+          "image_clone_bytes": 3887360,
+          "ticks": 60,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 144,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "crowded": {
+          "samples": 149,
+          "faces_max": 2834,
+          "live_entities_max": 15181,
+          "views": {
+            "Tactical": 150
+          },
+          "frame_ms": {
+            "p50": 5.1901,
+            "p95": 6.5817,
+            "p99": 8.6209,
+            "max": 27.1792
+          },
+          "fps": 182.046,
+          "tick_ms": {
+            "p50": 0.0104,
+            "p95": 0.0168,
+            "p99": 0.0211,
+            "max": 0.0211
+          },
+          "rss_MiB": 845.2,
+          "private_MiB": 1220.8,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 1,
+          "image_clone_bytes": 0,
+          "ticks": 60,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 0,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "selection": {
+          "samples": 47,
+          "faces_max": 216,
+          "live_entities_max": 15228,
+          "views": {
+            "Auto - Tactical": 48
+          },
+          "frame_ms": {
+            "p50": 6.2655,
+            "p95": 6.9381,
+            "p99": 15.3041,
+            "max": 15.3041
+          },
+          "fps": 160.022,
+          "tick_ms": {},
+          "rss_MiB": 853.7,
+          "private_MiB": 1229.2,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 0,
+          "image_clone_bytes": 0,
+          "ticks": 0,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 0,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "wheel": {
+          "samples": 71,
+          "faces_max": 660,
+          "live_entities_max": 18638,
+          "views": {
+            "Auto - Tactical": 21,
+            "Auto - Regiment": 9,
+            "Auto - Division": 14,
+            "Auto - Corps": 14,
+            "Auto - Regional": 14
+          },
+          "frame_ms": {
+            "p50": 10.6549,
+            "p95": 18.7449,
+            "p99": 20.7103,
+            "max": 20.7103
+          },
+          "fps": 87.892,
+          "tick_ms": {},
+          "rss_MiB": 879.9,
+          "private_MiB": 1254.7,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 59,
+          "image_clone_bytes": 10658560,
+          "ticks": 0,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 682,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "dense": {
+          "samples": 51,
+          "faces_max": 81,
+          "live_entities_max": 16914,
+          "views": {
+            "Auto - Tactical": 52
+          },
+          "frame_ms": {
+            "p50": 5.1215,
+            "p95": 7.4123,
+            "p99": 12.6456,
+            "max": 12.6456
+          },
+          "fps": 180.595,
+          "tick_ms": {},
+          "rss_MiB": 892.6,
+          "private_MiB": 1267.6,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 16,
+          "image_clone_bytes": 2031616,
+          "ticks": 0,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 0,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "combat": {
+          "samples": 63,
+          "faces_max": 81,
+          "live_entities_max": 15415,
+          "views": {
+            "Auto - Tactical": 64
+          },
+          "frame_ms": {
+            "p50": 6.3812,
+            "p95": 24.1098,
+            "p99": 25.5274,
+            "max": 25.5274
+          },
+          "fps": 96.077,
+          "tick_ms": {
+            "p50": 0.0158,
+            "p95": 2.7481,
+            "p99": 3.1308,
+            "max": 3.1308
+          },
+          "rss_MiB": 894.7,
+          "private_MiB": 1269.9,
+          "micro_visits": 38364,
+          "macro_visits": 3447,
+          "image_writes": 244,
+          "image_clone_bytes": 14348288,
+          "ticks": 64,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 0,
+          "moving_peak": 0,
+          "battles_peak": 25,
+          "active_movement_frames": 0,
+          "active_battle_frames": 64
+        },
+        "movement.active": {
+          "samples": 18,
+          "faces_max": 264,
+          "live_entities_max": 18639,
+          "views": {
+            "Auto - Division": 18
+          },
+          "frame_ms": {
+            "p50": 26.1529,
+            "p95": 43.3497,
+            "p99": 43.3497,
+            "max": 43.3497
+          },
+          "fps": 37.116,
+          "tick_ms": {
+            "p50": 3.5173,
+            "p95": 9.4118,
+            "p99": 9.4118,
+            "max": 9.4118
+          },
+          "rss_MiB": 888.7,
+          "private_MiB": 1263.8,
+          "micro_visits": 47514,
+          "macro_visits": 35150,
+          "image_writes": 6,
+          "image_clone_bytes": 1140480,
+          "ticks": 18,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 3,
+          "moving_peak": 4825,
+          "battles_peak": 0,
+          "active_movement_frames": 17,
+          "active_battle_frames": 0
+        }
+      }
+    },
+    "10000": {
+      "units": 10000,
+      "side": "branch",
+      "repeat": 1,
+      "executable_sha256": "126CD2073506AD613436499E79E7C9E8D5371F68615F2866B077A466AB18015A",
+      "authority": [
+        "ce377f0f94e65cf1075edbcf767a7dd357fb5d2a67eb4b7082597f8fc4fdbf59",
+        "3e834a832b127ee7a55a3b99e2a959022ad0e835e5fc22eca407a133a0f4db1d"
+      ],
+      "movement_admission_ms": 202.9819,
+      "stack_check_and_attack_admission_ms": 0.3762,
+      "four_unit_stacks": 2400,
+      "ticks": 368,
+      "started_unix_ms": 1798161044631,
+      "capture": "mix-10000",
+      "role_flags": [
+        "ECH_SCALE_ROLES=1",
+        "ECH_SCALE_REDEPLOY=Some(\"1\")",
+        "ECH_SCALE_ROLES=1",
+        "ECH_SCALE_REDEPLOY=Some(\"1\")"
+      ],
+      "map_sha256": "7809AA2E5873BD0432475B4ADD175408D37ADEEC7EFEEEFD61242AACE0883F12",
+      "co_resident_games": 0,
+      "peak_sampled_MiB": 991.1,
+      "phases": {
+        "strategic": {
+          "samples": 149,
+          "faces_max": 117,
+          "live_entities_max": 24951,
+          "views": {
+            "Auto - Regional": 150
+          },
+          "frame_ms": {
+            "p50": 5.4264,
+            "p95": 7.0562,
+            "p99": 9.4898,
+            "max": 22.2927
+          },
+          "fps": 177.167,
+          "tick_ms": {
+            "p50": 0.0098,
+            "p95": 0.0178,
+            "p99": 16.0601,
+            "max": 16.0601
+          },
+          "rss_MiB": 863.1,
+          "private_MiB": 1243.8,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 0,
+          "image_clone_bytes": 0,
+          "ticks": 60,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 0,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "operational": {
+          "samples": 149,
+          "faces_max": 298,
+          "live_entities_max": 27211,
+          "views": {
+            "Auto - Division": 150
+          },
+          "frame_ms": {
+            "p50": 6.4651,
+            "p95": 10.3272,
+            "p99": 18.7378,
+            "max": 26.9658
+          },
+          "fps": 135.364,
+          "tick_ms": {
+            "p50": 0.0092,
+            "p95": 0.0141,
+            "p99": 0.0146,
+            "max": 0.0146
+          },
+          "rss_MiB": 874.5,
+          "private_MiB": 1255.2,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 14,
+          "image_clone_bytes": 2774016,
+          "ticks": 60,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 524,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "tactical": {
+          "samples": 149,
+          "faces_max": 215,
+          "live_entities_max": 27781,
+          "views": {
+            "Auto - Tactical": 150
+          },
+          "frame_ms": {
+            "p50": 5.1142,
+            "p95": 8.1012,
+            "p99": 11.184,
+            "max": 30.5627
+          },
+          "fps": 171.787,
+          "tick_ms": {
+            "p50": 0.0073,
+            "p95": 0.0122,
+            "p99": 0.0139,
+            "max": 0.0139
+          },
+          "rss_MiB": 881.2,
+          "private_MiB": 1260.9,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 34,
+          "image_clone_bytes": 4545024,
+          "ticks": 60,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 144,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "crowded": {
+          "samples": 149,
+          "faces_max": 5668,
+          "live_entities_max": 25751,
+          "views": {
+            "Tactical": 150
+          },
+          "frame_ms": {
+            "p50": 6.9425,
+            "p95": 10.0658,
+            "p99": 13.6656,
+            "max": 28.4388
+          },
+          "fps": 135.536,
+          "tick_ms": {
+            "p50": 0.0132,
+            "p95": 0.0221,
+            "p99": 0.0311,
+            "max": 0.0311
+          },
+          "rss_MiB": 898.8,
+          "private_MiB": 1282.0,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 1,
+          "image_clone_bytes": 0,
+          "ticks": 60,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 0,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "selection": {
+          "samples": 47,
+          "faces_max": 218,
+          "live_entities_max": 25798,
+          "views": {
+            "Auto - Tactical": 48
+          },
+          "frame_ms": {
+            "p50": 6.948,
+            "p95": 9.3942,
+            "p99": 15.5208,
+            "max": 15.5208
+          },
+          "fps": 140.725,
+          "tick_ms": {},
+          "rss_MiB": 906.2,
+          "private_MiB": 1289.7,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 0,
+          "image_clone_bytes": 0,
+          "ticks": 0,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 0,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "wheel": {
+          "samples": 71,
+          "faces_max": 1279,
+          "live_entities_max": 33048,
+          "views": {
+            "Auto - Tactical": 21,
+            "Auto - Regiment": 9,
+            "Auto - Division": 14,
+            "Auto - Corps": 14,
+            "Auto - Regional": 14
+          },
+          "frame_ms": {
+            "p50": 14.0409,
+            "p95": 31.9838,
+            "p99": 34.4371,
+            "max": 34.4371
+          },
+          "fps": 59.558,
+          "tick_ms": {},
+          "rss_MiB": 957.9,
+          "private_MiB": 1349.6,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 68,
+          "image_clone_bytes": 11806976,
+          "ticks": 0,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 1450,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "dense": {
+          "samples": 51,
+          "faces_max": 79,
+          "live_entities_max": 28849,
+          "views": {
+            "Auto - Tactical": 52
+          },
+          "frame_ms": {
+            "p50": 5.7828,
+            "p95": 10.9252,
+            "p99": 16.1782,
+            "max": 16.1782
+          },
+          "fps": 152.272,
+          "tick_ms": {},
+          "rss_MiB": 980.6,
+          "private_MiB": 1373.4,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 17,
+          "image_clone_bytes": 2158592,
+          "ticks": 0,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 0,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "combat": {
+          "samples": 63,
+          "faces_max": 79,
+          "live_entities_max": 26650,
+          "views": {
+            "Auto - Tactical": 64
+          },
+          "frame_ms": {
+            "p50": 7.1539,
+            "p95": 39.7903,
+            "p99": 41.9603,
+            "max": 41.9603
+          },
+          "fps": 66.783,
+          "tick_ms": {
+            "p50": 0.0171,
+            "p95": 5.1776,
+            "p99": 6.3495,
+            "max": 6.3495
+          },
+          "rss_MiB": 985.7,
+          "private_MiB": 1379.3,
+          "micro_visits": 76720,
+          "macro_visits": 6892,
+          "image_writes": 217,
+          "image_clone_bytes": 12697600,
+          "ticks": 64,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 0,
+          "moving_peak": 0,
+          "battles_peak": 50,
+          "active_movement_frames": 0,
+          "active_battle_frames": 64
+        },
+        "movement.active": {
+          "samples": 18,
+          "faces_max": 301,
+          "live_entities_max": 33049,
+          "views": {
+            "Auto - Division": 18
+          },
+          "frame_ms": {
+            "p50": 42.3349,
+            "p95": 80.483,
+            "p99": 80.483,
+            "max": 80.483
+          },
+          "fps": 22.139,
+          "tick_ms": {
+            "p50": 5.9157,
+            "p95": 19.3574,
+            "p99": 19.3574,
+            "max": 19.3574
+          },
+          "rss_MiB": 976.4,
+          "private_MiB": 1369.3,
+          "micro_visits": 95033,
+          "macro_visits": 70299,
+          "image_writes": 2,
+          "image_clone_bytes": 396288,
+          "ticks": 18,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 3,
+          "moving_peak": 9650,
+          "battles_peak": 0,
+          "active_movement_frames": 17,
+          "active_battle_frames": 0
+        }
+      }
+    },
+    "20000": {
+      "units": 20000,
+      "side": "branch",
+      "repeat": 1,
+      "executable_sha256": "126CD2073506AD613436499E79E7C9E8D5371F68615F2866B077A466AB18015A",
+      "authority": [
+        "1ced5dce9f507cc3f433fb091fb377c20290556a6be37664c02accb8178a5cf0",
+        "9017d3865656f12fc0372fd333f2b8e749443c02f0c682b90f1f794418cadd43"
+      ],
+      "movement_admission_ms": 403.8615,
+      "stack_check_and_attack_admission_ms": 0.7442,
+      "four_unit_stacks": 4800,
+      "ticks": 368,
+      "started_unix_ms": 1798161004350,
+      "capture": "mix-20000",
+      "role_flags": [
+        "ECH_SCALE_ROLES=1",
+        "ECH_SCALE_REDEPLOY=Some(\"1\")",
+        "ECH_SCALE_ROLES=1",
+        "ECH_SCALE_REDEPLOY=Some(\"1\")"
+      ],
+      "map_sha256": "7809AA2E5873BD0432475B4ADD175408D37ADEEC7EFEEEFD61242AACE0883F12",
+      "co_resident_games": 0,
+      "peak_sampled_MiB": 1122.7,
+      "phases": {
+        "strategic": {
+          "samples": 149,
+          "faces_max": 154,
+          "live_entities_max": 46086,
+          "views": {
+            "Auto - Regional": 150
+          },
+          "frame_ms": {
+            "p50": 6.3176,
+            "p95": 7.9007,
+            "p99": 13.0349,
+            "max": 37.2913
+          },
+          "fps": 147.001,
+          "tick_ms": {
+            "p50": 0.0096,
+            "p95": 0.0167,
+            "p99": 30.0625,
+            "max": 30.0625
+          },
+          "rss_MiB": 946.2,
+          "private_MiB": 1341.6,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 0,
+          "image_clone_bytes": 0,
+          "ticks": 60,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 0,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "operational": {
+          "samples": 149,
+          "faces_max": 296,
+          "live_entities_max": 48366,
+          "views": {
+            "Auto - Division": 150
+          },
+          "frame_ms": {
+            "p50": 6.9638,
+            "p95": 10.9818,
+            "p99": 18.4908,
+            "max": 25.5621
+          },
+          "fps": 126.312,
+          "tick_ms": {
+            "p50": 0.0098,
+            "p95": 0.014,
+            "p99": 0.0173,
+            "max": 0.0173
+          },
+          "rss_MiB": 958.4,
+          "private_MiB": 1354.7,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 14,
+          "image_clone_bytes": 2774016,
+          "ticks": 60,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 531,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "tactical": {
+          "samples": 149,
+          "faces_max": 215,
+          "live_entities_max": 48931,
+          "views": {
+            "Auto - Tactical": 150
+          },
+          "frame_ms": {
+            "p50": 5.6342,
+            "p95": 9.1485,
+            "p99": 11.6363,
+            "max": 31.2505
+          },
+          "fps": 155.382,
+          "tick_ms": {
+            "p50": 0.0092,
+            "p95": 0.0145,
+            "p99": 0.0151,
+            "max": 0.0151
+          },
+          "rss_MiB": 965.0,
+          "private_MiB": 1360.6,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 35,
+          "image_clone_bytes": 4672000,
+          "ticks": 60,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 144,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "crowded": {
+          "samples": 149,
+          "faces_max": 8494,
+          "live_entities_max": 46886,
+          "views": {
+            "Tactical": 150
+          },
+          "frame_ms": {
+            "p50": 7.7248,
+            "p95": 11.4448,
+            "p99": 21.7293,
+            "max": 31.4709
+          },
+          "fps": 115.739,
+          "tick_ms": {
+            "p50": 0.0119,
+            "p95": 0.0142,
+            "p99": 0.0151,
+            "max": 0.0151
+          },
+          "rss_MiB": 990.2,
+          "private_MiB": 1388.3,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 1,
+          "image_clone_bytes": 0,
+          "ticks": 60,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 0,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "selection": {
+          "samples": 47,
+          "faces_max": 218,
+          "live_entities_max": 46933,
+          "views": {
+            "Auto - Tactical": 48
+          },
+          "frame_ms": {
+            "p50": 8.406,
+            "p95": 10.2537,
+            "p99": 16.7518,
+            "max": 16.7518
+          },
+          "fps": 115.621,
+          "tick_ms": {},
+          "rss_MiB": 999.1,
+          "private_MiB": 1397.4,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 0,
+          "image_clone_bytes": 0,
+          "ticks": 0,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 0,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "wheel": {
+          "samples": 71,
+          "faces_max": 1541,
+          "live_entities_max": 57978,
+          "views": {
+            "Auto - Tactical": 21,
+            "Auto - Regiment": 9,
+            "Auto - Division": 14,
+            "Auto - Corps": 14,
+            "Auto - Regional": 14
+          },
+          "frame_ms": {
+            "p50": 16.7248,
+            "p95": 39.8542,
+            "p99": 51.3009,
+            "max": 51.3009
+          },
+          "fps": 49.73,
+          "tick_ms": {},
+          "rss_MiB": 1065.6,
+          "private_MiB": 1473.2,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 64,
+          "image_clone_bytes": 11085568,
+          "ticks": 0,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 2468,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "dense": {
+          "samples": 51,
+          "faces_max": 79,
+          "live_entities_max": 50264,
+          "views": {
+            "Auto - Tactical": 52
+          },
+          "frame_ms": {
+            "p50": 7.3764,
+            "p95": 11.0934,
+            "p99": 16.3669,
+            "max": 16.3669
+          },
+          "fps": 125.519,
+          "tick_ms": {},
+          "rss_MiB": 1101.6,
+          "private_MiB": 1511.3,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 18,
+          "image_clone_bytes": 2285568,
+          "ticks": 0,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 0,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "combat": {
+          "samples": 63,
+          "faces_max": 79,
+          "live_entities_max": 48155,
+          "views": {
+            "Auto - Tactical": 64
+          },
+          "frame_ms": {
+            "p50": 8.7563,
+            "p95": 76.6144,
+            "p99": 84.9677,
+            "max": 84.9677
+          },
+          "fps": 39.688,
+          "tick_ms": {
+            "p50": 0.0251,
+            "p95": 10.3489,
+            "p99": 12.9628,
+            "max": 12.9628
+          },
+          "rss_MiB": 1105.4,
+          "private_MiB": 1515.5,
+          "micro_visits": 153436,
+          "macro_visits": 13784,
+          "image_writes": 226,
+          "image_clone_bytes": 13586432,
+          "ticks": 64,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 0,
+          "moving_peak": 0,
+          "battles_peak": 100,
+          "active_movement_frames": 0,
+          "active_battle_frames": 64
+        },
+        "movement.active": {
+          "samples": 18,
+          "faces_max": 304,
+          "live_entities_max": 55734,
+          "views": {
+            "Auto - Division": 18
+          },
+          "frame_ms": {
+            "p50": 75.7454,
+            "p95": 152.6746,
+            "p99": 152.6746,
+            "max": 152.6746
+          },
+          "fps": 12.273,
+          "tick_ms": {
+            "p50": 12.6757,
+            "p95": 38.8694,
+            "p99": 38.8694,
+            "max": 38.8694
+          },
+          "rss_MiB": 1098.3,
+          "private_MiB": 1508.0,
+          "micro_visits": 190064,
+          "macro_visits": 140600,
+          "image_writes": 1,
+          "image_clone_bytes": 198144,
+          "ticks": 18,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 1,
+          "moving_peak": 19300,
+          "battles_peak": 0,
+          "active_movement_frames": 17,
+          "active_battle_frames": 0
+        }
+      }
+    }
+  },
+  "guns": {
+    "1000": {
+      "units": 1000,
+      "side": "branch",
+      "repeat": 1,
+      "executable_sha256": "126CD2073506AD613436499E79E7C9E8D5371F68615F2866B077A466AB18015A",
+      "authority": [
+        "16f6818e92c4f20759370b735a5e01cbeb56fd42a4ae16694588d4bdcbe4aebc",
+        "1d43121fef956b9f0adda6c28d06c6f0cf1fe8b09c3d215e62e088e3b97a8719"
+      ],
+      "movement_admission_ms": 25.7463,
+      "stack_check_and_attack_admission_ms": 0.0731,
+      "four_unit_stacks": 240,
+      "ticks": 368,
+      "started_unix_ms": 1798160948645,
+      "capture": "guns-1000",
+      "role_flags": [
+        "ECH_SCALE_ARTILLERY=1",
+        "ECH_SCALE_REDEPLOY=Some(\"1\")",
+        "artillery_class_counts={LightArtillery: 25, MediumArtillery: 25, HeavyArtillery: 25, SuperHeavyArtillery: 25}",
+        "artillery_battalions=100",
+        "operational_guns=1200",
+        "artillery_ammunition=1650",
+        "artillery_pulses=0",
+        "artillery_work=ArtilleryWork { queries: 0, candidates: 0, contributions: 0, range_rebuilds: 100 }",
+        "ECH_SCALE_ARTILLERY=1",
+        "ECH_SCALE_REDEPLOY=Some(\"1\")",
+        "artillery_class_counts={LightArtillery: 25, MediumArtillery: 25, HeavyArtillery: 25, SuperHeavyArtillery: 25}",
+        "artillery_battalions=100",
+        "operational_guns=1200",
+        "artillery_ammunition=1470",
+        "artillery_pulses=70",
+        "artillery_work=ArtilleryWork { queries: 80, candidates: 608, contributions: 70, range_rebuilds: 190 }"
+      ],
+      "map_sha256": "7809AA2E5873BD0432475B4ADD175408D37ADEEC7EFEEEFD61242AACE0883F12",
+      "co_resident_games": 0,
+      "peak_sampled_MiB": 816.7,
+      "phases": {
+        "strategic": {
+          "samples": 149,
+          "faces_max": 26,
+          "live_entities_max": 5761,
+          "views": {
+            "Auto - Regional": 150
+          },
+          "frame_ms": {
+            "p50": 3.6791,
+            "p95": 4.4906,
+            "p99": 6.0035,
+            "max": 6.6051
+          },
+          "fps": 263.645,
+          "tick_ms": {
+            "p50": 0.0071,
+            "p95": 0.0142,
+            "p99": 1.4926,
+            "max": 1.4926
+          },
+          "rss_MiB": 770.8,
+          "private_MiB": 1134.3,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 0,
+          "image_clone_bytes": 0,
+          "ticks": 60,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 0,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "operational": {
+          "samples": 149,
+          "faces_max": 61,
+          "live_entities_max": 6081,
+          "views": {
+            "Auto - Division": 150
+          },
+          "frame_ms": {
+            "p50": 3.8754,
+            "p95": 4.9519,
+            "p99": 5.9388,
+            "max": 7.2976
+          },
+          "fps": 246.004,
+          "tick_ms": {
+            "p50": 0.0066,
+            "p95": 0.0136,
+            "p99": 0.0201,
+            "max": 0.0201
+          },
+          "rss_MiB": 775.7,
+          "private_MiB": 1140.1,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 8,
+          "image_clone_bytes": 1585152,
+          "ticks": 60,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 81,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "tactical": {
+          "samples": 149,
+          "faces_max": 88,
+          "live_entities_max": 6386,
+          "views": {
+            "Auto - Tactical": 150
+          },
+          "frame_ms": {
+            "p50": 3.8131,
+            "p95": 4.8717,
+            "p99": 7.3321,
+            "max": 27.35
+          },
+          "fps": 240.547,
+          "tick_ms": {
+            "p50": 0.0075,
+            "p95": 0.0134,
+            "p99": 0.0174,
+            "max": 0.0174
+          },
+          "rss_MiB": 780.8,
+          "private_MiB": 1144.6,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 83,
+          "image_clone_bytes": 10789632,
+          "ticks": 60,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 64,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "crowded": {
+          "samples": 149,
+          "faces_max": 567,
+          "live_entities_max": 6081,
+          "views": {
+            "Tactical": 150
+          },
+          "frame_ms": {
+            "p50": 3.8058,
+            "p95": 4.5365,
+            "p99": 6.7186,
+            "max": 34.3683
+          },
+          "fps": 243.378,
+          "tick_ms": {
+            "p50": 0.007,
+            "p95": 0.0147,
+            "p99": 0.0188,
+            "max": 0.0188
+          },
+          "rss_MiB": 787.6,
+          "private_MiB": 1150.7,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 2,
+          "image_clone_bytes": 0,
+          "ticks": 60,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 0,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "selection": {
+          "samples": 47,
+          "faces_max": 90,
+          "live_entities_max": 6129,
+          "views": {
+            "Auto - Tactical": 48
+          },
+          "frame_ms": {
+            "p50": 5.232,
+            "p95": 8.2588,
+            "p99": 14.5698,
+            "max": 14.5698
+          },
+          "fps": 179.858,
+          "tick_ms": {},
+          "rss_MiB": 802.2,
+          "private_MiB": 1165.6,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 15,
+          "image_clone_bytes": 1927424,
+          "ticks": 0,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 0,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "wheel": {
+          "samples": 71,
+          "faces_max": 142,
+          "live_entities_max": 7064,
+          "views": {
+            "Auto - Tactical": 22,
+            "Auto - Regiment": 11,
+            "Auto - Division": 13,
+            "Auto - Corps": 15,
+            "Auto - Regional": 11
+          },
+          "frame_ms": {
+            "p50": 5.7831,
+            "p95": 7.8527,
+            "p99": 18.5539,
+            "max": 18.5539
+          },
+          "fps": 163.23,
+          "tick_ms": {},
+          "rss_MiB": 808.3,
+          "private_MiB": 1170.6,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 65,
+          "image_clone_bytes": 11280896,
+          "ticks": 0,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 187,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "dense": {
+          "samples": 51,
+          "faces_max": 29,
+          "live_entities_max": 6970,
+          "views": {
+            "Auto - Tactical": 52
+          },
+          "frame_ms": {
+            "p50": 4.2477,
+            "p95": 4.9118,
+            "p99": 7.5095,
+            "max": 7.5095
+          },
+          "fps": 229.245,
+          "tick_ms": {},
+          "rss_MiB": 813.4,
+          "private_MiB": 1175.4,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 7,
+          "image_clone_bytes": 888832,
+          "ticks": 0,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 0,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "combat": {
+          "samples": 63,
+          "faces_max": 29,
+          "live_entities_max": 6376,
+          "views": {
+            "Auto - Tactical": 64
+          },
+          "frame_ms": {
+            "p50": 4.5999,
+            "p95": 8.0489,
+            "p99": 9.0828,
+            "max": 9.0828
+          },
+          "fps": 185.741,
+          "tick_ms": {
+            "p50": 0.0105,
+            "p95": 0.5616,
+            "p99": 0.5945,
+            "max": 0.5945
+          },
+          "rss_MiB": 816.1,
+          "private_MiB": 1179.2,
+          "micro_visits": 7790,
+          "macro_visits": 0,
+          "image_writes": 94,
+          "image_clone_bytes": 9904128,
+          "ticks": 64,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 0,
+          "moving_peak": 0,
+          "battles_peak": 5,
+          "active_movement_frames": 0,
+          "active_battle_frames": 64
+        },
+        "movement.active": {
+          "samples": 36,
+          "faces_max": 103,
+          "live_entities_max": 7065,
+          "views": {
+            "Auto - Regiment": 36
+          },
+          "frame_ms": {
+            "p50": 6.9268,
+            "p95": 15.3023,
+            "p99": 17.3603,
+            "max": 17.3603
+          },
+          "fps": 121.465,
+          "tick_ms": {
+            "p50": 0.4015,
+            "p95": 1.8333,
+            "p99": 2.2893,
+            "max": 2.2893
+          },
+          "rss_MiB": 812.3,
+          "private_MiB": 1174.4,
+          "micro_visits": 11888,
+          "macro_visits": 7618,
+          "image_writes": 8,
+          "image_clone_bytes": 1585152,
+          "ticks": 36,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 5,
+          "moving_peak": 965,
+          "battles_peak": 0,
+          "active_movement_frames": 35,
+          "active_battle_frames": 0
+        }
+      }
+    },
+    "5000": {
+      "units": 5000,
+      "side": "branch",
+      "repeat": 1,
+      "executable_sha256": "126CD2073506AD613436499E79E7C9E8D5371F68615F2866B077A466AB18015A",
+      "authority": [
+        "12cf5639427d9b07d457b84f9220e1b4aa29e9677e37664997e03fcfbf750b0f",
+        "a224cf0d2ec016cb0808b1a62a6b3a331b287bc03baa6b9e17a921b1a7af2d8e"
+      ],
+      "movement_admission_ms": 102.894,
+      "stack_check_and_attack_admission_ms": 0.2038,
+      "four_unit_stacks": 1200,
+      "ticks": 368,
+      "started_unix_ms": 1798160958891,
+      "capture": "guns-5000",
+      "role_flags": [
+        "ECH_SCALE_ARTILLERY=1",
+        "ECH_SCALE_REDEPLOY=Some(\"1\")",
+        "artillery_class_counts={LightArtillery: 125, MediumArtillery: 125, HeavyArtillery: 125, SuperHeavyArtillery: 125}",
+        "artillery_battalions=500",
+        "operational_guns=6000",
+        "artillery_ammunition=8250",
+        "artillery_pulses=0",
+        "artillery_work=ArtilleryWork { queries: 0, candidates: 0, contributions: 0, range_rebuilds: 500 }",
+        "ECH_SCALE_ARTILLERY=1",
+        "ECH_SCALE_REDEPLOY=Some(\"1\")",
+        "artillery_class_counts={LightArtillery: 125, MediumArtillery: 125, HeavyArtillery: 125, SuperHeavyArtillery: 125}",
+        "artillery_battalions=500",
+        "operational_guns=6000",
+        "artillery_ammunition=7350",
+        "artillery_pulses=350",
+        "artillery_work=ArtilleryWork { queries: 400, candidates: 4448, contributions: 350, range_rebuilds: 950 }"
+      ],
+      "map_sha256": "7809AA2E5873BD0432475B4ADD175408D37ADEEC7EFEEEFD61242AACE0883F12",
+      "co_resident_games": 0,
+      "peak_sampled_MiB": 898.4,
+      "phases": {
+        "strategic": {
+          "samples": 149,
+          "faces_max": 67,
+          "live_entities_max": 14381,
+          "views": {
+            "Auto - Regional": 150
+          },
+          "frame_ms": {
+            "p50": 4.2603,
+            "p95": 5.2018,
+            "p99": 7.5612,
+            "max": 11.8744
+          },
+          "fps": 225.485,
+          "tick_ms": {
+            "p50": 0.0082,
+            "p95": 0.0135,
+            "p99": 7.3716,
+            "max": 7.3716
+          },
+          "rss_MiB": 822.1,
+          "private_MiB": 1195.9,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 0,
+          "image_clone_bytes": 0,
+          "ticks": 60,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 0,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "operational": {
+          "samples": 149,
+          "faces_max": 276,
+          "live_entities_max": 15996,
+          "views": {
+            "Auto - Division": 150
+          },
+          "frame_ms": {
+            "p50": 5.2108,
+            "p95": 8.2311,
+            "p99": 13.6917,
+            "max": 19.6278
+          },
+          "fps": 170.232,
+          "tick_ms": {
+            "p50": 0.0092,
+            "p95": 0.0139,
+            "p99": 0.0185,
+            "max": 0.0185
+          },
+          "rss_MiB": 833.2,
+          "private_MiB": 1208.0,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 18,
+          "image_clone_bytes": 3566592,
+          "ticks": 60,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 381,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "tactical": {
+          "samples": 149,
+          "faces_max": 213,
+          "live_entities_max": 16591,
+          "views": {
+            "Auto - Tactical": 150
+          },
+          "frame_ms": {
+            "p50": 4.6238,
+            "p95": 6.8741,
+            "p99": 10.6974,
+            "max": 33.9818
+          },
+          "fps": 189.59,
+          "tick_ms": {
+            "p50": 0.008,
+            "p95": 0.0142,
+            "p99": 0.0159,
+            "max": 0.0159
+          },
+          "rss_MiB": 840.2,
+          "private_MiB": 1214.2,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 70,
+          "image_clone_bytes": 9093376,
+          "ticks": 60,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 144,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "crowded": {
+          "samples": 149,
+          "faces_max": 2834,
+          "live_entities_max": 15181,
+          "views": {
+            "Tactical": 150
+          },
+          "frame_ms": {
+            "p50": 5.0906,
+            "p95": 6.6977,
+            "p99": 8.5369,
+            "max": 37.7707
+          },
+          "fps": 182.415,
+          "tick_ms": {
+            "p50": 0.0094,
+            "p95": 0.0156,
+            "p99": 0.0227,
+            "max": 0.0227
+          },
+          "rss_MiB": 849.2,
+          "private_MiB": 1223.7,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 1,
+          "image_clone_bytes": 0,
+          "ticks": 60,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 0,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "selection": {
+          "samples": 47,
+          "faces_max": 216,
+          "live_entities_max": 15229,
+          "views": {
+            "Auto - Tactical": 48
+          },
+          "frame_ms": {
+            "p50": 5.9518,
+            "p95": 8.2376,
+            "p99": 14.7018,
+            "max": 14.7018
+          },
+          "fps": 162.326,
+          "tick_ms": {},
+          "rss_MiB": 857.9,
+          "private_MiB": 1232.2,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 0,
+          "image_clone_bytes": 0,
+          "ticks": 0,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 0,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "wheel": {
+          "samples": 71,
+          "faces_max": 660,
+          "live_entities_max": 18639,
+          "views": {
+            "Auto - Tactical": 21,
+            "Auto - Regiment": 9,
+            "Auto - Division": 14,
+            "Auto - Corps": 14,
+            "Auto - Regional": 14
+          },
+          "frame_ms": {
+            "p50": 10.8977,
+            "p95": 19.027,
+            "p99": 22.4811,
+            "max": 22.4811
+          },
+          "fps": 86.808,
+          "tick_ms": {},
+          "rss_MiB": 884.5,
+          "private_MiB": 1258.3,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 83,
+          "image_clone_bytes": 15058176,
+          "ticks": 0,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 682,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "dense": {
+          "samples": 51,
+          "faces_max": 81,
+          "live_entities_max": 16915,
+          "views": {
+            "Auto - Tactical": 52
+          },
+          "frame_ms": {
+            "p50": 4.8004,
+            "p95": 7.1604,
+            "p99": 12.308,
+            "max": 12.308
+          },
+          "fps": 189.101,
+          "tick_ms": {},
+          "rss_MiB": 893.6,
+          "private_MiB": 1268.0,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 7,
+          "image_clone_bytes": 888832,
+          "ticks": 0,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 0,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "combat": {
+          "samples": 63,
+          "faces_max": 81,
+          "live_entities_max": 15416,
+          "views": {
+            "Auto - Tactical": 64
+          },
+          "frame_ms": {
+            "p50": 6.1379,
+            "p95": 22.1055,
+            "p99": 25.877,
+            "max": 25.877
+          },
+          "fps": 100.368,
+          "tick_ms": {
+            "p50": 0.0144,
+            "p95": 2.9466,
+            "p99": 3.2215,
+            "max": 3.2215
+          },
+          "rss_MiB": 895.7,
+          "private_MiB": 1270.7,
+          "micro_visits": 38950,
+          "macro_visits": 0,
+          "image_writes": 126,
+          "image_clone_bytes": 13967360,
+          "ticks": 64,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 0,
+          "moving_peak": 0,
+          "battles_peak": 25,
+          "active_movement_frames": 0,
+          "active_battle_frames": 64
+        },
+        "movement.active": {
+          "samples": 36,
+          "faces_max": 260,
+          "live_entities_max": 18640,
+          "views": {
+            "Auto - Division": 36
+          },
+          "frame_ms": {
+            "p50": 15.9819,
+            "p95": 39.9383,
+            "p99": 48.9342,
+            "max": 48.9342
+          },
+          "fps": 53.124,
+          "tick_ms": {
+            "p50": 2.346,
+            "p95": 8.1778,
+            "p99": 9.9135,
+            "max": 9.9135
+          },
+          "rss_MiB": 892.8,
+          "private_MiB": 1267.1,
+          "micro_visits": 59458,
+          "macro_visits": 38098,
+          "image_writes": 5,
+          "image_clone_bytes": 942336,
+          "ticks": 36,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 4,
+          "moving_peak": 4825,
+          "battles_peak": 0,
+          "active_movement_frames": 35,
+          "active_battle_frames": 0
+        }
+      }
+    },
+    "10000": {
+      "units": 10000,
+      "side": "branch",
+      "repeat": 1,
+      "executable_sha256": "126CD2073506AD613436499E79E7C9E8D5371F68615F2866B077A466AB18015A",
+      "authority": [
+        "c9d938154c6610b3ce34e79b9c2615f27450b6a4047cafa0049f1601e1c3df0f",
+        "da9958f1401241a5219bf735fa7e8f3e5f237dc0262cb7ec84895693e9ae5bb5"
+      ],
+      "movement_admission_ms": 216.1845,
+      "stack_check_and_attack_admission_ms": 0.421,
+      "four_unit_stacks": 2400,
+      "ticks": 368,
+      "started_unix_ms": 1798160971281,
+      "capture": "guns-10000",
+      "role_flags": [
+        "ECH_SCALE_ARTILLERY=1",
+        "ECH_SCALE_REDEPLOY=Some(\"1\")",
+        "artillery_class_counts={LightArtillery: 250, MediumArtillery: 250, HeavyArtillery: 250, SuperHeavyArtillery: 250}",
+        "artillery_battalions=1000",
+        "operational_guns=12000",
+        "artillery_ammunition=16500",
+        "artillery_pulses=0",
+        "artillery_work=ArtilleryWork { queries: 0, candidates: 0, contributions: 0, range_rebuilds: 1000 }",
+        "ECH_SCALE_ARTILLERY=1",
+        "ECH_SCALE_REDEPLOY=Some(\"1\")",
+        "artillery_class_counts={LightArtillery: 250, MediumArtillery: 250, HeavyArtillery: 250, SuperHeavyArtillery: 250}",
+        "artillery_battalions=1000",
+        "operational_guns=12000",
+        "artillery_ammunition=14700",
+        "artillery_pulses=700",
+        "artillery_work=ArtilleryWork { queries: 800, candidates: 9248, contributions: 700, range_rebuilds: 1900 }"
+      ],
+      "map_sha256": "7809AA2E5873BD0432475B4ADD175408D37ADEEC7EFEEEFD61242AACE0883F12",
+      "co_resident_games": 0,
+      "peak_sampled_MiB": 993.2,
+      "phases": {
+        "strategic": {
+          "samples": 149,
+          "faces_max": 117,
+          "live_entities_max": 24951,
+          "views": {
+            "Auto - Regional": 150
+          },
+          "frame_ms": {
+            "p50": 5.3132,
+            "p95": 6.43,
+            "p99": 10.6078,
+            "max": 27.1323
+          },
+          "fps": 177.185,
+          "tick_ms": {
+            "p50": 0.0081,
+            "p95": 0.0153,
+            "p99": 18.1582,
+            "max": 18.1582
+          },
+          "rss_MiB": 869.1,
+          "private_MiB": 1248.7,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 0,
+          "image_clone_bytes": 0,
+          "ticks": 60,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 0,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "operational": {
+          "samples": 149,
+          "faces_max": 298,
+          "live_entities_max": 27211,
+          "views": {
+            "Auto - Division": 150
+          },
+          "frame_ms": {
+            "p50": 6.8824,
+            "p95": 10.3366,
+            "p99": 18.0064,
+            "max": 27.3587
+          },
+          "fps": 131.195,
+          "tick_ms": {
+            "p50": 0.0103,
+            "p95": 0.0153,
+            "p99": 0.0172,
+            "max": 0.0172
+          },
+          "rss_MiB": 882.0,
+          "private_MiB": 1261.9,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 18,
+          "image_clone_bytes": 3566592,
+          "ticks": 60,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 524,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "tactical": {
+          "samples": 149,
+          "faces_max": 215,
+          "live_entities_max": 27781,
+          "views": {
+            "Auto - Tactical": 150
+          },
+          "frame_ms": {
+            "p50": 5.2189,
+            "p95": 7.4988,
+            "p99": 11.1353,
+            "max": 34.9267
+          },
+          "fps": 171.217,
+          "tick_ms": {
+            "p50": 0.0075,
+            "p95": 0.0152,
+            "p99": 0.0229,
+            "max": 0.0229
+          },
+          "rss_MiB": 889.5,
+          "private_MiB": 1268.6,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 69,
+          "image_clone_bytes": 8989184,
+          "ticks": 60,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 144,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "crowded": {
+          "samples": 149,
+          "faces_max": 5668,
+          "live_entities_max": 25751,
+          "views": {
+            "Tactical": 150
+          },
+          "frame_ms": {
+            "p50": 6.2999,
+            "p95": 8.056,
+            "p99": 13.6383,
+            "max": 39.6617
+          },
+          "fps": 145.681,
+          "tick_ms": {
+            "p50": 0.0111,
+            "p95": 0.0176,
+            "p99": 0.0207,
+            "max": 0.0207
+          },
+          "rss_MiB": 905.6,
+          "private_MiB": 1288.3,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 1,
+          "image_clone_bytes": 0,
+          "ticks": 60,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 0,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "selection": {
+          "samples": 47,
+          "faces_max": 218,
+          "live_entities_max": 25799,
+          "views": {
+            "Auto - Tactical": 48
+          },
+          "frame_ms": {
+            "p50": 6.5438,
+            "p95": 9.0211,
+            "p99": 15.5333,
+            "max": 15.5333
+          },
+          "fps": 147.309,
+          "tick_ms": {},
+          "rss_MiB": 913.7,
+          "private_MiB": 1296.7,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 0,
+          "image_clone_bytes": 0,
+          "ticks": 0,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 0,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "wheel": {
+          "samples": 71,
+          "faces_max": 1279,
+          "live_entities_max": 33049,
+          "views": {
+            "Auto - Tactical": 21,
+            "Auto - Regiment": 9,
+            "Auto - Division": 14,
+            "Auto - Corps": 14,
+            "Auto - Regional": 14
+          },
+          "frame_ms": {
+            "p50": 15.5895,
+            "p95": 32.729,
+            "p99": 36.0034,
+            "max": 36.0034
+          },
+          "fps": 57.242,
+          "tick_ms": {},
+          "rss_MiB": 966.1,
+          "private_MiB": 1356.9,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 81,
+          "image_clone_bytes": 14240512,
+          "ticks": 0,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 1450,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "dense": {
+          "samples": 51,
+          "faces_max": 79,
+          "live_entities_max": 28850,
+          "views": {
+            "Auto - Tactical": 52
+          },
+          "frame_ms": {
+            "p50": 5.9344,
+            "p95": 8.9216,
+            "p99": 14.8998,
+            "max": 14.8998
+          },
+          "fps": 150.97,
+          "tick_ms": {},
+          "rss_MiB": 984.5,
+          "private_MiB": 1376.6,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 8,
+          "image_clone_bytes": 1015808,
+          "ticks": 0,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 0,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "combat": {
+          "samples": 63,
+          "faces_max": 79,
+          "live_entities_max": 26651,
+          "views": {
+            "Auto - Tactical": 64
+          },
+          "frame_ms": {
+            "p50": 7.1504,
+            "p95": 40.0257,
+            "p99": 41.5142,
+            "max": 41.5142
+          },
+          "fps": 66.322,
+          "tick_ms": {
+            "p50": 0.018,
+            "p95": 5.6807,
+            "p99": 6.9167,
+            "max": 6.9167
+          },
+          "rss_MiB": 985.7,
+          "private_MiB": 1378.4,
+          "micro_visits": 77900,
+          "macro_visits": 0,
+          "image_writes": 126,
+          "image_clone_bytes": 13967360,
+          "ticks": 64,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 0,
+          "moving_peak": 0,
+          "battles_peak": 50,
+          "active_movement_frames": 0,
+          "active_battle_frames": 64
+        },
+        "movement.active": {
+          "samples": 36,
+          "faces_max": 295,
+          "live_entities_max": 33050,
+          "views": {
+            "Auto - Division": 36
+          },
+          "frame_ms": {
+            "p50": 27.5976,
+            "p95": 83.3534,
+            "p99": 89.0399,
+            "max": 89.0399
+          },
+          "fps": 28.878,
+          "tick_ms": {
+            "p50": 5.0511,
+            "p95": 19.1628,
+            "p99": 20.4331,
+            "max": 20.4331
+          },
+          "rss_MiB": 983.7,
+          "private_MiB": 1375.9,
+          "micro_visits": 118923,
+          "macro_visits": 76199,
+          "image_writes": 4,
+          "image_clone_bytes": 792576,
+          "ticks": 36,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 3,
+          "moving_peak": 9650,
+          "battles_peak": 0,
+          "active_movement_frames": 35,
+          "active_battle_frames": 0
+        }
+      }
+    },
+    "20000": {
+      "units": 20000,
+      "side": "branch",
+      "repeat": 1,
+      "executable_sha256": "126CD2073506AD613436499E79E7C9E8D5371F68615F2866B077A466AB18015A",
+      "authority": [
+        "2944497415bce0fae3ac1defb32dc6fceec52eb8c738607f5fca1219d441d2a1",
+        "79d95f6a2633461e58644ce2a917abb69b37eabc9d92b7b55ecd166cce169234"
+      ],
+      "movement_admission_ms": 411.0676,
+      "stack_check_and_attack_admission_ms": 0.7656,
+      "four_unit_stacks": 4800,
+      "ticks": 368,
+      "started_unix_ms": 1798160986216,
+      "capture": "guns-20000",
+      "role_flags": [
+        "ECH_SCALE_ARTILLERY=1",
+        "ECH_SCALE_REDEPLOY=Some(\"1\")",
+        "artillery_class_counts={LightArtillery: 500, MediumArtillery: 500, HeavyArtillery: 500, SuperHeavyArtillery: 500}",
+        "artillery_battalions=2000",
+        "operational_guns=24000",
+        "artillery_ammunition=33000",
+        "artillery_pulses=0",
+        "artillery_work=ArtilleryWork { queries: 0, candidates: 0, contributions: 0, range_rebuilds: 2000 }",
+        "ECH_SCALE_ARTILLERY=1",
+        "ECH_SCALE_REDEPLOY=Some(\"1\")",
+        "artillery_class_counts={LightArtillery: 500, MediumArtillery: 500, HeavyArtillery: 500, SuperHeavyArtillery: 500}",
+        "artillery_battalions=2000",
+        "operational_guns=24000",
+        "artillery_ammunition=29400",
+        "artillery_pulses=1400",
+        "artillery_work=ArtilleryWork { queries: 1600, candidates: 18848, contributions: 1400, range_rebuilds: 3800 }"
+      ],
+      "map_sha256": "7809AA2E5873BD0432475B4ADD175408D37ADEEC7EFEEEFD61242AACE0883F12",
+      "co_resident_games": 0,
+      "peak_sampled_MiB": 1136.9,
+      "phases": {
+        "strategic": {
+          "samples": 149,
+          "faces_max": 154,
+          "live_entities_max": 46086,
+          "views": {
+            "Auto - Regional": 150
+          },
+          "frame_ms": {
+            "p50": 6.5592,
+            "p95": 9.3098,
+            "p99": 12.4163,
+            "max": 41.8491
+          },
+          "fps": 143.303,
+          "tick_ms": {
+            "p50": 0.0129,
+            "p95": 0.0253,
+            "p99": 34.2389,
+            "max": 34.2389
+          },
+          "rss_MiB": 952.0,
+          "private_MiB": 1347.1,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 0,
+          "image_clone_bytes": 0,
+          "ticks": 60,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 0,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "operational": {
+          "samples": 149,
+          "faces_max": 296,
+          "live_entities_max": 48366,
+          "views": {
+            "Auto - Division": 150
+          },
+          "frame_ms": {
+            "p50": 7.8618,
+            "p95": 11.9839,
+            "p99": 21.1893,
+            "max": 28.4965
+          },
+          "fps": 112.932,
+          "tick_ms": {
+            "p50": 0.0115,
+            "p95": 0.0173,
+            "p99": 0.0241,
+            "max": 0.0241
+          },
+          "rss_MiB": 964.6,
+          "private_MiB": 1360.3,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 18,
+          "image_clone_bytes": 3566592,
+          "ticks": 60,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 531,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "tactical": {
+          "samples": 149,
+          "faces_max": 215,
+          "live_entities_max": 48931,
+          "views": {
+            "Auto - Tactical": 150
+          },
+          "frame_ms": {
+            "p50": 6.348,
+            "p95": 9.9913,
+            "p99": 13.5675,
+            "max": 37.033
+          },
+          "fps": 139.423,
+          "tick_ms": {
+            "p50": 0.0085,
+            "p95": 0.0157,
+            "p99": 0.0197,
+            "max": 0.0197
+          },
+          "rss_MiB": 972.2,
+          "private_MiB": 1367.3,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 69,
+          "image_clone_bytes": 8989184,
+          "ticks": 60,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 144,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "crowded": {
+          "samples": 149,
+          "faces_max": 8494,
+          "live_entities_max": 46886,
+          "views": {
+            "Tactical": 150
+          },
+          "frame_ms": {
+            "p50": 7.7184,
+            "p95": 11.6065,
+            "p99": 20.4469,
+            "max": 42.6657
+          },
+          "fps": 114.172,
+          "tick_ms": {
+            "p50": 0.0114,
+            "p95": 0.0163,
+            "p99": 0.0371,
+            "max": 0.0371
+          },
+          "rss_MiB": 996.6,
+          "private_MiB": 1393.3,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 1,
+          "image_clone_bytes": 0,
+          "ticks": 60,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 0,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "selection": {
+          "samples": 47,
+          "faces_max": 218,
+          "live_entities_max": 46934,
+          "views": {
+            "Auto - Tactical": 48
+          },
+          "frame_ms": {
+            "p50": 7.5081,
+            "p95": 10.9988,
+            "p99": 17.2004,
+            "max": 17.2004
+          },
+          "fps": 127.925,
+          "tick_ms": {},
+          "rss_MiB": 1010.8,
+          "private_MiB": 1407.3,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 0,
+          "image_clone_bytes": 0,
+          "ticks": 0,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 0,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "wheel": {
+          "samples": 71,
+          "faces_max": 1541,
+          "live_entities_max": 57979,
+          "views": {
+            "Auto - Tactical": 21,
+            "Auto - Regiment": 9,
+            "Auto - Division": 14,
+            "Auto - Corps": 14,
+            "Auto - Regional": 14
+          },
+          "frame_ms": {
+            "p50": 17.0722,
+            "p95": 39.0821,
+            "p99": 52.1649,
+            "max": 52.1649
+          },
+          "fps": 49.248,
+          "tick_ms": {},
+          "rss_MiB": 1076.0,
+          "private_MiB": 1482.2,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 81,
+          "image_clone_bytes": 14240512,
+          "ticks": 0,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 2468,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "dense": {
+          "samples": 51,
+          "faces_max": 79,
+          "live_entities_max": 50265,
+          "views": {
+            "Auto - Tactical": 52
+          },
+          "frame_ms": {
+            "p50": 7.3561,
+            "p95": 11.2059,
+            "p99": 16.0742,
+            "max": 16.0742
+          },
+          "fps": 125.348,
+          "tick_ms": {},
+          "rss_MiB": 1112.6,
+          "private_MiB": 1521.4,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "image_writes": 8,
+          "image_clone_bytes": 1015808,
+          "ticks": 0,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 0,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "combat": {
+          "samples": 63,
+          "faces_max": 79,
+          "live_entities_max": 48156,
+          "views": {
+            "Auto - Tactical": 64
+          },
+          "frame_ms": {
+            "p50": 8.6402,
+            "p95": 73.5371,
+            "p99": 93.0947,
+            "max": 93.0947
+          },
+          "fps": 40.007,
+          "tick_ms": {
+            "p50": 0.0293,
+            "p95": 11.5099,
+            "p99": 11.8036,
+            "max": 11.8036
+          },
+          "rss_MiB": 1113.8,
+          "private_MiB": 1523.3,
+          "micro_visits": 155800,
+          "macro_visits": 0,
+          "image_writes": 126,
+          "image_clone_bytes": 13967360,
+          "ticks": 64,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 0,
+          "moving_peak": 0,
+          "battles_peak": 100,
+          "active_movement_frames": 0,
+          "active_battle_frames": 64
+        },
+        "movement.active": {
+          "samples": 36,
+          "faces_max": 305,
+          "live_entities_max": 55735,
+          "views": {
+            "Auto - Division": 36
+          },
+          "frame_ms": {
+            "p50": 43.3869,
+            "p95": 151.3814,
+            "p99": 161.6533,
+            "max": 161.6533
+          },
+          "fps": 17.563,
+          "tick_ms": {
+            "p50": 9.8989,
+            "p95": 38.171,
+            "p99": 41.4154,
+            "max": 41.4154
+          },
+          "rss_MiB": 1112.0,
+          "private_MiB": 1520.8,
+          "micro_visits": 237848,
+          "macro_visits": 152399,
+          "image_writes": 4,
+          "image_clone_bytes": 792576,
+          "ticks": 36,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "roots_added": 1,
+          "moving_peak": 19300,
+          "battles_peak": 0,
+          "active_movement_frames": 35,
+          "active_battle_frames": 0
+        }
+      }
+    }
+  }
+}
