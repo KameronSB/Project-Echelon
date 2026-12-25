@@ -1,5 +1,68 @@
 # Architecture
 
+## Combat Support V2
+
+The [nine exercises](combat-support-v2.md) use the same Northern Italy V3
+map, country commands and Free Play save identity as the original sandbox.
+The optional roster adds two specialist Regiments per side alongside
+artillery and places light armour at the comparison target. Existing
+openings keep their previous rosters. A scenario builds a complete staged
+state through normal orders and publishes it only on successful admission.
+
+### Capability and authority
+
+`BattalionType` extends the stable catalogue with IDs 10 through 14.
+[Establishments](combat-support-establishments.md) hold immutable
+personnel and equipment allowances, movement profiles, supply demand and
+support ratings. The physical UnitId owns one inventory, fractional loss,
+phase, deadline and duty count in the artillery ledger. Local specialists
+carry no indirect-fire ammunition. Replacements refill personnel only.
+Deployment lasts at least as long as recovery, so issuing and cancelling
+movement at a pause cannot bring a team back early.
+
+An eventual Formation Designer can read `BattalionType::ALL`,
+`definition()` and `support()` to price a proposed roster. It will need a
+validated OOB transaction to instantiate a physical unit and its one
+material record. Existing formations keep their physical identities through
+a [change of command](combat-support-command.md). Derived summaries and
+counter groupings have no authority to create or duplicate equipment.
+`support_command` follows effective links, including timed loans. Each
+admission still checks the present command, eligible recipients, staffing,
+supply, orders, direct engagements and reserved duties.
+
+### Fixed-tick work
+
+A derived roster flag keeps earlier games on their existing combat path.
+An exchange uses active participants and at most seven indexed stacks to
+select one anti-tank source per side and one defending engineer. The cap
+uses the actual adjusted armoured contribution. Immediate recovery prevents
+reuse by another battle or crossing. Ordered deadlines and coordinate
+notifications wake affected observers. National reviews score available
+specialists through the existing country policy. The local estimate includes
+eligible field preparation and gives no forecast of exact anti-tank losses.
+
+[Engineering](engineering-and-air-defence-v2.md) reduces the river portion
+of an eligible individual edge. Only the executor commits the duty.
+Formation route fields and strategic admission price the ordinary edge.
+The countdown survives later changes to the team. `air_defence_status`
+exposes equipment and readiness with no air mission or targeting state.
+
+### Persistence and presentation
+
+V19 wraps the V18 material payload with a support rules version and the
+latest local report per battle. Loading checks the envelope against the
+physical roster, equipment arithmetic, current phase, deadlines, provider
+type, side, power bounds and single use per exchange. Rebuilt indexes own
+no decisions. The legacy byte layout remains unchanged when there are no
+specialists. The [verification report](combat-support-v2-verification.md)
+covers a previous-client V18 file and a fresh-process V19 continuation.
+
+`ech_app` projects the current records into existing counter, command,
+stack and inspector views. The guide observes short phases at tick
+resolution. Its matching save name, canonical digest and observed steps
+stay local to the client. The screen and the capture driver cannot author
+a successful observation or skip a simulation admission.
+
 ## Artillery and Fire Support V1
 
 The [artillery exercises](artillery-fire-support-v1.md) use the existing
