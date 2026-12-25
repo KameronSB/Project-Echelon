@@ -8916,14 +8916,19 @@ impl GameState {
 
         let mut changed = Vec::new();
         for id in active_ids {
-            if self.step_order(id, countdowns) {
+            if self.step_order(id, countdowns, &mut changed) {
                 changed.push(id);
             }
         }
         changed
     }
 
-    fn step_order(&mut self, unit_id: UnitId, countdowns: &mut Vec<UnitId>) -> bool {
+    fn step_order(
+        &mut self,
+        unit_id: UnitId,
+        countdowns: &mut Vec<UnitId>,
+        changed: &mut Vec<UnitId>,
+    ) -> bool {
         let Some(order) = self.orders.get(&unit_id) else {
             return false;
         };
@@ -8943,7 +8948,7 @@ impl GameState {
 
         match status {
             OrderStatus::Waiting => {
-                let duration = self.begin_supported_edge(unit_id);
+                let duration = self.begin_supported_edge(unit_id, changed);
                 let Some(order) = self.orders.get_mut(&unit_id) else {
                     return false;
                 };
@@ -8957,7 +8962,7 @@ impl GameState {
                     .active_route()
                     .is_some_and(|leg| leg.ticks_remaining_on_edge() == TravelTicks::ZERO)
                 {
-                    return self.complete_edge(unit_id);
+                    return self.complete_edge(unit_id, changed);
                 }
                 true
             }
@@ -8970,11 +8975,11 @@ impl GameState {
                 };
                 leg.decrement_tick();
                 if leg.ticks_remaining_on_edge() == TravelTicks::ZERO {
-                    return self.complete_edge(unit_id);
+                    return self.complete_edge(unit_id, changed);
                 }
                 self.note_order_countdown(unit_id, countdowns)
             }
-            OrderStatus::Blocked => self.try_unblock_order(unit_id),
+            OrderStatus::Blocked => self.try_unblock_order(unit_id, changed),
             OrderStatus::Completed | OrderStatus::Cancelled => false,
         }
     }
@@ -8989,7 +8994,7 @@ impl GameState {
         false
     }
 
-    fn complete_edge(&mut self, unit_id: UnitId) -> bool {
+    fn complete_edge(&mut self, unit_id: UnitId, changed: &mut Vec<UnitId>) -> bool {
         let Some(entry_cause) = self
             .orders
             .get(&unit_id)
@@ -9101,7 +9106,7 @@ impl GameState {
                 self.finish_waypoint(unit_id, next);
             }
         } else {
-            let duration = self.begin_supported_edge(unit_id);
+            let duration = self.begin_supported_edge(unit_id, changed);
             if let Some(order) = self.orders.get_mut(&unit_id) {
                 if let Some(leg) = order.active_route_mut() {
                     leg.set_ticks_remaining(duration);
@@ -9236,7 +9241,7 @@ impl GameState {
         }
     }
 
-    fn try_unblock_order(&mut self, unit_id: UnitId) -> bool {
+    fn try_unblock_order(&mut self, unit_id: UnitId, changed: &mut Vec<UnitId>) -> bool {
         let next = self
             .orders
             .get(&unit_id)
@@ -9245,7 +9250,7 @@ impl GameState {
 
         match next {
             Some(next) if self.blocking_occupant_for(unit_id, next).is_none() => {
-                self.complete_edge(unit_id)
+                self.complete_edge(unit_id, changed)
             }
             _ => false,
         }

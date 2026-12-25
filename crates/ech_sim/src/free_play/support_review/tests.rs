@@ -86,7 +86,10 @@ fn support_review_all_nine_must_reach_real_observations() {
             Crossing => {
                 let mut arrivals = [None; 2];
                 for tick in 1..=32 {
-                    game.advance_one_tick();
+                    let outcome = game.advance_one_tick_detailed();
+                    if tick == 1 {
+                        assert!(outcome.changed_units().contains(&TEAM));
+                    }
                     for (index, id) in [INFANTRY, UnitId::new(1007)].into_iter().enumerate() {
                         if game.unit(id).unwrap().position() == EXIT && arrivals[index].is_none() {
                             arrivals[index] = Some(tick);
@@ -97,7 +100,7 @@ fn support_review_all_nine_must_reach_real_observations() {
                     }
                 }
                 eprintln!("crossing {arrivals:?}");
-                assert!(arrivals[0].unwrap() < arrivals[1].unwrap());
+                assert_eq!(arrivals, [Some(12), Some(18)]);
                 assert_eq!(game.support_status(TEAM).unwrap().duties, 1);
             }
             Division => {
