@@ -530,6 +530,7 @@ pub(super) fn import(
         let coord = local_coordinate(source.row as i32, source.col as i32, origin_row, origin_col);
         let elevation = Elevation::new((source.elev_mean_m / 10.0) as i32);
         let traversable = source.special_surface_id != 1;
+        let (longitude, latitude) = (source.longitude, source.latitude);
         let cell = ImportedCell {
             global_id: source.global_id,
             macro_id: source.macro_index,
@@ -544,15 +545,13 @@ pub(super) fn import(
             flags: 0,
             hybrid: Some(source),
         };
-        result
-            .map
-            .insert(MicroHexTile::new(
-                coord,
-                cell.terrain(),
-                elevation,
-                traversable,
-            ))
-            .map_err(|e| e.to_string())?;
+        result.map.insert_geographic(
+            MicroHexTile::new(coord, cell.terrain(), elevation, traversable),
+            cell.macro_id,
+            longitude,
+            latitude,
+            raw.header.earth_radius_m,
+        )?;
         result.macros.entry(cell.macro_id).or_default().push(coord);
         result.cells.insert(coord, cell);
     }
