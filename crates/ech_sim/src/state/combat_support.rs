@@ -3,10 +3,9 @@
 
 use super::*;
 use crate::BattalionType;
+pub(super) use crate::support_companies::ORGANIC_AT_LIMIT;
+use crate::support_companies::{organic_at_power, organic_at_role};
 
-/// Embedded weapons of participating infantry Regiments share a single
-/// allowance. No extra physical Battalion or transferable inventory exists.
-pub(super) const ORGANIC_AT_LIMIT: u32 = 2;
 const MAX_ARMOUR_REDUCTION_PERCENT: u32 = 50;
 
 impl GameState {
@@ -117,11 +116,10 @@ impl GameState {
     }
 
     fn regimental_anti_tank(&self, unit: &Unit) -> u32 {
-        if !matches!(
-            unit.battalion_type(),
-            Some(BattalionType::Infantry | BattalionType::MotorisedInfantry)
-        ) || self.artillery_crew_block(unit).is_some()
-        {
+        let Some(kind) = unit.battalion_type().filter(organic_at_role) else {
+            return 0;
+        };
+        if self.artillery_crew_block(unit).is_some() {
             return 0;
         }
         let Some(leaf) = self.oob.battalion_formation_for_unit(unit.id()) else {
@@ -141,10 +139,7 @@ impl GameState {
             return 0;
         }
         let current = self.aggregate_unit_combat_value(&[unit.id()], true);
-        let full = u32::from(unit.combat_profile().attack()).max(1);
-        (current * ORGANIC_AT_LIMIT)
-            .div_ceil(full)
-            .min(ORGANIC_AT_LIMIT)
+        organic_at_power(kind, current)
     }
 }
 
