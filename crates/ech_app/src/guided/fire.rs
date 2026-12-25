@@ -302,7 +302,7 @@ fn menu_rect(world: &mut World) -> Option<Rect> {
 pub(super) struct Evidence {
     tick: u64,
     opening_pulses: u64,
-    battle: Option<ech_sim::CombatId>,
+    pub(super) battle: Option<ech_sim::CombatId>,
     deploying: bool,
     exhausted: bool,
     checkpoint: Option<(String, String)>,
@@ -342,10 +342,22 @@ impl Guide {
             && self.steps.iter().any(|s| s.0 == Goal::Lend)
     }
     pub(super) fn loan_unit(&self) -> UnitId {
-        if self.reserve_lesson() { HEAVY } else { LOAN }
+        if self
+            .steps
+            .first()
+            .is_some_and(|s| s.0 == Goal::Select(support::HEAVY))
+        {
+            support::HEAVY
+        } else if self.reserve_lesson() {
+            HEAVY
+        } else {
+            LOAN
+        }
     }
     pub(super) fn loan_origin(&self) -> FormationId {
-        if self.reserve_lesson() {
+        if self.loan_unit() == support::HEAVY {
+            FormationId::new(186)
+        } else if self.reserve_lesson() {
             RESERVE
         } else {
             SECOND
@@ -364,9 +376,13 @@ pub(crate) fn saved(world: &mut World, name: &str, tick: u64) {
     }
     let state = world.resource::<SimulationResource>().state();
     if state.clock().elapsed().value() == tick
-        && state
-            .artillery_status(LIGHT)
-            .is_some_and(|s| s.combat.is_some())
+        && (if specialist_reload(state) {
+            support::first_duty(state)
+        } else {
+            state
+                .artillery_status(LIGHT)
+                .is_some_and(|s| s.combat.is_some())
+        })
         && let Ok(digest) = FrozenSimulation::capture(state).and_then(|s| s.canonical_digest())
     {
         world.resource_mut::<Guide>().fire.checkpoint = Some((name.into(), digest));
@@ -392,17 +408,35 @@ pub(crate) fn matching_reload(world: &World, name: &str, state: &GameState) -> b
             })
 }
 
+fn specialist_reload(state: &GameState) -> bool {
+    state.support_status(support::HEAVY).is_some()
+}
 pub(crate) fn resumed(world: &mut World) {
-    let Ok(review) = Review::from_launch("fire-reload", FactionId::SideA, false) else {
+    let specialist = specialist_reload(world.resource::<SimulationResource>().state());
+    let key = if specialist {
+        "support-reload"
+    } else {
+        "fire-reload"
+    };
+    let Ok(review) = Review::from_launch(key, FactionId::SideA, false) else {
         return;
     };
-    super::super::focus_fire_review(world, FIRST, ech_sim::FireReview::Reload);
+    if specialist {
+        super::super::focus_support_review(world, FIRST, ech_sim::SupportReview::Reload);
+    } else {
+        super::super::focus_fire_review(world, FIRST, ech_sim::FireReview::Reload);
+    }
     super::start(world, review);
     let mut guide = world.resource_mut::<Guide>();
     guide.index = guide
         .steps
         .iter()
-        .take_while(|s| s.0 != Goal::Fire(Stage::Continued))
+        .take_while(|s| {
+            !matches!(
+                s.0,
+                Goal::Fire(Stage::Continued) | Goal::Support(support::Stage::Continued)
+            )
+        })
         .count();
     let index = guide.index;
     guide
@@ -420,7 +454,11 @@ pub(super) fn persistence_input(
     directory: &std::path::Path,
 ) -> bool {
     use crate::save_load as files;
-    const NAME: &str = "Artillery continuation";
+    let name = if specialist_reload(world.resource::<SimulationResource>().state()) {
+        "Specialist continuation"
+    } else {
+        "Artillery continuation"
+    };
     assert!(
         std::env::var_os("ECH_SAVE_DIRECTORY").is_some(),
         "Native save probe requires an isolated directory"
@@ -441,11 +479,11 @@ pub(super) fn persistence_input(
             crate::hud_probe::rendered_button(world, "Close [Esc]")
                 .and_then(|id| entity_rect(world, id))
         } else if let Some(id) = crate::hud_probe::rendered_button(world, "Save") {
-            files::probe_enter_save_name(world, NAME);
+            files::probe_enter_save_name(world, name);
             entity_rect(world, id)
         } else {
             crate::hud_probe::rendered_button(world, "Load saved game")
-                .or_else(|| files::named_load_button(world, NAME))
+                .or_else(|| files::named_load_button(world, name))
                 .and_then(|id| entity_rect(world, id))
         }
     } else if menu {

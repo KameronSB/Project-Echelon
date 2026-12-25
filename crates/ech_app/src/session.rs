@@ -1256,6 +1256,12 @@ fn finish_load(
             ) = (focus, review.map(|start| start.opening))
             {
                 focus_fire_review(world, owner, review);
+            } else if let (
+                Some(owner),
+                Some(crate::scenario_catalogue::reviews::Opening::Support(review)),
+            ) = (focus, review.map(|start| start.opening))
+            {
+                focus_support_review(world, owner, review);
             } else if let Some(owner) = focus {
                 focus_strength_review(world, owner);
             } else if let Some(start) = review {
@@ -1499,6 +1505,23 @@ fn focus_march_review(
     }
 }
 
+fn focus_support_review(
+    world: &mut World,
+    owner: ech_sim::FormationId,
+    review: ech_sim::SupportReview,
+) {
+    use ech_sim::SupportReview::*;
+    focus_march_review(world, owner, ech_sim::MarchReview::TransportComparison);
+    let anchor = match review {
+        Crossing => (-2, -14, 0.38),
+        Attachment => (-2, 0, 0.49),
+        Transport => (-3, 3, 0.55),
+        AntiAir | Division => (-2, 3, 0.38),
+        _ => (0, 2, 0.38),
+    };
+    focus_specialist_cell(world, anchor);
+}
+
 fn focus_fire_review(world: &mut World, owner: ech_sim::FormationId, review: ech_sim::FireReview) {
     use ech_sim::FireReview::*;
     focus_march_review(world, owner, ech_sim::MarchReview::TransportComparison);
@@ -1509,6 +1532,9 @@ fn focus_fire_review(world: &mut World, owner: ech_sim::FormationId, review: ech
         Regiment | Classes => (-2, 2, 0.38),
         _ => (0, 1, 0.38),
     };
+    focus_specialist_cell(world, (q, r, scale));
+}
+fn focus_specialist_cell(world: &mut World, (q, r, scale): (i32, i32, f32)) {
     let state = world.resource::<SimulationResource>().state();
     let focus = crate::offensive::world_cell(state, ech_core::MicroHexCoord::new(q, r));
     world.resource_mut::<crate::camera::CameraFocusRequest>().0 = focus;
