@@ -5,7 +5,8 @@ use super::{
 };
 use ech_core::MicroHexCoord;
 use ech_sim::{
-    CommandResult, GameCommand, GameState, RedeploymentPhase, RelocationRequest, TerritorialControl,
+    CommandResult, FireSupportPolicy, GameCommand, GameState, RedeploymentPhase, RelocationRequest,
+    TerritorialControl, UnitId,
 };
 use serde_json::json;
 use std::{fs, time::Instant};
@@ -44,15 +45,46 @@ pub(super) fn run(options: &Options, case: Case) -> Result<(), String> {
     if contact && (count < 4 || count % 4 != 0) {
         return Err("combat and loans require complete groups of four Divisions".into());
     }
-    let (initial, requests) = fixture(count, count, options)?;
+    let (mut initial, requests) = fixture(count, count, options)?;
+    if options.artillery && case == Case::Combat {
+        // Each Division reserves the second support Battalion. Both remain
+        // close enough to be evaluated through the same physical index.
+        for group in 0..count {
+            let unit_id = UnitId::new(group * MEMBERS_PER_DIVISION + 5);
+            let actor = initial
+                .unit_country(unit_id)
+                .ok_or("missing support owner")?;
+            let result = initial
+                .apply_country_command(
+                    actor,
+                    &GameCommand::SetFireSupportPolicy {
+                        unit_id,
+                        policy: FireSupportPolicy::HoldFire,
+                    },
+                )
+                .map_err(|e| format!("reserve authority: {e:?}"))?;
+            if !matches!(result, CommandResult::FireSupportPolicySet { .. }) {
+                return Err(format!("reserve policy rejected: {result:?}"));
+            }
+        }
+    }
     // The untimed trial checks every physical step. Timed repeats check full
     // final authority and work against the instrumented trial.
     let warm = trial(initial.clone(), &requests, case, options.ticks, true)?;
+    let support = options
+        .artillery
+        .then(|| support_results(&warm.state, case, count))
+        .transpose()?;
     let mut timings = Vec::new();
     for _ in 0..options.repeats {
         let measured = trial(initial.clone(), &requests, case, options.ticks, false)?;
         if measured.state != warm.state || measured.outcome != warm.outcome {
             return Err("repeat diverged from the physical reference run".into());
+        }
+        if let Some(reference) = &support
+            && &support_results(&measured.state, case, count)? != reference
+        {
+            return Err("repeat diverged from the artillery work reference".into());
         }
         timings.push(measured.timing);
     }
@@ -66,7 +98,7 @@ pub(super) fn run(options: &Options, case: Case) -> Result<(), String> {
     let report = json!({
         "workload":format!("{case:?}"), "profile":if cfg!(debug_assertions) {"debug"} else {"release"},
         "units":initial.units().len(), "map_cells":initial.map().len(), "divisions":count,
-        "mixed_roles":options.roles,"outcome":warm.outcome, "timings":timings,
+        "mixed_roles":options.roles,"artillery":support,"outcome":warm.outcome, "timings":timings,
         "final_digest":ech_sim::FrozenSimulation::capture(&warm.state)
             .and_then(|frozen| frozen.canonical_digest()).map_err(message)?,
         "unmeasured_reference_trials":1, "equal_final_authority_and_work":true,
@@ -81,6 +113,63 @@ pub(super) fn run(options: &Options, case: Case) -> Result<(), String> {
         serde_json::to_vec_pretty(&report).map_err(message)?,
     )
     .map_err(message)
+}
+
+// Read work and conservation once, outside the measured tick loop.
+fn support_results(
+    state: &GameState,
+    case: Case,
+    divisions: u32,
+) -> Result<serde_json::Value, String> {
+    let mut held = 0;
+    let mut fired = 0;
+    let mut pulses = 0;
+    let mut spent = 0;
+    for group in 0..divisions {
+        for offset in [4, 5] {
+            let id = UnitId::new(group * MEMBERS_PER_DIVISION + offset);
+            let status = state.artillery_status(id).ok_or("missing artillery")?;
+            if case == Case::Loans
+                && state.artillery_support_command(id)
+                    != Some(ech_sim::FormationId::new(group * 20 + 1))
+            {
+                return Err(format!(
+                    "expired support loan on {id:?} lost original command"
+                ));
+            }
+            let class = state
+                .unit(id)
+                .and_then(|u| u.battalion_type()?.artillery())
+                .ok_or("missing class")?;
+            if status.policy == FireSupportPolicy::HoldFire {
+                held += 1;
+                if status.pulses != 0 {
+                    return Err("reserve fired on hold".into());
+                }
+            }
+            fired += u32::from(status.pulses > 0);
+            pulses += status.pulses;
+            spent += u64::from(
+                class
+                    .ammunition_capacity
+                    .checked_sub(status.ammunition)
+                    .ok_or("ammunition increased without supply")?,
+            );
+        }
+    }
+    let work = state.artillery_work();
+    if case == Case::Combat
+        && (held != divisions || fired == 0 || spent == 0 || work.contributions == 0)
+    {
+        return Err(format!(
+            "invalid combat workload: {held} held, {fired} fired, {spent} ammunition spent, {work:?}"
+        ));
+    }
+    Ok(json!({
+        "battalions": divisions*2, "held":held, "fired":fired, "pulses":pulses, "ammunition_spent":spent,
+        "queries":work.queries,"candidates":work.candidates,"contributions":work.contributions,
+        "range_rebuilds_including_setup":work.range_rebuilds,
+    }))
 }
 
 fn trial(

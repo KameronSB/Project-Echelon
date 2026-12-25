@@ -11,6 +11,7 @@ param(
     [switch]$Player,
     [ValidateSet("march", "mass", "mixed", "choke", "interrupted", "combat", "loans")][string]$Strategic,
     [switch]$Roles,
+    [switch]$Artillery,
     [switch]$SharedChoke,
     [ValidateSet("none", "legacy", "direct")][string]$Replacement = "none",
     [switch]$MassTransfers,
@@ -19,12 +20,13 @@ param(
 
 $ErrorActionPreference = "Stop"
 if ($Roles -and -not $Strategic) { throw "-Roles requires -Strategic" }
+if ($Artillery -and -not $Strategic) { throw "-Artillery requires -Strategic" }
 $benchmarkExe = (Resolve-Path -LiteralPath $Executable).ProviderPath
 $benchmarkOutput = (New-Item -ItemType Directory -Path $OutputDirectory -Force).FullName
 $memory = foreach ($count in $Divisions) {
     $label = if ($TotalDivisions -gt 0) { "$count-active-$TotalDivisions-total" } else { "$count-divisions" }
     if ($Strategic) { $label = "$Strategic-$label" }
-    if ($Roles) { $label = "roles-$label" }
+    if ($Artillery) { $label = "artillery-$label" } elseif ($Roles) { $label = "roles-$label" }
     $report = Join-Path $benchmarkOutput "$label.json"
     $workerArguments = @(
         "--divisions=$count", "--ticks=$Ticks", "--repeats=$Repeats", ('--output="{0}"' -f $report)
@@ -34,6 +36,7 @@ $memory = foreach ($count in $Divisions) {
     if ($Player) { $workerArguments += "--player" }
     if ($Strategic) { $workerArguments += "--strategic=$Strategic" }
     if ($Roles) { $workerArguments += "--roles" }
+    if ($Artillery) { $workerArguments += "--artillery" }
     if ($SharedChoke) { $workerArguments += "--shared-choke" }
     if ($Replacement -ne "none") { $workerArguments += "--replace-$Replacement" }
     if ($MassTransfers) { $workerArguments += "--mass-transfers" }
@@ -78,7 +81,7 @@ $memory = foreach ($count in $Divisions) {
     }
 }
 $memoryFile = if ($Strategic) { "$Strategic-process-memory.json" } else { "process-memory.json" }
-if ($Roles) { $memoryFile = "roles-$memoryFile" }
+if ($Artillery) { $memoryFile = "artillery-$memoryFile" } elseif ($Roles) { $memoryFile = "roles-$memoryFile" }
 ConvertTo-Json -InputObject @($memory) -Depth 4 |
     Set-Content -LiteralPath (Join-Path $benchmarkOutput $memoryFile) -Encoding UTF8
 $memory | Format-Table -AutoSize
