@@ -1,5 +1,42 @@
 # Architecture
 
+## Artillery and Fire Support V1
+
+The [artillery exercises](artillery-fire-support-v1.md) use the existing
+Northern Italy Free Play scenario and an opt-in order of battle. The
+original sandbox and six-role openings retain their rosters. See the
+[verification report](artillery-fire-support-v1-verification.md) for
+the measured costs and replay checks.
+
+`ech_core::MicroHexMap` indexes physical centres and the actual members of
+each loaded parent. A target cell indexes covering Battalions in
+`ech_sim::state::artillery`. Movement removes coverage and arrival publishes
+it again. Deadlines use ordered tick and unit keys. Neither the map cache
+nor the reverse index owns a decision. Dynamic eligibility follows the
+current [command chain](artillery-command-v1.md) at the point of use.
+
+Only an active combat pulse can consume ammunition for indirect support.
+Its allocator selects up to two sources per side, adds bounded power to
+the existing loss calculation and records the supporting combat by
+physical ID. A separate reverse index permits local release on withdrawal,
+direct engagement and battle termination. A reporting change rechecks
+actual commitments. Gun losses follow direct strength loss with a retained
+fraction. Personnel transfers and replacements have no equipment credit.
+
+Save V18 adds the inventory ledger, deadlines, fire policy, commitment,
+combat reports, rules identity and geographic fingerprint to the previous
+payload. It validates supply cadence, exact ammunition balance, physical
+identity and support relationships before publishing the restored session.
+The coverage, deadline and combat indexes are rebuilt. Earlier envelopes
+remain available for rosters without artillery. No guide, range mesh or
+work counter enters the authoritative snapshot.
+
+`ech_app` binds the inspector controls to one owned Battalion. A command
+receipt follows the same country boundary as movement. The amber perimeter
+uses the physical query only when the selected source, position or range
+changes. The save exercise compares canonical digests at successful save
+and validated load. Only a matching file continues that local lesson.
+
 ## Specialised Battalion Roles V1
 
 The [six capability records](battalion-capabilities-v1.md) live in
