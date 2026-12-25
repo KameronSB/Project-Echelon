@@ -11,6 +11,7 @@ const ORIGIN: MicroHexCoord = MicroHexCoord::new(-1, 0);
 const END: MicroHexCoord = MicroHexCoord::new(0, 0);
 const WATER: MicroHexCoord = MicroHexCoord::new(-1, -1);
 const REAR: MicroHexCoord = MicroHexCoord::new(-2, 0);
+const FLANK: MicroHexCoord = MicroHexCoord::new(-2, 1);
 
 /// Three eligible marchers, one outside the command. In the defensive
 /// variant the engineer is one cell behind two competing positions.
@@ -18,7 +19,7 @@ fn fixture(side: FactionId, kind: BattalionType, defence: bool) -> GameState {
     let mut map = MicroHexMap::new();
     let cells = (-4..=1)
         .map(|q| MicroHexCoord::new(q, 0))
-        .chain([WATER, MicroHexCoord::new(-2, 1)]);
+        .chain([WATER, FLANK]);
     for cell in cells {
         map.insert(MicroHexTile::new(
             cell,
@@ -30,7 +31,7 @@ fn fixture(side: FactionId, kind: BattalionType, defence: bool) -> GameState {
     }
     let mut game = GameState::new(map);
     let sides = if defence {
-        vec![]
+        vec![([REAR, FLANK], 3)]
     } else {
         vec![
             ([ORIGIN, END], 3),
@@ -39,6 +40,8 @@ fn fixture(side: FactionId, kind: BattalionType, defence: bool) -> GameState {
         ]
     };
     game.set_river_crossings(RiverCrossings::test_environment(game.map(), &sides))
+        .unwrap();
+    game.set_control(FLANK, TerritorialControl::Controlled(side))
         .unwrap();
     for q in -4..=1 {
         let owner = if defence && q >= 0 {
@@ -60,14 +63,7 @@ fn fixture(side: FactionId, kind: BattalionType, defence: bool) -> GameState {
             -4,
             vec![
                 (FIRST, ORIGIN),
-                (
-                    SECOND,
-                    if defence {
-                        MicroHexCoord::new(-2, 1)
-                    } else {
-                        ORIGIN
-                    },
-                ),
+                (SECOND, if defence { FLANK } else { ORIGIN }),
                 (TEAM, if defence { REAR } else { ORIGIN }),
             ],
         ),
@@ -75,16 +71,24 @@ fn fixture(side: FactionId, kind: BattalionType, defence: bool) -> GameState {
             2,
             side,
             -3,
-            vec![(
-                OTHER,
-                if defence {
-                    MicroHexCoord::new(-3, 0)
-                } else {
-                    ORIGIN
-                },
-            )],
+            vec![
+                (
+                    OTHER,
+                    if defence {
+                        MicroHexCoord::new(-3, 0)
+                    } else {
+                        ORIGIN
+                    },
+                ),
+                (UnitId::new(6), MicroHexCoord::new(-3, 0)),
+            ],
         ),
-        (3, side.opposite(), 1, vec![(ENEMY, END)]),
+        (
+            3,
+            side.opposite(),
+            1,
+            vec![(ENEMY, END), (UnitId::new(7), MicroHexCoord::new(1, 0))],
+        ),
     ] {
         if !defence && faction != side {
             continue;
@@ -259,26 +263,44 @@ fn engineering_crossing_is_local_bounded_and_charged_once_across_restore() {
 #[test]
 fn engineering_assignment_follows_timed_command_and_excludes_manual_or_unready_teams() {
     let mut game = fixture(FactionId::SideA, BattalionType::CombatEngineer, false);
-    let mut graph = game.oob().definition().clone();
-    graph.operational_assignments.push(OperationalAssignment {
-        assignment_id: 1,
-        assignee: FormationId::new(TEAM.value()),
-        operational_parent: FormationId::new(102),
-        effective_tick: SimTick::new(1),
-        expiry_tick: Some(SimTick::new(2)),
-        sequence: 1,
-    });
-    game.install_order_of_battle(graph).unwrap();
     assert_eq!(game.engineering_recipient(TEAM), Some(FIRST));
+    let preview = game
+        .preview_battle_group(&crate::BattleGroupRequest {
+            issuing_faction: FactionId::SideA,
+            action: crate::BattleGroupAction::Create {
+                host: FormationId::new(102),
+                name: "Crossing team".into(),
+                loan_units: vec![TEAM],
+                duration_ticks: Some(2),
+            },
+        })
+        .unwrap();
+    let request = GameCommand::ApplyBattleGroup {
+        approved_handoffs: preview.required_handoffs.clone(),
+        preview: Box::new(preview),
+    };
+    let owner = game.unique_country_for_faction(FactionId::SideA).unwrap();
+    assert!(matches!(
+        game.apply_country_command(owner, &request),
+        Ok(CommandResult::BattleGroup(
+            crate::BattleGroupCommandResult::Created { .. }
+        ))
+    ));
     game.advance_one_tick();
     assert_eq!(game.engineering_recipient(TEAM), Some(OTHER));
+    assert_eq!(
+        game.adjacent_travel_cost(OTHER, ORIGIN, END)
+            .unwrap()
+            .engineer,
+        Some(TEAM)
+    );
     assert_eq!(
         game.adjacent_travel_cost(FIRST, ORIGIN, END)
             .unwrap()
             .engineer,
         None
     );
-    game.advance_ticks(2);
+    game.advance_one_tick();
     assert_eq!(game.engineering_recipient(TEAM), Some(FIRST));
     let mut empty = fixture(FactionId::SideA, BattalionType::CombatEngineer, false);
     empty
@@ -313,10 +335,7 @@ fn engineering_prepared_position_uses_one_adjacent_team_in_estimator_and_actual_
         let mut held = game.clone();
         held.player_orders.insert(TEAM);
         assert_eq!(game.prepared_defence(ORIGIN, &[FIRST]), (4, Some(TEAM)));
-        assert_eq!(
-            game.prepared_defence(MicroHexCoord::new(-2, 1), &[SECOND]),
-            (0, None)
-        );
+        assert_eq!(game.prepared_defence(FLANK, &[SECOND]), (0, None));
         assert_eq!(game.prepared_defence(ORIGIN, &[]), (0, None));
         assert_eq!(held.prepared_defence(ORIGIN, &[FIRST]), (0, None));
         assert_eq!(
@@ -343,7 +362,74 @@ fn engineering_prepared_position_uses_one_adjacent_team_in_estimator_and_actual_
         assert_eq!(game.support_status(TEAM).unwrap().duties, 1);
         assert_eq!(held.support_status(TEAM).unwrap().duties, 0);
         assert_eq!(game.prepared_defence(ORIGIN, &[FIRST]), (0, None));
+        assert_eq!(
+            game.estimate_enemy_strength(side.opposite(), ORIGIN)
+                .defence_power,
+            game.aggregate_unit_combat_value(&[FIRST], false)
+        );
+        let id = game.active_combat_at(ORIGIN).unwrap();
+        let report = game.combat_support_report(id).unwrap();
+        assert_eq!((report.engineer, report.prepared_defence), (Some(TEAM), 4));
     }
+}
+
+#[test]
+fn engineering_crossing_and_defensive_pulse_cannot_spend_one_team_twice() {
+    let mut game = fixture(FactionId::SideA, BattalionType::CombatEngineer, true);
+    march(&mut game, SECOND, REAR);
+    game.advance_ticks(25);
+    assert_eq!(game.unit(SECOND).unwrap().position(), REAR);
+    assert_eq!(game.engineering_recipient(TEAM), Some(SECOND));
+    game.apply_command(&GameCommand::IssueAttackOrder {
+        attacker_ids: vec![ENEMY],
+        target: ORIGIN,
+    });
+    let combat = game.active_combat_at(ORIGIN).unwrap();
+    game.advance_ticks(3);
+    march(&mut game, SECOND, FLANK);
+    game.advance_one_tick();
+    let report = game.combat_support_report(combat).unwrap();
+    assert_eq!((report.engineer, report.prepared_defence), (None, 0));
+    assert_eq!(
+        game.order(SECOND)
+            .unwrap()
+            .estimated_remaining(&game)
+            .value(),
+        11
+    );
+    assert_eq!(game.support_status(TEAM).unwrap().duties, 1);
+    assert!(game.engagement_for_unit(TEAM).is_none());
+    game.validate_combat_indexes().unwrap();
+}
+
+#[test]
+fn engineering_lost_equipment_reduces_help_without_changing_an_edge_already_started() {
+    let mut game = fixture(FactionId::SideA, BattalionType::CombatEngineer, false);
+    game.apply_artillery_gun_losses(TEAM, 50);
+    assert_eq!(game.support_status(TEAM).unwrap().operational_equipment, 6);
+    assert_eq!(
+        game.adjacent_travel_cost(FIRST, ORIGIN, END)
+            .unwrap()
+            .engineering_saving
+            .value(),
+        3
+    );
+    march(&mut game, FIRST, END);
+    game.advance_one_tick();
+    game.apply_artillery_gun_losses(TEAM, 50);
+    assert_eq!(game.support_status(TEAM).unwrap().operational_equipment, 0);
+    let mut restored = FrozenSimulation::capture(&game)
+        .unwrap()
+        .restore_with_rivers(game.map().clone(), game.river_crossings().clone())
+        .unwrap();
+    for _ in 0..14 {
+        game.advance_one_tick();
+        restored.advance_one_tick();
+        assert_eq!(game, restored);
+    }
+    assert_eq!(game.unit(FIRST).unwrap().position(), END);
+    assert_eq!(game.support_status(TEAM).unwrap().duties, 1);
+    assert_eq!(game.engineering_recipient(TEAM), None);
 }
 
 #[test]
