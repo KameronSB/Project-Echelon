@@ -2,7 +2,7 @@
 //! ordinary direct attack. The estimator and combat pulse share one choice.
 
 use super::*;
-use crate::{ArtilleryPhase, BattalionType};
+use crate::BattalionType;
 
 /// Embedded weapons of participating infantry Regiments share a single
 /// allowance. No extra physical Battalion or transferable inventory exists.
@@ -88,28 +88,21 @@ impl GameState {
                 if unit.faction() != side || unit.battalion_type()?.support()?.anti_tank == 0 {
                     return None;
                 }
-                let status = self.support_status(id)?;
-                if status.phase != ArtilleryPhase::Ready {
-                    return None;
-                }
                 let power = if allies.contains(&id) {
                     // A direct attack order authorises using the unit's own
                     // weapons in that battle, without lending it elsewhere.
-                    if self
-                        .engagement_for_unit(id)
-                        .is_some_and(|battle| self.active_combat_at(target) != Some(battle))
-                    {
-                        return None;
+                    match self.engagement_for_unit(id) {
+                        Some(battle) if self.active_combat_at(target) == Some(battle) => {
+                            self.support_capacity(id)
+                        }
+                        Some(_) => return None,
+                        // A hypothetical participant still obeys existing
+                        // orders, reserves and mission ownership.
+                        None => self.support_status(id)?.capacity,
                     }
-                    self.support_capacity(id)
                 } else {
-                    if status.unavailable.is_some()
-                        || self.engagement_for_unit(id).is_some()
-                        || self.defensive_manual(id)
-                        || self.mission_owns_unit(id)
-                        || self.coherent_reserve_holds(id)
-                        || !self.supports_participants(id, allies)
-                    {
+                    let status = self.support_status(id)?;
+                    if status.capacity == 0 || !self.supports_participants(id, allies) {
                         return None;
                     }
                     status.capacity

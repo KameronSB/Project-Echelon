@@ -1,7 +1,8 @@
 use super::*;
 use crate::{
-    FrozenSimulation, OobStructuralPolicy, PersonnelConfig, PersonnelPools, SupplyConfig,
-    SupplyOffReplacementPolicy, SupplySource, SupplySourceId,
+    ArtilleryPhase, FrozenSimulation, OobStructuralPolicy, PersonnelConfig, PersonnelPools,
+    SaveMetadata, SupplyConfig, SupplyOffReplacementPolicy, SupplySource, SupplySourceId,
+    decode_save, encode_save, map_fingerprint,
 };
 use ech_core::{Elevation, MicroHexTile, TerrainClass};
 
@@ -237,7 +238,19 @@ fn one_shared_battalion_cannot_support_simultaneous_battles_twice() {
     let mut game = fixture(FactionId::SideA, BattalionType::LightAntiTank);
     attack(&mut game, FIRST_ARMOUR, TARGET);
     attack(&mut game, SECOND_ARMOUR, SECOND);
+    let first = game.active_combat_at(TARGET).unwrap();
+    let second = game.active_combat_at(SECOND).unwrap();
     game.advance_ticks(4);
+    let supported = game.combat_support_report(first).unwrap();
+    let organic = game.combat_support_report(second).unwrap();
+    assert_eq!(
+        (supported.defender_at, supported.defender_specialist),
+        (7, Some(GUN))
+    );
+    assert_eq!(
+        (organic.defender_at, organic.defender_specialist),
+        (2, None)
+    );
     let status = game.support_status(GUN).unwrap();
     assert_eq!(
         (status.duties, status.phase),
@@ -252,10 +265,18 @@ fn one_shared_battalion_cannot_support_simultaneous_battles_twice() {
         (2, None)
     );
     assert_eq!(game.engagement_for_unit(GUN), None);
-    let mut resumed = FrozenSimulation::capture(&game)
-        .unwrap()
-        .restore(game.map().clone())
-        .unwrap();
+    let metadata = SaveMetadata {
+        name: "Simultaneous armour".into(),
+        scenario: "combat-support-test".into(),
+        map_fingerprint: map_fingerprint(game.map()),
+        content_fingerprint: "a".repeat(64),
+        player_faction: Some(FactionId::SideA),
+        objective_demo: None,
+    };
+    let bytes = encode_save(&metadata, &FrozenSimulation::capture(&game).unwrap()).unwrap();
+    let (_, decoded) = decode_save(&bytes).unwrap();
+    let mut resumed = decoded.restore(game.map().clone()).unwrap();
+    assert!(game == resumed);
     for _ in 0..12 {
         game.advance_one_tick();
         resumed.advance_one_tick();
