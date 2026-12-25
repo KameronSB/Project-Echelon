@@ -8,6 +8,8 @@ use crate::{
 // screens share the existing enemy footprint and cannot reveal private reserves.
 const MAX_SCREENS_PER_SECTOR: usize = 8;
 const MAX_SCREEN_RADIUS: u8 = 4;
+const MAX_GUNS_PER_SECTOR: usize = 32;
+const MAX_SUPPORT_EDGES: usize = 16;
 
 #[derive(Default)]
 struct FriendlyObservation {
@@ -17,6 +19,8 @@ struct FriendlyObservation {
     reserve_commands: BTreeSet<FormationId>,
     candidates: Vec<UnitId>,
     coverage_candidates: Vec<UnitId>,
+    guns: Vec<(UnitId, u64)>,
+    deployed: Vec<UnitId>,
 }
 
 impl FriendlyObservation {
@@ -94,6 +98,7 @@ impl FriendlyObservation {
         if unit.local && unit.supports_current_operation && (!unit.reserve || unit.deployed_reserve)
         {
             self.summary.deployed_ready.include(unit.effective);
+            self.deployed.push(unit.id);
         }
         if unit.committed {
             self.summary.committed.include(unit.effective);
@@ -180,6 +185,7 @@ impl GameState {
         let original_cells = enemy_footprint.len();
         if roster_complete {
             for (index, scope) in scopes.iter_mut().enumerate().filter(|(_, s)| s.complete) {
+                self.observe_artillery(scope, &mut friendly);
                 for (&position, &radius) in &scope.screens {
                     for cell in defensive::local_cells(position, u32::from(radius)) {
                         if !matches!(self.control_at(cell),
@@ -367,6 +373,38 @@ impl GameState {
         (scopes, complete)
     }
 
+    /// Count one possible pulse per physical gun Battalion. The local and
+    /// sustained tests are alternatives. Neither is a commitment. A nearby
+    /// independent detachment cannot improve the odds for this command.
+    fn observe_artillery(&self, scope: &mut Scope<'_>, overall: &mut FriendlyObservation) {
+        if scope.roster.guns.is_empty() {
+            return;
+        }
+        let mut attack = 0;
+        let mut sustained = 0;
+        for &(gun, power) in &scope.roster.guns {
+            let covers = |members: &[UnitId]| {
+                scope.edges.iter().take(MAX_SUPPORT_EDGES).any(|edge| {
+                    self.artillery_covers(gun, edge.opposing())
+                        && self.occupants_at(edge.friendly()).iter().any(|unit| {
+                            members.contains(unit) && self.artillery_supports(gun, &[*unit])
+                        })
+                })
+            };
+            if covers(&scope.roster.candidates) {
+                attack += power;
+            }
+            if covers(&scope.roster.deployed) {
+                sustained += power;
+            }
+        }
+        for summary in [&mut scope.roster.summary, &mut overall.summary] {
+            summary.artillery_attack += attack;
+            summary.local_available.attack += attack;
+            summary.deployed_ready.attack += sustained;
+        }
+    }
+
     fn strength_scope<'a>(
         &'a self,
         side: FactionId,
@@ -519,6 +557,19 @@ impl GameState {
                         transferring,
                         false,
                     );
+                    if !transferring
+                        && scopes[index].roster.guns.len() < MAX_GUNS_PER_SECTOR
+                        && sector_unit.effective.attack > 0
+                        && unit
+                            .battalion_type()
+                            .and_then(crate::BattalionType::artillery)
+                            .is_some()
+                    {
+                        scopes[index]
+                            .roster
+                            .guns
+                            .push((unit.id(), sector_unit.effective.attack));
+                    }
                     if sector_unit.screen_radius != 0 {
                         let screens = &mut scopes[index].screens;
                         if screens.len() < MAX_SCREENS_PER_SECTOR
@@ -633,7 +684,13 @@ impl GameState {
         let coverage_duty =
             defence.is_some_and(|record| record.coverage_assignments.contains_key(&id));
         let protected = own_plan.is_some_and(|plan| plan.execution.safety.holds.contains_key(&id));
-        let local = scope.is_some_and(|scope| scope.local.contains(&unit.position()));
+        // Guns are never adjacent attackers or coverage donors. Add indirect
+        // power only after matching physical recipients on the primary.
+        let artillery = unit
+            .battalion_type()
+            .and_then(crate::BattalionType::artillery);
+        let local = artillery.is_none()
+            && scope.is_some_and(|scope| scope.local.contains(&unit.position()));
         let coherent = reserve_record.is_none_or(|record| {
             record.owner == command
                 && matches!(
@@ -643,7 +700,13 @@ impl GameState {
                 && !record.withdrawing.contains_key(&id)
                 && !record.manual_units.contains(&id)
         });
-        let ready = self.offensive_ready(id, crate::OffensivePosture::Balanced);
+        let mut effective = self.current_strength_power(id);
+        let ready = if artillery.is_some() {
+            effective.attack = u64::from(self.available_artillery_power(id));
+            effective.attack > 0
+        } else {
+            self.offensive_ready(id, crate::OffensivePosture::Balanced)
+        };
         // A stationary player-held screen observes without releasing the
         // player's hold or contributing attack to someone else's operation.
         let screen_radius = if local && ready && !other_assignment && !busy && !reserve {
@@ -663,10 +726,10 @@ impl GameState {
         FriendlyUnit {
             id,
             nominal: StrengthPower {
-                attack: u64::from(profile.attack()),
+                attack: u64::from(artillery.map_or(profile.attack(), |def| def.firepower)),
                 defence: u64::from(profile.defence()),
             },
-            effective: self.current_strength_power(id),
+            effective,
             ready,
             committed: other_duty || busy || coverage_duty || protected,
             coverage_candidate: coverage_duty
