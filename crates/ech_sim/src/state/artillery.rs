@@ -2,6 +2,7 @@
 //! Batteries are establishment records. Only the Battalion occupies a cell.
 pub(super) mod allocation;
 mod restore;
+mod targets;
 #[cfg(test)]
 mod tests;
 use super::*;
@@ -72,6 +73,8 @@ pub(crate) struct ArtilleryState {
     // Encoded separately in the V19 envelope to preserve the V18 layout.
     #[serde(skip)]
     pub local: BTreeMap<CombatId, support::CombatSupportReport>,
+    #[serde(skip)]
+    pub targets: BTreeMap<UnitId, CombatId>,
 }
 
 /// Disposable counts of support work, excluded from saves and decisions.
@@ -91,6 +94,7 @@ pub(super) struct ArtilleryIndex {
     pub by_cell: BTreeMap<MicroHexCoord, BTreeSet<UnitId>>,
     pub by_unit: BTreeMap<UnitId, Vec<MicroHexCoord>>,
     pub by_combat: BTreeMap<CombatId, BTreeSet<UnitId>>,
+    pub selected: BTreeMap<CombatId, BTreeSet<UnitId>>,
 }
 
 impl GameState {
@@ -217,6 +221,7 @@ impl GameState {
             self.artillery_recovery(id);
             self.unit_state_revision = self.unit_state_revision.saturating_add(1);
         }
+        self.clear_fire_target(id);
         CommandResult::FireSupportPolicySet {
             unit_id: id,
             policy,

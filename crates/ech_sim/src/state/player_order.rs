@@ -131,7 +131,7 @@ impl GameState {
         }
     }
 
-    fn retain_player_order(
+    pub(super) fn retain_player_order(
         &mut self,
         id: UnitId,
         replacement: Option<DestinationIntentCancellationReason>,

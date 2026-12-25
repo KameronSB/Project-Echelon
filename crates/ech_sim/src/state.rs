@@ -620,6 +620,8 @@ pub struct GameState {
     #[serde(skip)]
     pub(crate) lifecycle: CommandLifecycle,
     #[serde(skip)]
+    pub(crate) templates: crate::TemplateLibrary,
+    #[serde(skip)]
     pub(crate) artillery: artillery::ArtilleryState,
     #[serde(skip)]
     artillery_index: NonAuthoritative<artillery::ArtilleryIndex>,
@@ -863,6 +865,7 @@ impl GameState {
             transport: Default::default(),
             composition: Default::default(),
             lifecycle: Default::default(),
+            templates: Default::default(),
             artillery: Default::default(),
             artillery_index: Default::default(),
             tactical_advance_scopes: Default::default(),
@@ -2007,6 +2010,11 @@ impl GameState {
         }
     }
 
+    /// Immutable design history. Physical formations are a separate OOB.
+    pub fn templates(&self) -> &crate::TemplateLibrary {
+        &self.templates
+    }
+
     /// Applies an authoritative [`GameCommand`] and returns its deterministic
     /// result.
     ///
@@ -2060,7 +2068,10 @@ impl GameState {
                         crate::CommandHierarchyRejection::CountryAuthorityRequired,
                     ));
                 }
-                GameCommand::Redeploy { .. }
+                GameCommand::AssignArtillery { .. }
+                | GameCommand::ClearMovementPlan { .. }
+                | GameCommand::ChangeTemplate { .. }
+                | GameCommand::Redeploy { .. }
                 | GameCommand::PlayerOrder { .. }
                 | GameCommand::PlayerMove { .. }
                 | GameCommand::PlayerAttack { .. }
@@ -2245,6 +2256,26 @@ impl GameState {
                 *decision,
                 *approve,
             )),
+            GameCommand::ChangeTemplate {
+                issuing_faction,
+                change,
+            } => {
+                let Some(owner) = actor.filter(|&owner| {
+                    self.country(owner)
+                        .is_some_and(|c| c.faction == *issuing_faction)
+                }) else {
+                    return CommandResult::HierarchyRejected(
+                        crate::CommandHierarchyRejection::CountryAuthorityRequired,
+                    );
+                };
+                match self.templates.apply(owner, change) {
+                    Ok(key) => CommandResult::TemplateChanged(key),
+                    Err(error) => CommandResult::TemplateRejected(error),
+                }
+            }
+            GameCommand::AssignArtillery { unit_id, combat_id } => {
+                self.assign_artillery(*unit_id, *combat_id)
+            }
             GameCommand::SetFireSupportPolicy { unit_id, policy } => {
                 self.set_fire_policy(actor, *unit_id, *policy)
             }
@@ -2613,7 +2644,7 @@ impl GameState {
                 unit_id,
                 destination,
             } => self.direct_movement(*unit_id, *destination, true),
-            GameCommand::ClearMovementPlan { unit_id } => self.clear_movement_plan(*unit_id),
+            GameCommand::ClearMovementPlan { unit_id } => self.halt_unit(*unit_id),
             GameCommand::IssueGroupAreaMove {
                 unit_ids,
                 target,
@@ -6286,6 +6317,7 @@ impl GameState {
         // Only admitted direct participants surrender their prior support.
         // This includes reserves and units suddenly attacked at their origin.
         if !self.artillery.records.is_empty() {
+            self.clear_fire_target(unit_id);
             self.artillery_recovery(unit_id);
         }
         self.engagements.insert(unit_id, combat_id);
@@ -7651,6 +7683,40 @@ impl GameState {
                 occupant,
             }
         }
+    }
+
+    /// Active and reserve attackers can withdraw in place. Defenders still
+    /// have to stand or retreat under the ordinary combat rules.
+    pub fn attacking_battle(&self, id: UnitId) -> Option<CombatId> {
+        let battle = self.engagement_for_unit(id)?;
+        let unit = self.unit(id)?;
+        (self.combat(battle)?.attacking_faction() == unit.faction()).then_some(battle)
+    }
+
+    // Only explicit Halt owns withdrawal. Resume plan and internal queue
+    // maintenance must not cancel a battle or acquire a fresh manual hold.
+    fn halt_unit(&mut self, id: UnitId) -> CommandResult {
+        let assault = self.attacking_battle(id);
+        let result = self.clear_movement_plan(id);
+        if let Some(battle) = assault {
+            if self.engagement_for_unit(id) == Some(battle) {
+                self.withdraw_offensive_attacker(battle, id);
+            }
+            if let Some(unit) = self.unit(id) {
+                let coordinate = unit.position();
+                if self.player_control_valid(id) {
+                    self.retain_player_order(id, None);
+                }
+                if matches!(result, CommandResult::NoMovementPlan(_)) {
+                    return CommandResult::MovementPlanCleared {
+                        unit_id: id,
+                        coordinate,
+                        revision: self.combat_revision,
+                    };
+                }
+            }
+        }
+        result
     }
 
     fn clear_movement_plan(&mut self, unit_id: UnitId) -> CommandResult {
@@ -14024,8 +14090,10 @@ mod destination_intent_tests {
             }
         );
         assert!(queued_destinations(&state, unit_id).is_empty());
-        assert_eq!(state.active_combat_at(contact), Some(combat_id));
-        assert_eq!(state.engagement_for_unit(unit_id), Some(combat_id));
+        assert_eq!(state.active_combat_at(contact), None);
+        assert_eq!(state.engagement_for_unit(unit_id), None);
+        assert!(state.has_player_order(unit_id));
+        assert!(state.validate_combat_indexes().is_ok());
     }
 
     #[test]
@@ -14769,6 +14837,40 @@ mod combat_tests {
             panic!("attack result expected");
         };
         result
+    }
+
+    #[test]
+    fn designer_halt_active_attack_with_no_march_preserves_other_attackers() {
+        let mut game = basic_state();
+        let first = UnitId::new(1);
+        let second = UnitId::new(3);
+        game.insert_unit(unit(3, FactionId::SideA, MicroHexCoord::new(-1, 0)))
+            .unwrap();
+        let target = MicroHexCoord::new(0, 0);
+        game.apply_command(&GameCommand::PlayerAttack {
+            attacker_ids: vec![first, second],
+            target,
+        });
+        let battle = game.active_combat_at(target).unwrap();
+        for id in [first, second] {
+            let position = game.unit(id).unwrap().position();
+            let result = game.apply_command(&GameCommand::ClearMovementPlan { unit_id: id });
+            assert!(
+                matches!(result, CommandResult::MovementPlanCleared { .. }),
+                "{result:?}"
+            );
+            assert_eq!(game.engagement_for_unit(id), None);
+            assert_eq!(game.unit(id).unwrap().position(), position);
+            assert!(game.has_player_order(id));
+            game.validate_combat_indexes().unwrap();
+            if id == first {
+                assert_eq!(game.engagement_for_unit(second), Some(battle));
+            }
+        }
+        game.advance_ticks(48);
+        assert!(game.active_combat_at(target).is_none());
+        assert_eq!(game.engagement_for_unit(UnitId::new(2)), None);
+        assert!(game.has_player_order(first) && game.has_player_order(second));
     }
 
     #[test]

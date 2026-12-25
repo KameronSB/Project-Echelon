@@ -62,6 +62,7 @@ impl GameState {
     }
 
     pub(in crate::state) fn remove_artillery(&mut self, id: UnitId) {
+        self.clear_fire_target(id);
         let Some(record) = self.artillery.records.get_mut(&id) else {
             return;
         };
@@ -96,6 +97,11 @@ impl GameState {
     }
 
     pub(in crate::state) fn release_fire_support(&mut self, combat: CombatId) {
+        if let Some(ids) = self.artillery_index.selected.remove(&combat) {
+            for id in ids {
+                self.clear_fire_target(id);
+            }
+        }
         if let Some(units) = self.artillery_index.by_combat.remove(&combat) {
             for id in units {
                 self.artillery_recovery(id);
@@ -106,6 +112,15 @@ impl GameState {
     /// Recheck only actual commitments at a command or membership boundary.
     /// A loan expiry cannot extend the host's fire mission.
     pub(in crate::state) fn refresh_fire_support_membership(&mut self) {
+        for id in self
+            .artillery_index
+            .selected
+            .keys()
+            .copied()
+            .collect::<Vec<_>>()
+        {
+            self.refresh_selected_guns(id);
+        }
         for combat in self
             .artillery_index
             .by_combat
@@ -120,6 +135,7 @@ impl GameState {
     /// A partial rout or withdrawal can leave a live battle without any
     /// active Battalion belonging to a particular gun's supported command.
     pub(in crate::state) fn refresh_fire_support_for_combat(&mut self, combat: CombatId) {
+        self.refresh_selected_guns(combat);
         let Some(ids) = self.artillery_index.by_combat.get(&combat) else {
             return;
         };
@@ -170,7 +186,9 @@ impl GameState {
             let Some(status) = self.artillery_status(gun) else {
                 continue;
             };
-            if status.unavailable.is_some()
+            let target = self.artillery_target(gun);
+            if target.is_some_and(|other| other != id)
+                || status.unavailable.is_some()
                 || status.combat.is_some_and(|other| other != id)
                 || self.coherent_reserve_holds(gun)
                 || self.mission_owns_unit(gun)
@@ -197,7 +215,13 @@ impl GameState {
                 _ if status.combat == Some(id) => 2,
                 _ => 3,
             };
-            eligible.push((priority, gun, usize::from(!attacking), power, status.policy));
+            eligible.push((
+                (target.is_none(), priority),
+                gun,
+                usize::from(!attacking),
+                power,
+                status.policy,
+            ));
         }
         eligible.sort_unstable_by_key(|&(priority, gun, ..)| (priority, gun));
         let mut remaining = [MAX_SOURCES_PER_SIDE; 2];
@@ -237,6 +261,23 @@ impl GameState {
         for gun in previous {
             self.artillery_recovery(gun);
             changed.push(gun);
+        }
+        // A request that failed its live pulse checks cannot reserve a
+        // slot indefinitely. Only fired and still-committed guns stay pinned.
+        if let Some(guns) = self.artillery_index.selected.get(&id) {
+            let idle = guns
+                .iter()
+                .copied()
+                .filter(|gun| {
+                    self.artillery
+                        .records
+                        .get(gun)
+                        .is_none_or(|r| r.combat != Some(id))
+                })
+                .collect::<Vec<_>>();
+            for gun in idle {
+                self.clear_fire_target(gun);
+            }
         }
         let [attack, defence] = total;
         if attack > 0 || defence > 0 {

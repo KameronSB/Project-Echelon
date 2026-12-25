@@ -67,6 +67,52 @@ fn rejects_invalid_templates_and_setup_without_partially_installing_countries() 
 }
 
 #[test]
+fn designer_legacy_library_prevents_rebinding_even_at_tick_zero() {
+    use crate::{TemplateBattalion, TemplateChange, TemplateDraft, TemplateGroup, TemplateSlotId};
+    let mut game = state();
+    game.enable_supply(crate::national_resources_supply_config())
+        .unwrap();
+    let (templates, setup) = inputs();
+    game.clone().install_countries(&templates, &setup).unwrap();
+    let draft = TemplateDraft {
+        name: "First".into(),
+        groups: vec![TemplateGroup {
+            id: TemplateSlotId(1),
+            parent: None,
+            kind: crate::FormationKind::Regiment,
+            battalions: vec![TemplateBattalion {
+                id: TemplateSlotId(2),
+                kind: crate::BattalionType::Infantry,
+            }],
+            companies: vec![],
+        }],
+    };
+    let command = GameCommand::ChangeTemplate {
+        issuing_faction: FactionId::SideA,
+        change: TemplateChange::Create(draft),
+    };
+    assert!(matches!(
+        game.apply_country_command(CountryId::legacy(FactionId::SideA), &command),
+        Ok(CommandResult::TemplateChanged(_))
+    ));
+    let before = game.clone();
+    assert!(game.install_countries(&templates, &setup).is_err());
+    assert_eq!(game, before);
+    let bytes = save_bytes(&game);
+    let restored = decode_save(&bytes)
+        .unwrap()
+        .1
+        .restore_with_supply_environment(
+            game.map().clone(),
+            game.river_crossings().clone(),
+            game.supply_config().unwrap().clone(),
+        )
+        .unwrap();
+    assert_eq!(restored, game);
+    assert_eq!(bytes, save_bytes(&restored));
+}
+
+#[test]
 fn explicit_country_only_save_has_stable_ownership_and_inactive_factories() {
     let mut game = state();
     let (mut templates, mut setup) = inputs();

@@ -402,7 +402,7 @@ impl GameState {
                 Some(FireSupportPolicy::Preparation) => 1,
                 _ => 2,
             };
-            (order, gun)
+            (self.artillery_target(gun).is_none(), order, gun)
         });
         let estimate = |members: &[UnitId], opening: bool| {
             let mut occupied = BTreeMap::new();
@@ -422,6 +422,9 @@ impl GameState {
                 for edge in scope.edges.iter().take(MAX_SUPPORT_EDGES) {
                     let target = edge.opposing();
                     if occupied.get(&target).copied().unwrap_or(0) < MAX_SOURCES_PER_SIDE
+                        && self
+                            .artillery_target(gun)
+                            .is_none_or(|id| self.active_combat_at(target) == Some(id))
                         && self.artillery_covers(gun, target)
                         && self.occupants_at(edge.friendly()).iter().any(|unit| {
                             members.contains(unit) && self.artillery_supports(gun, &[*unit])

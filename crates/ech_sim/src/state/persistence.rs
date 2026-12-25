@@ -1623,6 +1623,7 @@ impl GameState {
             transport: self.transport.clone(),
             composition: Default::default(),
             lifecycle: self.lifecycle.clone(),
+            templates: self.templates.clone(),
             artillery: self.artillery.clone(),
             artillery_index: Default::default(),
             tactical_advance_scopes: self.tactical_advance_scopes.clone(),

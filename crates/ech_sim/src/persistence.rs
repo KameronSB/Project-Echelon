@@ -49,6 +49,18 @@ pub const BATTALION_SAVE_FORMAT_VERSION: u32 = 17;
 pub const ARTILLERY_SAVE_FORMAT_VERSION: u32 = 18;
 /// V2 specialists share the material ledger and add retained ground support reports.
 pub const COMBAT_SUPPORT_SAVE_FORMAT_VERSION: u32 = 19;
+/// Adds a country library and explicit indirect targets around the applicable
+/// V1..V19 payload. Both are optional, even in a legacy scenario.
+pub const FORMATION_DESIGNER_SAVE_FORMAT_VERSION: u32 = 20;
+const DESIGN_RULES_VERSION: u32 = 1;
+
+type DesignEnvelope = (
+    u32,
+    u32,
+    Vec<u8>,
+    crate::TemplateLibrary,
+    std::collections::BTreeMap<crate::UnitId, crate::CombatId>,
+);
 const SUPPORT_RULES_VERSION: u16 = 1;
 const ARTILLERY_RULES_VERSION: u16 = 1;
 const CATALOGUE_VERSION: u16 = 1;
@@ -250,6 +262,8 @@ impl FrozenSimulation {
                     &state.lifecycle,
                     &state.artillery,
                     &state.artillery.local,
+                    &state.templates,
+                    &state.artillery.targets,
                 ),
             ))
             .map_err(codec_error)?
@@ -450,6 +464,22 @@ impl FrozenSimulation {
     /// Validates map-independent bounds and structural relationships. Restore
     /// additionally validates immutable-map presence, occupancy and ownership.
     pub fn validate(&self) -> Result<(), SaveError> {
+        self.state
+            .templates
+            .validate(|owner| {
+                self.country_binding.as_ref().map_or_else(
+                    || {
+                        [crate::FactionId::SideA, crate::FactionId::SideB]
+                            .into_iter()
+                            .any(|side| owner == crate::CountryId::legacy(side))
+                    },
+                    |b| b.registry.entries.contains_key(&owner),
+                )
+            })
+            .map_err(|e| SaveError::InvalidState(e.to_string()))?;
+        self.state
+            .validate_fire_targets()
+            .map_err(SaveError::InvalidState)?;
         if let Some(opponent) = self.state.opponent() {
             opponent
                 .validate_bounds(self.saved_tick())
@@ -647,6 +677,27 @@ impl FrozenSimulation {
 
     /// Deterministic authority-only encoding suitable for continuation evidence.
     pub fn canonical_bytes(&self) -> Result<Vec<u8>, SaveError> {
+        let bytes = self.pre_designer_bytes()?;
+        if self.has_design_envelope() {
+            codec()
+                .serialize(&(
+                    FORMATION_DESIGNER_SAVE_FORMAT_VERSION,
+                    DESIGN_RULES_VERSION,
+                    bytes,
+                    &self.state.templates,
+                    &self.state.artillery.targets,
+                ))
+                .map_err(codec_error)
+        } else {
+            Ok(bytes)
+        }
+    }
+
+    fn has_design_envelope(&self) -> bool {
+        !self.state.templates.is_empty() || !self.state.artillery.targets.is_empty()
+    }
+
+    fn pre_designer_bytes(&self) -> Result<Vec<u8>, SaveError> {
         let legacy = self.legacy_canonical_bytes()?;
         if let Some(geography) = self.artillery_geography {
             let material = (
@@ -1159,6 +1210,22 @@ pub fn encode_save(
                 .map_err(codec_error)?,
         )
     };
+    let (version, payload) = if snapshot.has_design_envelope() {
+        (
+            FORMATION_DESIGNER_SAVE_FORMAT_VERSION,
+            codec()
+                .serialize(&(
+                    DESIGN_RULES_VERSION,
+                    version,
+                    payload,
+                    &snapshot.state.templates,
+                    &snapshot.state.artillery.targets,
+                ))
+                .map_err(codec_error)?,
+        )
+    } else {
+        (version, payload)
+    };
     if payload.len() > MAX_SAVE_BYTES.saturating_sub(HEADER_BYTES) {
         return Err(SaveError::TooLarge);
     }
@@ -1206,6 +1273,7 @@ pub fn decode_save(bytes: &[u8]) -> Result<(SaveMetadata, FrozenSimulation), Sav
         BATTALION_SAVE_FORMAT_VERSION,
         ARTILLERY_SAVE_FORMAT_VERSION,
         COMBAT_SUPPORT_SAVE_FORMAT_VERSION,
+        FORMATION_DESIGNER_SAVE_FORMAT_VERSION,
     ]
     .contains(&version)
     {
@@ -1223,7 +1291,24 @@ pub fn decode_save(bytes: &[u8]) -> Result<(SaveMetadata, FrozenSimulation), Sav
     if blake3::hash(payload).as_bytes().as_slice() != &bytes[20..HEADER_BYTES] {
         return Err(SaveError::IntegrityMismatch);
     }
-    let (metadata, snapshot, canonical) = if matches!(
+    // Decode exactly one outer layer. Never recurse into another header.
+    let design = if version == FORMATION_DESIGNER_SAVE_FORMAT_VERSION {
+        let envelope: DesignEnvelope = codec().deserialize(payload).map_err(codec_error)?;
+        if envelope.0 != DESIGN_RULES_VERSION
+            || !(SAVE_FORMAT_VERSION..=COMBAT_SUPPORT_SAVE_FORMAT_VERSION).contains(&envelope.1)
+            || (envelope.3.is_empty() && envelope.4.is_empty())
+            || codec().serialize(&envelope).map_err(codec_error)? != payload
+        {
+            return Err(SaveError::InvalidState("Invalid design envelope".into()));
+        }
+        Some(envelope)
+    } else {
+        None
+    };
+    let (version, payload) = design
+        .as_ref()
+        .map_or((version, payload), |e| (e.1, e.2.as_slice()));
+    let (metadata, mut snapshot, canonical) = if matches!(
         version,
         FRONTAGE_MISSION_SAVE_FORMAT_VERSION
             | FORCE_POLICY_SAVE_FORMAT_VERSION
@@ -1586,12 +1671,6 @@ pub fn decode_save(bytes: &[u8]) -> Result<(SaveMetadata, FrozenSimulation), Sav
             "Battalion authority envelope mismatch".into(),
         ));
     }
-    metadata.validate()?;
-    snapshot.validate()?;
-    metadata.validate_player(&snapshot)?;
-    if metadata.map_fingerprint != snapshot.map_fingerprint {
-        return Err(SaveError::MapMismatch);
-    }
     // A decoded BTreeMap alone cannot prove that its input had unique keys.
     // Canonical byte equality rejects overwritten duplicates and unordered keys
     // throughout the whole schema, including nested continuation histories.
@@ -1599,6 +1678,16 @@ pub fn decode_save(bytes: &[u8]) -> Result<(SaveMetadata, FrozenSimulation), Sav
         return Err(SaveError::InvalidState(
             "noncanonical or duplicate saved keys".into(),
         ));
+    }
+    if let Some((_, _, _, templates, targets)) = design {
+        snapshot.state.templates = templates;
+        snapshot.state.artillery.targets = targets;
+    }
+    metadata.validate()?;
+    snapshot.validate()?;
+    metadata.validate_player(&snapshot)?;
+    if metadata.map_fingerprint != snapshot.map_fingerprint {
+        return Err(SaveError::MapMismatch);
     }
     Ok((metadata, *snapshot))
 }

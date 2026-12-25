@@ -183,6 +183,27 @@ mod tests {
 
     #[test]
     #[ignore = "requires Northern Italy V3 assets"]
+    fn invalid_designer_targets_cannot_survive_a_snapshot() {
+        let mut game = opening();
+        game.prepare_fire_review(FireReview::Compare).unwrap();
+        let battle = game.active_combat_at(TARGET).unwrap();
+        // Deliberately construct stale authority after the opening exchange.
+        game.artillery.targets.insert(GUN, battle);
+        game.artillery.records.get_mut(&GUN).unwrap().policy = FireSupportPolicy::Preparation;
+        assert!(game.validate_fire_targets().is_err());
+        assert!(
+            crate::FrozenSimulation::capture(&game)
+                .and_then(|s| s.validate())
+                .is_err()
+        );
+        let record = game.artillery.records.get_mut(&GUN).unwrap();
+        record.policy = FireSupportPolicy::Automatic;
+        record.ammunition = 0;
+        assert!(game.validate_fire_targets().is_err());
+    }
+
+    #[test]
+    #[ignore = "requires Northern Italy V3 assets"]
     fn fire_review_real_pulses_use_actual_guns_and_stock() {
         let fresh = opening();
         let owner = fresh.unique_country_for_faction(FactionId::SideA).unwrap();
