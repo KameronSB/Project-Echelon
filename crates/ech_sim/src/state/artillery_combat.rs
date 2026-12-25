@@ -5,6 +5,38 @@ use crate::BattalionType;
 
 const MINIMUM_CREW_BASIS_POINTS: u16 = 2_500;
 
+/// Shared command inputs for estimates and execution. V1 is deliberately
+/// neutral. Future rules must supply retained, own-side observations here.
+struct SupportFactors {
+    commander_percent: u8,
+    staff_percent: u8,
+    observation_percent: u8,
+    communications_percent: u8,
+}
+
+impl SupportFactors {
+    const fn for_battalion(_state: &GameState, _id: UnitId) -> Self {
+        Self {
+            commander_percent: 100,
+            staff_percent: 100,
+            observation_percent: 100,
+            communications_percent: 100,
+        }
+    }
+    fn product(self) -> u128 {
+        [
+            self.commander_percent,
+            self.staff_percent,
+            self.observation_percent,
+            self.communications_percent,
+        ]
+        .into_iter()
+        .map(u128::from)
+        .product()
+    }
+    const DENOMINATOR: u128 = 100 * 100 * 100 * 100;
+}
+
 impl artillery::ArtilleryRecord {
     /// Accept at most one point from this cycle's actual supply delivery.
     /// The caller deducts the same point from the destination supply stock.
@@ -68,11 +100,13 @@ impl GameState {
             * u128::from(record.operational_guns)
             * u128::from(crew_basis_points(unit))
             * u128::from(unit.organisation().value())
-            * u128::from(self.supply.modifiers(unit).0);
+            * u128::from(self.supply.modifiers(unit).0)
+            * SupportFactors::for_battalion(self, id).product();
         let denominator = u128::from(class.authorised_guns)
             * u128::from(unit.maximum_organisation().value())
             * 10_000
-            * 10_000;
+            * 10_000
+            * SupportFactors::DENOMINATOR;
         numerator
             .div_ceil(denominator.max(1))
             .min(u128::from(class.firepower)) as u32
