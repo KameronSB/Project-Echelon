@@ -1,5 +1,37 @@
 # Architecture
 
+## Specialised Battalion Roles V1
+
+The [six capability records](battalion-capabilities-v1.md) live in
+`ech_sim::battalion`. The physical unit carries its stable profile through
+calculation, loan, casualty, replacement and return. Headquarters stay
+separate. The mixed Free Play constructor is opt-in. New review openings
+use the installed map and ordinary country commands.
+
+`GameState::battalion_composition` reads derived counts of on-map
+Battalions through effective parents. Validated membership rebuilds the
+index, and removal subtracts a leaf through its current ancestors. The
+client uses these counts in the command dossier. Local zoom fractions
+continue to reflect physical locations. A [mixed waypoint](battalion-mobility-v1.md)
+retains its admitted terrain costs. A later attachment changes the roster
+without changing the accepted journey. Local screens contribute additional
+indexed cells to force reports only within the existing observation rules.
+
+`state/command_lifecycle.rs` checks sources after a permanent handoff
+commits. An eligible empty runtime Corps, Army or Army Group can release
+its dedicated HQ. Each release checks its immediate parent in turn.
+`SetCommandRetention` and `DisbandEmptyCommand` go through country
+validation. Inactive identities preserve historical links. Released HQs
+leave occupancy, orders, active selection and staffing. National accounts
+receive actual staff and unspent stock back once. A named officer can fill
+a funded vacancy again without adding people to the pool.
+
+Save V17 carries specialised profiles, mixed pace and command lifecycle
+state when needed. Earlier infantry games retain their original envelope.
+The composition cache, guide progress and observed race lead are local or
+reconstructed. See the [player exercises](specialised-battalion-roles-v1.md)
+and [verification report](specialised-battalion-roles-v1-verification.md).
+
 ## Strategic Redeployment V1
 
 [Player controls and reviews](strategic-redeployment-v1.md) use

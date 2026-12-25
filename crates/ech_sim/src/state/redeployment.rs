@@ -241,13 +241,19 @@ impl GameState {
         }
         if let Some(side) = side.filter(|_| !origins.is_empty()) {
             let mut routes = self.redeployment_routes(&origins, target, side);
+            let pace = crate::movement::mixed_pace(routes.iter().filter_map(|(&id, result)| {
+                let path = result.as_ref().ok()?.path();
+                (path.len() > 1 && path.first() == origins.get(&id))
+                    .then(|| self.unit(id))
+                    .flatten()
+            }));
             for (id, origin) in origins {
                 let route = routes.remove(&id).unwrap_or(Err(Failure::NoRoute));
                 match route {
                     Ok(route)
                         if route.path().first() == Some(&origin) && route.path().len() > 1 =>
                     {
-                        if let Some(assignment) = self.install_transport(id, route, append) {
+                        if let Some(assignment) = self.install_transport(id, route, append, pace) {
                             result.assigned.push(assignment);
                         } else {
                             result.unassigned.push(GroupUnitFailure {
@@ -285,9 +291,10 @@ impl GameState {
         unit_id: UnitId,
         route: PlannedRoute,
         append: bool,
+        pace: Option<[u16; 3]>,
     ) -> Option<GroupUnitAssignment> {
         let destination = *route.path().last()?;
-        let travel = self.transport_travel(unit_id, &route);
+        let travel = self.transport_travel(unit_id, &route, pace);
         let rules = self.transport.rules;
         let eta = TravelTicks::new(
             travel
@@ -295,7 +302,10 @@ impl GameState {
                 .saturating_add(u64::from(rules.preparation_ticks))
                 .saturating_add(u64::from(rules.reassembly_ticks)),
         );
-        let cause = UnitEntryCause::Redeployment;
+        let cause = pace.map_or(
+            UnitEntryCause::Redeployment,
+            UnitEntryCause::PacedRedeployment,
+        );
         let source = MovementPlanSource::GroupArea;
         let result = if self.appendable_plan(unit_id, append).is_some() {
             let order = self.orders.get_mut(&unit_id)?;
@@ -382,7 +392,11 @@ impl GameState {
         {
             self.transport.queued.remove(&id);
         }
-        let travel = self.transport_travel(id, &route);
+        let travel = self.transport_travel(
+            id,
+            &route,
+            self.order(id).and_then(MovementOrder::march_pace),
+        );
         if let Some(order) = self.orders.get_mut(&id) {
             order.set_active_route(Some(route));
             order.set_status(OrderStatus::Waiting);
@@ -391,9 +405,17 @@ impl GameState {
         self.begin_transport(id, travel);
     }
 
-    fn transport_travel(&self, id: UnitId, route: &PlannedRoute) -> TravelTicks {
+    fn transport_travel(
+        &self,
+        id: UnitId,
+        route: &PlannedRoute,
+        pace: Option<[u16; 3]>,
+    ) -> TravelTicks {
         TravelTicks::new(route.path().windows(2).fold(0u64, |cost, pair| {
-            cost.saturating_add(self.transport_edge_duration(id, pair[0], pair[1]).value())
+            cost.saturating_add(
+                self.transport_edge_duration(id, pair[0], pair[1], pace)
+                    .value(),
+            )
         }))
     }
 
@@ -404,10 +426,20 @@ impl GameState {
         id: UnitId,
         from: MicroHexCoord,
         to: MicroHexCoord,
+        pace: Option<[u16; 3]>,
     ) -> TravelTicks {
         let Some(cost) = self.adjacent_travel_cost(id, from, to) else {
             return TravelTicks::new(1);
         };
+        let delay = pace
+            .and_then(|pace| {
+                Some(crate::movement::pace_delay(
+                    self.unit(id)?,
+                    self.map.get(to)?.terrain(),
+                    pace,
+                ))
+            })
+            .unwrap_or_default();
         if cost.contact_friction != TravelTicks::ZERO
             || (self.contact_friction().delay() == TravelTicks::ZERO
                 && self.unit(id).is_some_and(|unit| {
@@ -415,12 +447,13 @@ impl GameState {
                         || self.has_hostile_adjacent(unit.faction(), to)
                 }))
         {
-            return cost.total;
+            return TravelTicks::new(cost.total.value().saturating_add(delay));
         }
         let speed = u64::from(self.transport.rules.speed_multiplier);
         TravelTicks::new(
             cost.terrain_and_elevation
                 .value()
+                .saturating_add(delay)
                 .div_ceil(speed)
                 .saturating_add(cost.river_crossing.value()),
         )
@@ -542,6 +575,16 @@ impl GameState {
             return Err("invalid transport rules or ownership");
         }
         for (&id, order) in &self.orders {
+            if order
+                .waypoints()
+                .filter_map(crate::MovementWaypoint::march_pace)
+                .any(|pace| {
+                    self.unit(id)
+                        .is_none_or(|unit| !crate::movement::valid_pace(unit, pace))
+                })
+            {
+                return Err("invalid mixed column pace");
+            }
             let active = order.front_entry_cause() == Some(UnitEntryCause::Redeployment);
             if transport.active(id) != active {
                 return Err("strategic waypoint has inconsistent transport authority");
@@ -715,6 +758,102 @@ mod tests {
         };
         matches!(state.apply_command(&command), CommandResult::GroupAreaMove(group)
             if group.assigned.len() == 1 && group.assigned[0].destination == cell(q))
+    }
+
+    #[test]
+    fn specialised_mixed_orders_keep_leg_pace_through_queues_and_replay() {
+        let fast = UnitId::new(2);
+        let mut game = fixture();
+        game.insert_unit(Unit::new_battalion(
+            fast,
+            FactionId::SideA,
+            "Scout",
+            cell(-4),
+            crate::BattalionType::MotorisedRecon,
+        ))
+        .unwrap();
+        let expected = Some([6, 9, 18]);
+        let mut single = game.clone();
+        single.apply_command(&GameCommand::PlayerOrder {
+            unit_ids: vec![fast],
+            target: cell(1),
+            append: false,
+        });
+        single.advance_ticks(3);
+        assert_eq!(single.unit(fast).unwrap().position(), cell(-3));
+        assert_eq!(single.order(fast).unwrap().march_pace(), None);
+        let result = game.apply_command(&GameCommand::PlayerOrder {
+            unit_ids: vec![fast, ID],
+            target: cell(1),
+            append: false,
+        });
+        assert!(
+            matches!(result, CommandResult::GroupAreaMove(ref group) if group.assigned.len()==2),
+            "{result:?}"
+        );
+        game.advance_ticks(3);
+        for id in [ID, fast] {
+            assert_eq!(game.unit(id).unwrap().position(), cell(-4));
+            let order = game.order(id).unwrap();
+            assert_eq!(order.march_pace(), expected);
+            assert_eq!(
+                order.estimated_remaining(&game).value(),
+                order
+                    .active_route()
+                    .unwrap()
+                    .route()
+                    .total_duration()
+                    .value()
+                    - 3
+            );
+        }
+        let result = game.apply_command(&GameCommand::Redeploy {
+            unit_ids: vec![fast, ID],
+            target: cell(7),
+            append: true,
+        });
+        assert!(
+            matches!(result, CommandResult::GroupAreaMove(ref group) if group.assigned.len()==2),
+            "{result:?}"
+        );
+        game.apply_command(&GameCommand::PlayerMove {
+            unit_ids: vec![fast],
+            target: cell(-2),
+            append: true,
+        });
+        let legs = game.order(fast).unwrap().waypoints().collect::<Vec<_>>();
+        assert_eq!(
+            legs.iter().map(|leg| leg.march_pace()).collect::<Vec<_>>(),
+            vec![expected, expected, None]
+        );
+        assert_eq!(legs[1].entry_cause(), UnitEntryCause::Redeployment);
+        assert!(!legs[1].entry_cause().permits_territorial_capture());
+        let mut replay = FrozenSimulation::capture(&game)
+            .unwrap()
+            .restore(game.map.clone())
+            .unwrap();
+        let mut saw_transport = false;
+        for _ in 0..115 {
+            game.advance_one_tick();
+            replay.advance_one_tick();
+            assert_eq!(game, replay);
+            if let Some(status) = game.redeployment(fast)
+                && status.phase == RedeploymentPhase::Preparing
+            {
+                saw_transport = true;
+                let order = game.order(fast).unwrap();
+                assert_eq!(order.march_pace(), expected);
+                let edges = order.active_route().unwrap().route().path().len() - 1;
+                assert_eq!(
+                    game.transport.active[&fast].travel.value(),
+                    2 * edges as u64
+                );
+            }
+        }
+        assert!(saw_transport);
+        assert_eq!(game.unit(fast).unwrap().position(), cell(-2));
+        assert!(game.has_player_order(fast));
+        game.validate_movement_order_index().unwrap();
     }
 
     fn restart(state: &GameState) -> GameState {

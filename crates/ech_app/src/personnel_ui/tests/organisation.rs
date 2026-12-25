@@ -483,6 +483,153 @@ fn admit_review(world: &mut World) {
 }
 
 #[test]
+fn organisation_specialised_last_corps_retention_disband_and_selection_cleanup() {
+    for retain in [false, true] {
+        let (mut world, home, corps) = army_fixture(2);
+        assert_eq!(corps.len(), 1);
+        let unit = UnitId::new(1001);
+        let source = corps[0];
+        let hq = world
+            .resource::<SimulationResource>()
+            .state()
+            .oob()
+            .formation(home)
+            .unwrap()
+            .hq_unit()
+            .unwrap();
+        let ech_sim::CommandResult::ArmyFormation(ech_sim::ArmyFormationResult::Created {
+            army: receiver,
+            ..
+        }) = world
+            .resource_mut::<SimulationResource>()
+            .apply_player_command(&GameCommand::FormArmy {
+                issuing_faction: FactionId::SideA,
+                subordinate_formations: vec![FormationId::new(140)],
+            })
+            .unwrap()
+        else {
+            panic!("valid receiving Army")
+        };
+        if retain {
+            world.resource_mut::<FormationSelection>().select(home);
+            show(&mut world, HudDetails::Assignment);
+            press(&mut world, Duty(handoff::Duty::RetainCommand));
+            admit_review(&mut world);
+        }
+        world.resource_mut::<FormationSelection>().select(source);
+        show(&mut world, HudDetails::Assignment);
+        press(&mut world, Assign);
+        let slot = world
+            .resource::<PersonnelUi>()
+            .manager
+            .tree
+            .iter()
+            .position(|(id, _, _)| *id == receiver)
+            .unwrap();
+        manager::click_row(&mut world, Tree(slot), false, false);
+        show(&mut world, HudDetails::Assignment);
+        let review = world
+            .resource::<PersonnelUi>()
+            .manager
+            .review
+            .as_ref()
+            .unwrap();
+        assert!(review.description.impact.contains("last report"));
+        admit_review(&mut world);
+        let sim = world.resource::<SimulationResource>();
+        let state = sim.state();
+        assert_eq!(
+            state
+                .oob()
+                .effective_parent(source, state.clock().elapsed())
+                .unwrap()
+                .id(),
+            receiver
+        );
+        assert_eq!(state.oob().formation(home).unwrap().is_active(), retain);
+        assert_eq!(state.unit(hq).unwrap().is_on_map(), retain);
+        if retain {
+            world.resource_mut::<FormationSelection>().select(home);
+            show(&mut world, HudDetails::Assignment);
+            press(&mut world, Duty(handoff::Duty::AllowDisband));
+            admit_review(&mut world);
+            press(&mut world, Duty(handoff::Duty::DisbandEmpty));
+            admit_review(&mut world);
+        }
+        world
+            .resource_mut::<FormationSelection>()
+            .replace_commands(&[home, receiver], Some(home));
+        world
+            .resource_mut::<MapSelection>()
+            .select_unit(unit, FactionId::SideA, false);
+        world
+            .resource_mut::<MapSelection>()
+            .select_unit(hq, FactionId::SideA, true);
+        world
+            .run_system_once(crate::selection::reconcile_command_selection)
+            .unwrap();
+        assert_eq!(
+            world.resource::<FormationSelection>().selected(),
+            Some(receiver)
+        );
+        assert_eq!(
+            world.resource::<MapSelection>().single_selected_unit(),
+            Some(unit)
+        );
+        let state = world.resource::<SimulationResource>().state();
+        assert_eq!(
+            state.unit(hq).unwrap().disposition(),
+            ech_sim::UnitDisposition::Disbanded
+        );
+        assert!(state.unit(unit).unwrap().is_on_map());
+        world.resource_mut::<MapSelection>().clear_units();
+        world.resource_mut::<FormationSelection>().select(source);
+        show(&mut world, HudDetails::Assignment);
+        let options = handoff::options(world.resource(), world.resource());
+        assert!(!options.buttons.contains(&handoff::Duty::Organic));
+    }
+}
+
+#[test]
+fn organisation_specialised_retention_rechecks_selection_before_confirming() {
+    let (mut world, army, corps) = army_fixture(4);
+    world.resource_mut::<FormationSelection>().select(army);
+    show(&mut world, HudDetails::Assignment);
+    let initial = world.resource::<SimulationResource>().state().clone();
+    press(&mut world, Duty(handoff::Duty::RetainCommand));
+    assert_eq!(world.resource::<SimulationResource>().state(), &initial);
+    assert!(world.resource::<CommandQueue>().is_empty());
+    world.resource_mut::<FormationSelection>().select(corps[0]);
+    press(&mut world, Confirm);
+    assert!(world.resource::<CommandQueue>().is_empty());
+    assert_eq!(world.resource::<SimulationResource>().state(), &initial);
+
+    world.resource_mut::<FormationSelection>().select(army);
+    show(&mut world, HudDetails::Assignment);
+    press(&mut world, Duty(handoff::Duty::RetainCommand));
+    admit_review(&mut world);
+    assert!(
+        world
+            .resource::<SimulationResource>()
+            .state()
+            .command_retained(army)
+    );
+    assert!(
+        world
+            .resource::<PersonnelUi>()
+            .feedback
+            .contains("Retained")
+    );
+    press(&mut world, Duty(handoff::Duty::AllowDisband));
+    admit_review(&mut world);
+    let state = world.resource::<SimulationResource>().state();
+    assert!(!state.command_retained(army));
+    assert!(state.oob().formation(army).unwrap().is_active());
+    assert!(state.can_disband_empty_command(army).is_err());
+    assert!(state.units().eq(initial.units()));
+}
+
+#[test]
 fn organisation_detaches_an_organic_corps_and_reviews_return() {
     let (mut world, army, corps) = army_fixture(4);
     let source = corps[0];

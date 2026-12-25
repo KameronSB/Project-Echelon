@@ -158,11 +158,50 @@ pub(crate) fn selection_outline(selection: Option<&Option<Color>>, hovered: bool
 
 #[derive(Clone, Copy, Debug, Default, Eq, Ord, PartialEq, PartialOrd)]
 pub(crate) enum CounterSymbol {
+    // Infantry remains first so the ordered micro-stack range starts here.
     Infantry,
+    MotorisedInfantry,
+    CavalryRecon,
+    MotorisedRecon,
+    ArmouredCarRecon,
+    LightArmour,
     Headquarters,
     ForceTotal,
     #[default]
     Mixed,
+}
+
+impl From<ech_sim::BattalionType> for CounterSymbol {
+    fn from(kind: ech_sim::BattalionType) -> Self {
+        use ech_sim::BattalionType;
+        match kind {
+            BattalionType::Infantry => Self::Infantry,
+            BattalionType::MotorisedInfantry => Self::MotorisedInfantry,
+            BattalionType::CavalryRecon => Self::CavalryRecon,
+            BattalionType::MotorisedRecon => Self::MotorisedRecon,
+            BattalionType::ArmouredCarRecon => Self::ArmouredCarRecon,
+            BattalionType::LightArmour => Self::LightArmour,
+        }
+    }
+}
+
+impl CounterSymbol {
+    pub(crate) fn for_unit(unit: &ech_sim::Unit) -> Self {
+        unit.battalion_type().map_or(Self::Headquarters, Self::from)
+    }
+
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Infantry => "infantry",
+            Self::MotorisedInfantry => "motorised infantry",
+            Self::CavalryRecon => "cavalry recon",
+            Self::MotorisedRecon => "motorised recon",
+            Self::ArmouredCarRecon => "armoured car recon",
+            Self::LightArmour => "light armour",
+            Self::Headquarters => "HQ",
+            Self::Mixed | Self::ForceTotal => "mixed/unknown type",
+        }
+    }
 }
 
 /// Cached presentation content. Values are never command rosters or authority.
@@ -250,6 +289,34 @@ fn symbol_strokes(symbol: CounterSymbol) -> Vec<Stroke> {
     ];
     lines.extend(match symbol {
         CounterSymbol::Infantry => vec![(1., 1., 17., 11.), (1., 11., 17., 1.)],
+        // Motor transport adds a pair of wheels. The single diagonal is
+        // reconnaissance, the track outline denotes armour.
+        CounterSymbol::MotorisedInfantry => vec![
+            (1., 1., 17., 8.),
+            (1., 8., 17., 1.),
+            (4., 8.5, 5., 8.5),
+            (13., 8.5, 14., 8.5),
+        ],
+        CounterSymbol::CavalryRecon => vec![(1., 11., 17., 1.)],
+        CounterSymbol::MotorisedRecon => {
+            vec![(1., 8., 17., 1.), (4., 8.5, 5., 8.5), (13., 8.5, 14., 8.5)]
+        }
+        CounterSymbol::ArmouredCarRecon | CounterSymbol::LightArmour => {
+            let mut track = vec![
+                (5., 3., 13., 3.),
+                (13., 3., 15.5, 5.),
+                (15.5, 5., 15.5, 7.),
+                (15.5, 7., 13., 9.),
+                (13., 9., 5., 9.),
+                (5., 9., 2.5, 7.),
+                (2.5, 7., 2.5, 5.),
+                (2.5, 5., 5., 3.),
+            ];
+            if symbol == CounterSymbol::ArmouredCarRecon {
+                track.push((1., 11., 17., 1.));
+            }
+            track
+        }
         CounterSymbol::Headquarters => vec![
             (3., 3., 3., 9.),
             (7., 3., 7., 9.),
@@ -941,6 +1008,35 @@ mod tests {
     fn pixel(image: &Image, x: usize, y: usize) -> &[u8] {
         let start = ((y * 4 + 2) * image.width() as usize + x * 4 + 2) * 4;
         &image.data.as_ref().unwrap()[start..start + 4]
+    }
+
+    #[test]
+    fn specialised_battalion_symbols_have_unique_rasters_for_both_sides() {
+        for faction in [FactionId::SideA, FactionId::SideB] {
+            let mut artwork = std::collections::BTreeSet::new();
+            for kind in ech_sim::BattalionType::ALL {
+                let unit = ech_sim::Unit::new_battalion(
+                    ech_sim::UnitId::new(1),
+                    faction,
+                    "Test",
+                    ech_core::MicroHexCoord::new(-1, 0),
+                    kind,
+                );
+                let symbol = CounterSymbol::for_unit(&unit);
+                assert_eq!(symbol, CounterSymbol::from(kind));
+                let (app, root) = fixture(CounterContent {
+                    faction,
+                    symbol,
+                    echelon: Some("II"),
+                    count: "1".to_owned(),
+                    ..default()
+                });
+                assert!(
+                    artwork.insert(face_image(&app, root).data.clone()),
+                    "{kind:?}"
+                );
+            }
+        }
     }
 
     #[test]

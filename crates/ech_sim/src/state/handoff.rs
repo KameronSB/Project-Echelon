@@ -134,13 +134,28 @@ impl GameState {
             HandoffRecord {
                 id,
                 preview: preview.clone(),
-                status,
+                status: status.clone(),
                 requested,
                 next_check: SimTick::new(requested.value() + RETRY),
                 deadline: SimTick::new(deadline),
             },
         );
+        if status == HandoffStatus::Completed {
+            self.finish_reporting_transfer(preview);
+        }
         result
+    }
+
+    fn finish_reporting_transfer(&mut self, p: &HandoffPreview) {
+        if matches!(
+            p.action,
+            Action::ReportTo(_)
+                | Action::ReportToArmy { .. }
+                | Action::ReportAndJoin { .. }
+                | Action::Organic
+        ) {
+            self.retire_empty_sources(p.parents.iter().flatten().copied().collect());
+        }
     }
 
     pub(super) fn cancel_handoff(&mut self, actor: Option<CountryId>, id: u64) -> Outcome {
@@ -200,7 +215,7 @@ impl GameState {
                 if status != record.status {
                     self.handoffs.revision = self.handoffs.revision.saturating_add(1);
                 }
-                record.status = status;
+                record.status = status.clone();
                 if matches!(record.status, HandoffStatus::Waiting(_)) {
                     record.next_check = SimTick::new(
                         now.value()
@@ -208,6 +223,9 @@ impl GameState {
                             .min(record.deadline.value()),
                     );
                 }
+            }
+            if status == HandoffStatus::Completed {
+                self.finish_reporting_transfer(p);
             }
         }
         changed

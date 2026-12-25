@@ -2,6 +2,8 @@ mod army_operations;
 mod battle_groups;
 mod cohesion;
 mod command_hierarchy;
+mod command_lifecycle;
+pub(crate) use command_lifecycle::CommandLifecycle;
 mod command_summaries;
 mod containment;
 mod continuity;
@@ -609,7 +611,11 @@ pub struct GameState {
     #[serde(skip)]
     pub(crate) transport: redeployment::Transport,
     #[serde(skip)]
+    pub(crate) lifecycle: CommandLifecycle,
+    #[serde(skip)]
     pub(crate) tactical_advance_scopes: BTreeMap<FrontLineOrderId, TacticalAdvanceScope>,
+    #[serde(skip)]
+    composition: NonAuthoritative<BTreeMap<FormationId, [u32; 6]>>,
     #[serde(skip)]
     strength: NonAuthoritative<strength::StrengthCache>,
     #[serde(skip)]
@@ -785,13 +791,23 @@ impl GameState {
         participants: &[UnitId],
         target: MicroHexCoord,
     ) -> u32 {
+        let terrain = self.map.get(target).map(|tile| tile.terrain());
         participants
             .iter()
             .filter_map(|id| self.units.get(id))
             .map(|unit| {
                 let ordinary = self.aggregate_unit_combat_value(&[unit.id()], true);
-                crate::combat::scale_attack_remaining(
+                let terrain_adjusted = terrain.zip(unit.battalion_definition()).map_or(
                     ordinary,
+                    |(terrain, definition)| {
+                        crate::combat::scale_attack_remaining(
+                            ordinary,
+                            definition.terrain_attack_percent(terrain) * 100,
+                        )
+                    },
+                );
+                crate::combat::scale_attack_remaining(
+                    terrain_adjusted,
                     self.river_crossings
                         .attack_remaining_basis_points(unit.position(), target),
                 )
@@ -834,6 +850,8 @@ impl GameState {
             force_policy: Default::default(),
             player_orders: Default::default(),
             transport: Default::default(),
+            composition: Default::default(),
+            lifecycle: Default::default(),
             tactical_advance_scopes: Default::default(),
             strength: Default::default(),
             frontage_missions: Default::default(),
@@ -1159,6 +1177,8 @@ impl GameState {
             if self.command.graph_revision.is_some() {
                 self.refresh_command_graph();
                 self.refresh_operational_summaries();
+            } else {
+                self.rebuild_battalion_composition();
             }
         }
         self.refresh_personnel_command_indexes();
@@ -1246,7 +1266,8 @@ impl GameState {
         changed_units.extend(self.process_pending_headquarters_positioning());
         #[cfg(test)]
         let timer = self.stage_start();
-        changed_units.extend(self.process_movement());
+        let mut countdowns = Vec::new();
+        changed_units.extend(self.process_movement_steps(&mut countdowns));
         // Captures may invalidate the source before another automatic contact.
         changed_units.extend(self.suspend_blocked_offensives());
         changed_units.extend(self.process_destination_intents());
@@ -1279,9 +1300,13 @@ impl GameState {
         changed_units.extend(self.refresh_formation_relocations());
         changed_units.extend(relocation_changes);
         changed_units.extend(self.process_handoffs());
+        // In-flight edge countdowns are observable order progress, but do
+        // not change strength, position or recovery eligibility. Independent
+        // changes (e.g. replacements in transit) still dirty the unit above.
+        self.note_command_unit_changes(&changed_units);
+        changed_units.extend(countdowns);
         changed_units.sort_unstable();
         changed_units.dedup();
-        self.note_command_unit_changes(&changed_units);
         self.refresh_operational_summaries();
         #[cfg(test)]
         let timer = self.stage_start();
@@ -1743,7 +1768,9 @@ impl GameState {
             return Err(AttackUnitFailureReason::NonCombatUnit);
         }
         match unit.disposition() {
-            UnitDisposition::Defeated => return Err(AttackUnitFailureReason::Defeated),
+            UnitDisposition::Defeated | UnitDisposition::Disbanded => {
+                return Err(AttackUnitFailureReason::Defeated);
+            }
             UnitDisposition::Routed => {
                 return Err(AttackUnitFailureReason::Routed {
                     disposition: UnitDisposition::Routed,
@@ -2187,6 +2214,12 @@ impl GameState {
                 *decision,
                 *approve,
             )),
+            GameCommand::SetCommandRetention { formation, retain } => {
+                self.command_lifecycle_action(actor, *formation, Some(*retain))
+            }
+            GameCommand::DisbandEmptyCommand { formation } => {
+                self.command_lifecycle_action(actor, *formation, None)
+            }
             GameCommand::Reorganise { preview, .. } => {
                 CommandResult::Handoff(self.admit_handoff(actor, preview))
             }
@@ -6359,6 +6392,12 @@ impl GameState {
             return CommandResult::UnknownUnit(unit_id);
         };
 
+        if matches!(
+            disposition,
+            UnitDisposition::Defeated | UnitDisposition::Disbanded
+        ) {
+            return CommandResult::UnitDefeated(unit_id);
+        }
         // Physical HQs deliberately remain on the existing friendly-only,
         // move-only command path. They never acquire contact state.
         if role == UnitRole::Headquarters {
@@ -6386,9 +6425,6 @@ impl GameState {
                 self.note_manual_headquarters_destination(unit_id, destination);
             }
             return result;
-        }
-        if disposition == UnitDisposition::Defeated {
-            return CommandResult::UnitDefeated(unit_id);
         }
         if !organised {
             return CommandResult::UnitCannotAdvance(unit_id);
@@ -7041,6 +7077,14 @@ impl GameState {
             }
         }
         accepted.sort_unstable_by_key(|(unit_id, _, _)| *unit_id);
+        // Freeze the accepted movement cohort. Explicit attacks and their
+        // queued destination intents keep their own approach and contact rules.
+        let pace = if !kind.advance() && accepted.len() > 1 {
+            crate::movement::mixed_pace(accepted.iter().filter_map(|(id, ..)| self.unit(*id)))
+        } else {
+            None
+        };
+        let cause = pace.map_or(UnitEntryCause::GroupMovement, UnitEntryCause::PacedGroup);
         for (unit_id, destination, arrival) in accepted {
             // A shift-click extends the player's queue, never an automatic route.
             let queued_intent = append
@@ -7070,14 +7114,14 @@ impl GameState {
                 self.append_movement_waypoint(
                     unit_id,
                     destination,
-                    UnitEntryCause::GroupMovement,
+                    cause,
                     MovementPlanSource::GroupArea,
                 )
             } else {
                 self.replace_movement_plan(
                     unit_id,
                     destination,
-                    UnitEntryCause::GroupMovement,
+                    cause,
                     MovementPlanSource::GroupArea,
                 )
             };
@@ -7087,11 +7131,20 @@ impl GameState {
                 | CommandResult::DestinationIntentSet { .. }
                 | CommandResult::DestinationIntentAppended { .. }) => {
                     self.note_manual_headquarters_destination(unit_id, destination);
+                    let estimated_arrival = if pace.is_some() && !queued_intent {
+                        // A later waypoint has no retained route until activation.
+                        self.order(unit_id)
+                            .filter(|order| order.waypoint_count() == 1)
+                            .and_then(MovementOrder::active_route)
+                            .map(|leg| leg.route().total_duration())
+                    } else {
+                        Some(arrival)
+                    };
                     result.assigned.push(GroupUnitAssignment {
                         unit_id,
                         destination,
                         result: Box::new(accepted),
-                        estimated_arrival: Some(arrival),
+                        estimated_arrival,
                     })
                 }
                 CommandResult::AttackOrder(rejected) => {
@@ -7274,6 +7327,15 @@ impl GameState {
 
         let plan = if local {
             crate::movement::plan_local_route_from(self, unit_id, origin, destination)
+        } else if let Some(pace) = entry_cause.pace() {
+            crate::movement::plan_column_route(
+                self,
+                unit_id,
+                origin,
+                destination,
+                pace,
+                is_headquarters,
+            )
         } else if is_headquarters {
             crate::movement::plan_friendly_route_from(
                 self,
@@ -7406,7 +7468,16 @@ impl GameState {
         if let Some(result) = self.destination_rejection(unit_id, destination) {
             return result;
         }
-        let route = if is_headquarters {
+        let route = if let Some(pace) = entry_cause.pace() {
+            crate::movement::plan_column_route(
+                self,
+                unit_id,
+                origin,
+                destination,
+                pace,
+                is_headquarters,
+            )
+        } else if is_headquarters {
             crate::movement::plan_friendly_route_from(
                 self,
                 unit_id,
@@ -7630,7 +7701,9 @@ impl GameState {
             return vec![unit_id];
         };
         let terminal_reason = match disposition {
-            UnitDisposition::Defeated => Some(DestinationIntentFailureReason::UnitDefeated),
+            UnitDisposition::Defeated | UnitDisposition::Disbanded => {
+                Some(DestinationIntentFailureReason::UnitDefeated)
+            }
             UnitDisposition::Routed => Some(DestinationIntentFailureReason::UnitRouted),
             UnitDisposition::Active if !organised => {
                 Some(DestinationIntentFailureReason::UnitCannotManoeuvre)
@@ -8069,9 +8142,7 @@ impl GameState {
             }
             let state = match self.units.get(&participant.unit_id()) {
                 None => ParticipantState::Invalid,
-                Some(unit) if unit.disposition() == UnitDisposition::Defeated => {
-                    ParticipantState::Defeated
-                }
+                Some(unit) if !unit.is_on_map() => ParticipantState::Defeated,
                 Some(unit)
                     if unit.disposition() == UnitDisposition::Routed
                         || unit.organisation().value() == 0
@@ -8105,9 +8176,7 @@ impl GameState {
             }
             let state = match self.units.get(&participant.unit_id()) {
                 None => ParticipantState::Invalid,
-                Some(unit) if unit.disposition() == UnitDisposition::Defeated => {
-                    ParticipantState::Defeated
-                }
+                Some(unit) if !unit.is_on_map() => ParticipantState::Defeated,
                 Some(unit)
                     if unit.disposition() == UnitDisposition::Routed
                         || unit.organisation().value() == 0
@@ -8461,13 +8530,17 @@ impl GameState {
     }
 
     fn defeat_unit(&mut self, unit_id: UnitId) {
+        self.remove_unit_from_map(unit_id, false);
+    }
+
+    fn remove_unit_from_map(&mut self, unit_id: UnitId, disband: bool) {
         let Some((coordinate, faction, represented_before, already_defeated)) =
             self.units.get(&unit_id).map(|unit| {
                 (
                     unit.position(),
                     unit.faction(),
                     unit_represents_manoeuvre_strength(unit),
-                    unit.disposition() == UnitDisposition::Defeated,
+                    !unit.is_on_map(),
                 )
             })
         else {
@@ -8491,9 +8564,18 @@ impl GameState {
         self.player_orders.remove(&unit_id);
         self.fail_destination_intent(unit_id, DestinationIntentFailureReason::UnitDefeated);
         if let Some(unit) = self.units.get_mut(&unit_id) {
-            unit.mark_defeated();
+            if disband {
+                unit.mark_disbanded();
+            } else {
+                unit.mark_defeated();
+            }
         }
-        self.remove_defeated_personnel(unit_id);
+        self.remove_from_composition(unit_id);
+        if disband {
+            self.return_hq_resources(unit_id);
+        } else {
+            self.remove_defeated_personnel(unit_id);
+        }
         if let Some(order_id) = self.front_line_assignment_by_unit.get(&unit_id).copied() {
             self.remove_unit_from_front_line(order_id, unit_id);
         }
@@ -8627,7 +8709,7 @@ impl GameState {
         let Some(unit) = self.units.get(&unit_id) else {
             return false;
         };
-        !matches!(unit.disposition(), UnitDisposition::Defeated)
+        unit.is_on_map()
             && self.map.get(unit.position()).is_some()
             && unit.maximum_organisation().value() > 0
             && unit.organisation() < unit.maximum_organisation()
@@ -8674,7 +8756,7 @@ impl GameState {
             let base = match unit.disposition() {
                 UnitDisposition::Active => self.recovery_rules.active_stationary_per_pulse,
                 UnitDisposition::Routed => self.recovery_rules.routed_stationary_per_pulse,
-                UnitDisposition::Defeated => 0,
+                UnitDisposition::Defeated | UnitDisposition::Disbanded => 0,
             };
             let amount = crate::recovery::apply_recovery_modifier(
                 base,
@@ -8742,7 +8824,16 @@ impl GameState {
         changed
     }
 
+    #[cfg(test)]
     fn process_movement(&mut self) -> Vec<UnitId> {
+        let mut countdowns = Vec::new();
+        let mut changed = self.process_movement_steps(&mut countdowns);
+        changed.extend(countdowns);
+        changed.sort_unstable();
+        changed
+    }
+
+    fn process_movement_steps(&mut self, countdowns: &mut Vec<UnitId>) -> Vec<UnitId> {
         let active_ids: Vec<UnitId> = self
             .active_movement_order_ids
             .iter()
@@ -8759,14 +8850,14 @@ impl GameState {
 
         let mut changed = Vec::new();
         for id in active_ids {
-            if self.step_order(id) {
+            if self.step_order(id, countdowns) {
                 changed.push(id);
             }
         }
         changed
     }
 
-    fn step_order(&mut self, unit_id: UnitId) -> bool {
+    fn step_order(&mut self, unit_id: UnitId, countdowns: &mut Vec<UnitId>) -> bool {
         let Some(order) = self.orders.get(&unit_id) else {
             return false;
         };
@@ -8808,7 +8899,13 @@ impl GameState {
                 if leg.ticks_remaining_on_edge() == TravelTicks::ZERO {
                     return self.complete_edge(unit_id);
                 }
-                true
+                // Reserve scheduling consumes order progress too. Keep those
+                // notifications, and all phase/edge transitions, on the full path.
+                if self.command.reserve_by_unit.contains_key(&unit_id) {
+                    return true;
+                }
+                countdowns.push(unit_id);
+                false
             }
             OrderStatus::Blocked => self.try_unblock_order(unit_id),
             OrderStatus::Completed | OrderStatus::Cancelled => false,
@@ -9006,7 +9103,18 @@ impl GameState {
             self.activate_queued_redeployment(unit_id);
             return;
         }
-        let plan = if is_headquarters {
+        let plan = if let Some(pace) = self.order(unit_id).and_then(MovementOrder::march_pace)
+            && let Some(unit) = self.unit(unit_id)
+        {
+            crate::movement::plan_column_route(
+                self,
+                unit_id,
+                unit.position(),
+                destination,
+                pace,
+                is_headquarters || matches!(source, MovementPlanSource::FormationRelocation { .. }),
+            )
+        } else if is_headquarters {
             crate::movement::plan_front_line_deployment_route(self, unit_id, destination)
         } else {
             match source {
@@ -9080,9 +9188,20 @@ impl GameState {
             return TravelTicks::ZERO;
         };
         if order.front_entry_cause() == Some(UnitEntryCause::Redeployment) {
-            return self.transport_edge_duration(unit_id, leg.current_coordinate(), destination);
+            return self.transport_edge_duration(
+                unit_id,
+                leg.current_coordinate(),
+                destination,
+                order.march_pace(),
+            );
         }
-        crate::movement::edge_duration(self, unit, leg.current_coordinate(), destination)
+        crate::movement::paced_edge_duration(
+            self,
+            unit,
+            leg.current_coordinate(),
+            destination,
+            order.march_pace(),
+        )
     }
 
     /// Validates and applies one successful authoritative adjacent-coordinate entry.
@@ -9282,7 +9401,7 @@ fn destination_contact_changed_units(unit_id: UnitId, result: &AttackOrderResult
 fn unit_represents_manoeuvre_strength(unit: &Unit) -> bool {
     unit.role() == crate::UnitRole::Battalion
         && unit.may_initiate_combat()
-        && unit.disposition() != UnitDisposition::Defeated
+        && unit.is_on_map()
         && unit.strength().value() > 0
         && unit.has_fighting_personnel()
 }

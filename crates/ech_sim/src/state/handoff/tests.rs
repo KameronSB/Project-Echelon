@@ -8,6 +8,7 @@ const SIDE: FactionId = FactionId::SideA;
 
 mod direct_orders;
 mod player_orders;
+mod retirement;
 
 fn fixture() -> GameState {
     let map = generate_synthetic_map(SyntheticMapConfig::demonstration()).unwrap();
@@ -592,7 +593,15 @@ fn rapid_preview(command: &GameCommand) -> &HandoffPreview {
 
 fn two_corps_one_army(s: &mut GameState) -> (FormationId, [FormationId; 2]) {
     let (army_id, first) = army(s, &[110]);
-    let (_, second) = army(s, &[130]);
+    let (other, second) = army(s, &[130]);
+    // This fixture compares an unchanged physical roster during reporting.
+    issue(
+        s,
+        GameCommand::SetCommandRetention {
+            formation: other,
+            retain: true,
+        },
+    );
     complete(s, second, Action::ReportTo(army_id));
     (army_id, [first, second])
 }

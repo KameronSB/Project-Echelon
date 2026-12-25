@@ -348,15 +348,35 @@ impl GameState {
             .enumerate()
             .filter(|(_, c)| c.selectable && !selected.contains(&c.unit))
             .map(|(index, c)| {
-                let readiness = self.unit(c.unit).map_or(0, |unit| {
+                let unit = self.unit(c.unit);
+                let readiness = unit.map_or(0, |unit| {
                     u32::from(unit.organisation().value()) * 100
                         / u32::from(unit.maximum_organisation().value()).max(1)
                 });
-                (std::cmp::Reverse(readiness), index, c.unit)
+                // Among equally ready new candidates keep scouts forward.
+                // Prefer a mobile response on the participant's own terrain.
+                // The profile is immutable and position is already a planner input.
+                let response = unit.map(|unit| {
+                    let screen = unit
+                        .battalion_definition()
+                        .is_some_and(|definition| definition.observation_radius != 0);
+                    let relative_time = self.map.get(unit.position()).map(|tile| {
+                        let terrain = tile.terrain();
+                        let foot =
+                            MovementProfile::ProvisionalGround.terrain_entry_duration(terrain);
+                        unit.movement_profile()
+                            .terrain_entry_duration(terrain)
+                            .value()
+                            * 100
+                            / foot.value()
+                    });
+                    (screen, relative_time)
+                });
+                (std::cmp::Reverse(readiness), response, index, c.unit)
             })
             .collect::<Vec<_>>();
         additions.sort_unstable();
-        for (_, _, unit) in additions {
+        for (_, _, _, unit) in additions {
             if selected.len() >= target {
                 break;
             }

@@ -522,6 +522,20 @@ impl Sheet {
         }
         match tab {
             Page::Overview => {
+                let mix = ech_sim::BattalionType::ALL
+                    .into_iter()
+                    .zip(state.battalion_composition(id))
+                    .filter(|(_, count)| *count > 0)
+                    .map(|(kind, count)| format!("{count} × {}", kind.definition().label))
+                    .collect::<Vec<_>>();
+                result.row(
+                    "Effective Battalions",
+                    if mix.is_empty() {
+                        "No on-map Battalions".to_owned()
+                    } else {
+                        mix.join("\n")
+                    },
+                );
                 if summary.blocked_units > 0 {
                     let remedy = if state.formation_relocation(id).is_some_and(|plan| {
                         plan.participants
@@ -875,9 +889,10 @@ impl Sheet {
             )
         } else {
             format!(
-                "{} {} Battalion",
+                "{} {} {}",
                 crate::military::symbol(ech_sim::FormationKind::BattalionFormation),
-                crate::military::role(unit)
+                crate::military::role(unit),
+                unit.battalion_definition().map_or("Battalion", |p| p.label)
             )
         };
         let country = state
@@ -961,6 +976,51 @@ impl Sheet {
                 }
             }
             Page::Overview => {
+                if let Some(profile) = unit.battalion_definition() {
+                    result.row("Role", profile.purpose);
+                    let staff = account
+                        .and_then(|_| state.unit_personnel_status(id))
+                        .map_or_else(
+                            || format!("{} at establishment", profile.personnel.total()),
+                            |status| {
+                                format!(
+                                    "{} / {} personnel",
+                                    status.actual.total(),
+                                    status.authorised.total()
+                                )
+                            },
+                        );
+                    result.row("Personnel", staff);
+                    let [plains, hills, mountains] = profile.movement_ticks;
+                    result.row("Base travel", format!(
+                        "Plains {plains} · Hills {hills} · Mountains {mountains} ticks per hex before climbs or crossings"
+                    ));
+                    result.row(
+                        "Supply demand",
+                        format!("{}% of standard", profile.supply_percent),
+                    );
+                    result.row(
+                        "Full strength",
+                        format!(
+                            "Attack {} · Defence {} including {}% protection · Max organisation {}",
+                            profile.attack,
+                            profile.protected_defence(),
+                            profile.protection_percent,
+                            profile.max_organisation
+                        ),
+                    );
+                    let [plains, hills, mountains] = profile.attack_percent;
+                    result.row(
+                        "Terrain attack",
+                        format!("Plains {plains}% · Hills {hills}% · Mountains {mountains}%"),
+                    );
+                    if profile.observation_radius > 0 {
+                        result.row("Reconnaissance", format!(
+                            "Halt a ready scout near its Corps front, free of reserve or other duties. It can screen up to {} hexes for Corps and Army reports.",
+                            profile.observation_radius
+                        ));
+                    }
+                }
                 if let Some(duty) = state.unit_duty(id) {
                     if let Some(leaf) = state.oob().battalion_formation_for_unit(id) {
                         result.relationship(state, leaf.id());
@@ -1014,7 +1074,11 @@ impl Sheet {
         if let Some(home) = oob.administrative_parent(id)
             && reports.is_none_or(|r| r.id() != home.id())
         {
-            self.row("Organic parent", label(home));
+            if home.is_active() {
+                self.row("Organic parent", label(home));
+            } else {
+                self.row("Former command", format!("{} · disbanded", label(home)));
+            }
         }
     }
 
@@ -1055,6 +1119,11 @@ impl Sheet {
                 },
             ),
         );
+        if let Some([plains, hills, mountains]) = route.and_then(|order| order.march_pace()) {
+            self.row("Column pace", format!(
+                "Plains {plains} · Hills {hills} · Mountains {mountains} base ticks. The slowest member limits the column before transport modifiers."
+            ));
+        }
         if let Some(plan) = duty.offensive.and_then(|id| state.offensive_plan(id))
             && state.is_tactical_point(plan.id)
             && state

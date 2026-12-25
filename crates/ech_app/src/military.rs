@@ -1,7 +1,7 @@
 //! Presentation vocabulary shared by map, force browser and national command surfaces.
 //! A profile describes a physical counter. A command's name never implies a profile.
 use bevy::prelude::Color;
-use ech_sim::{CombatProfileId, CommanderMode, FormationId, FormationKind, GameState, Unit};
+use ech_sim::{BattalionType, CommanderMode, FormationId, FormationKind, GameState, Unit};
 
 pub(crate) fn symbol(kind: FormationKind) -> &'static str {
     crate::units::formation_echelon_marker(kind).unwrap_or(if kind == FormationKind::Force {
@@ -12,9 +12,56 @@ pub(crate) fn symbol(kind: FormationKind) -> &'static str {
 }
 
 pub(crate) fn role(unit: &Unit) -> &'static str {
-    match unit.combat_profile_id() {
-        CombatProfileId::InfantryBattalion => "[X]",
-        CombatProfileId::Headquarters => "HQ",
+    match unit.battalion_type() {
+        Some(BattalionType::Infantry) => "[X]",
+        Some(kind) => kind.definition().short_label,
+        None => "HQ",
+    }
+}
+
+/// Bind help to a physical ID, not the retained browser slot. Only the
+/// controlling country can inspect live staffing.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct BattalionHint {
+    id: ech_sim::UnitId,
+    kind: BattalionType,
+    staff: Option<(u64, u64)>,
+}
+
+impl BattalionHint {
+    pub(crate) fn read(
+        sim: &crate::simulation::SimulationResource,
+        id: ech_sim::UnitId,
+    ) -> Option<Self> {
+        let state = sim.state();
+        let unit = state.unit(id).filter(|unit| unit.is_on_map())?;
+        let kind = unit.battalion_type()?;
+        let staff = sim
+            .can_inspect_unit_personnel(id)
+            .then(|| state.unit_personnel_status(id))
+            .flatten()
+            .map(|status| (status.actual.total(), status.authorised.total()));
+        Some(Self { id, kind, staff })
+    }
+
+    pub(crate) fn compact(self) -> String {
+        let profile = self.kind.definition();
+        let [plain, hill, mountain] = profile.movement_ticks;
+        let staff = self.staff.map_or_else(
+            || format!("{} at establishment", profile.personnel.total()),
+            |(current, total)| format!("{current}/{total} personnel"),
+        );
+        format!(
+            "{}\n{staff} · Supply {}%\nBase attack {} · Defence {}\nPlains / hills / mountains · {plain} / {hill} / {mountain} ticks",
+            profile.label,
+            profile.supply_percent,
+            profile.attack,
+            profile.protected_defence()
+        )
+    }
+
+    pub(crate) fn text(self) -> String {
+        format!("{}\n{}", self.compact(), self.kind.definition().purpose)
     }
 }
 
@@ -53,6 +100,32 @@ pub(crate) fn policy(state: &GameState, id: FormationId) -> &'static str {
 mod tests {
     use super::*;
     use FormationKind::*;
+
+    #[test]
+    fn specialised_battalion_hints_distinguish_staffing_from_establishment() {
+        for kind in BattalionType::ALL {
+            let profile = kind.definition();
+            let staff = profile.personnel.total();
+            let hint = BattalionHint {
+                id: ech_sim::UnitId::new(41),
+                kind,
+                staff: Some((staff - 1, staff)),
+            };
+            let text = hint.text();
+            assert!(text.contains(profile.label) && text.contains(profile.purpose));
+            assert!(text.contains(&format!("{}/{staff} personnel", staff - 1)));
+            assert!(text.contains(&format!("Supply {}%", profile.supply_percent)));
+            let hidden = BattalionHint {
+                staff: None,
+                ..hint
+            }
+            .text();
+            assert!(
+                hidden.contains("at establishment")
+                    && !hidden.contains(&format!("{}/{staff}", staff - 1))
+            );
+        }
+    }
 
     #[test]
     fn military_vocabulary_preserves_command_grade_and_special_cases() {

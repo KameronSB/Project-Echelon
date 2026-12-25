@@ -92,7 +92,6 @@ struct ApproachClass<'a> {
 impl ApproachClass<'_> {
     fn matches(&self, unit: &Unit) -> bool {
         unit.faction() == self.representative.faction()
-            && unit.movement_profile() == self.representative.movement_profile()
             && unit.stack_cost() == self.representative.stack_cost()
     }
 }
@@ -148,13 +147,14 @@ struct AssemblyPlanner<'a> {
     append: bool,
     routing_work: FormationMarchRoutingWork,
     limits: AssemblyRoutingLimits,
+    pace: Option<[u16; 3]>,
 }
 
 impl<'a> AssemblyPlanner<'a> {
     fn new(
         state: &'a GameState,
         layout: AssemblyLayout,
-        units: impl Iterator<Item = &'a Unit>,
+        units: impl Iterator<Item = &'a Unit> + Clone,
         anchor: MicroHexCoord,
         append: bool,
     ) -> Self {
@@ -171,11 +171,14 @@ impl<'a> AssemblyPlanner<'a> {
     fn with_limits(
         state: &'a GameState,
         layout: AssemblyLayout,
-        units: impl Iterator<Item = &'a Unit>,
+        units: impl Iterator<Item = &'a Unit> + Clone,
         anchor: MicroHexCoord,
         append: bool,
         limits: AssemblyRoutingLimits,
     ) -> Self {
+        // Members march at one pace, so sharing an approach field still
+        // needs only faction and stack-cost compatibility.
+        let pace = crate::movement::mixed_pace(units.clone());
         let mut classes: Vec<ApproachClass<'a>> = Vec::new();
         for unit in units {
             let position = unit.position();
@@ -199,7 +202,7 @@ impl<'a> AssemblyPlanner<'a> {
             if class.origins.is_empty() {
                 continue;
             }
-            let approach = SharedFormationApproach::search(
+            let approach = SharedFormationApproach::search_column(
                 state,
                 class.representative,
                 std::mem::take(&mut class.origins),
@@ -207,6 +210,7 @@ impl<'a> AssemblyPlanner<'a> {
                 limits
                     .shared_nodes
                     .saturating_sub(routing_work.shared_nodes),
+                pace,
             );
             routing_work.shared_searches += 1;
             routing_work.shared_nodes += approach.nodes_visited();
@@ -244,6 +248,26 @@ impl<'a> AssemblyPlanner<'a> {
             append,
             routing_work,
             limits,
+            pace,
+        }
+    }
+
+    /// Excluded members cannot set the speed of the remaining column.
+    fn reprice_partial(&self, participants: &mut [RelocationAssignment]) {
+        if self.pace.is_none() {
+            return;
+        }
+        let pace = crate::movement::mixed_pace(
+            participants
+                .iter()
+                .filter_map(|p| self.state.unit(p.unit_id)),
+        );
+        if pace != self.pace {
+            for p in participants {
+                if let Some(unit) = self.state.unit(p.unit_id) {
+                    p.route.reprice(self.state, unit, pace);
+                }
+            }
         }
     }
 
@@ -401,6 +425,7 @@ impl<'a> AssemblyPlanner<'a> {
                     &self.layout.cells,
                     &self.closed,
                     available,
+                    self.pace,
                 );
                 self.routing_work.local_searches += 1;
                 self.routing_work.local_nodes += routes.nodes_visited();
@@ -449,6 +474,7 @@ impl<'a> AssemblyPlanner<'a> {
             candidates,
             &self.closed,
             remaining.min(RELOCATION_MAX_ROUTE_NODES_PER_UNIT),
+            self.pace,
         );
         self.routing_work.fallback_nodes += exact.nodes_visited();
         if exact.is_exhausted() {
@@ -618,6 +644,9 @@ impl GameState {
             });
         }
         participants.sort_by_key(|assignment| assignment.unit_id);
+        if !excluded.is_empty() {
+            planner.reprice_partial(&mut participants);
+        }
         let areas = planner
             .layout
             .centres

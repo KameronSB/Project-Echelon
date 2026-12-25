@@ -336,6 +336,15 @@ pub enum GameCommand {
         target: MicroHexCoord,
         append: bool,
     },
+    /// Keep the higher command after its last permanent transfer.
+    SetCommandRetention {
+        formation: FormationId,
+        retain: bool,
+    },
+    /// Explicitly release an idle, unretained and empty higher command.
+    DisbandEmptyCommand {
+        formation: FormationId,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -484,6 +493,14 @@ pub enum CommandResult {
     PlanResumed {
         unit_ids: Vec<UnitId>,
     },
+    CommandRetentionSet {
+        formation: FormationId,
+        retain: bool,
+    },
+    EmptyCommandDisbanded {
+        formation: FormationId,
+    },
+    CommandLifecycleRejected(String),
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
@@ -525,15 +542,38 @@ pub enum UnitEntryCause {
     HeadquartersPositioning,
     /// Strategic transport cannot capture territory.
     Redeployment,
+    /// Mixed-column waypoints retain the terrain costs agreed at admission.
+    /// The original variants remain byte-compatible for individual orders.
+    PacedGroup([u16; 3]),
+    PacedDeployment([u16; 3]),
+    PacedRedeployment([u16; 3]),
 }
 
 impl UnitEntryCause {
+    pub(crate) const fn pace(self) -> Option<[u16; 3]> {
+        match self {
+            Self::PacedGroup(pace)
+            | Self::PacedDeployment(pace)
+            | Self::PacedRedeployment(pace) => Some(pace),
+            _ => None,
+        }
+    }
+
+    const fn unpaced(self) -> Self {
+        match self {
+            Self::PacedGroup(_) => Self::GroupMovement,
+            Self::PacedDeployment(_) => Self::FrontlineDeployment,
+            Self::PacedRedeployment(_) => Self::Redeployment,
+            other => other,
+        }
+    }
+
     /// Whether this entry cause permits an otherwise capable unit to claim
     /// neutral or hostile territory.
     #[must_use]
     pub const fn permits_territorial_capture(self) -> bool {
         matches!(
-            self,
+            self.unpaced(),
             Self::OrdinaryMovement | Self::GroupMovement | Self::CombatAdvance
         )
     }
@@ -839,7 +879,12 @@ impl MovementWaypoint {
     }
     #[must_use]
     pub const fn entry_cause(self) -> UnitEntryCause {
-        self.entry_cause
+        self.entry_cause.unpaced()
+    }
+    /// Mixed column terrain costs (plains, hills, mountains) for this waypoint.
+    #[must_use]
+    pub const fn march_pace(self) -> Option<[u16; 3]> {
+        self.entry_cause.pace()
     }
 }
 
@@ -1022,11 +1067,12 @@ impl MovementPlan {
         for edge in first_edge..path.len() {
             if let Some(unit) = unit {
                 total = total
-                    .checked_add(crate::movement::edge_duration(
+                    .checked_add(crate::movement::paced_edge_duration(
                         state,
                         unit,
                         path[edge - 1],
                         path[edge],
+                        self.march_pace(),
                     ))
                     .unwrap_or(total);
             }
@@ -1062,6 +1108,14 @@ impl MovementPlan {
             .front()
             .copied()
             .map(MovementWaypoint::entry_cause)
+    }
+    /// The current leg's admitted mixed column pace, if applicable.
+    #[must_use]
+    pub fn march_pace(&self) -> Option<[u16; 3]> {
+        self.waypoints
+            .front()
+            .copied()
+            .and_then(MovementWaypoint::march_pace)
     }
     pub(crate) fn set_active_route(&mut self, route: Option<PlannedRoute>) {
         self.active_route = route.map(ActiveRouteLeg::new);

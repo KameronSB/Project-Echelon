@@ -64,6 +64,8 @@ pub enum StrengthConfidence {
     Unknown,
     Partial,
     Local,
+    /// The complete local sample includes additional screened ground.
+    Reconnaissance,
 }
 
 /// Bounds for the sampled footprint. Partial evidence has no known upper bound.
@@ -79,6 +81,8 @@ pub struct EnemyStrength {
     pub reserve: Option<StrengthRange>,
     pub provenance: StrengthProvenance,
     pub sampled_cells: usize,
+    /// Distinct extra cells observed by local reconnaissance, already included.
+    pub recon_cells: usize,
     pub complete: bool,
     /// The current opponent adapter reports defence observations only.
     pub attack_observed: bool,
@@ -89,6 +93,8 @@ impl EnemyStrength {
     pub fn confidence(&self) -> StrengthConfidence {
         if self.deployed.is_none() {
             StrengthConfidence::Unknown
+        } else if self.complete && self.recon_cells != 0 {
+            StrengthConfidence::Reconnaissance
         } else if self.complete {
             StrengthConfidence::Local
         } else {

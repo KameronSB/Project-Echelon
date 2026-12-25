@@ -453,6 +453,8 @@ pub(super) fn highlight(world: &mut World, guide: &Guide, stage: Stage) -> Optio
 #[derive(Resource, Default)]
 struct Driver {
     up: Option<(Vec2, MouseButton)>,
+    ctrl: bool,
+    previous: Option<(usize, Vec2)>,
     issued: Option<usize>,
     captured: Option<usize>,
     settled: Option<usize>,
@@ -461,6 +463,7 @@ struct Driver {
 }
 
 pub(super) fn smoke(world: &mut World, step: u8, directory: &std::path::Path) -> bool {
+    use super::roles::Stage as Role;
     use crate::clock::SpeedLevel;
     use Stage::*;
     if step == 10 {
@@ -474,11 +477,20 @@ pub(super) fn smoke(world: &mut World, step: u8, directory: &std::path::Path) ->
         return true;
     }
     if step == 15 {
-        eprintln!("Project Echelon guided redeployment smoke PASS");
+        eprintln!(
+            "Project Echelon guided {} smoke PASS",
+            std::env::var("ECH_GUIDED_LESSON").unwrap_or_default()
+        );
         world.write_message(bevy::app::AppExit::Success);
         return true;
     }
     if let Some((point, button)) = world.resource_mut::<Driver>().up.take() {
+        if world.resource::<Driver>().ctrl {
+            world
+                .resource_mut::<crate::session::ReviewBrowserProbe>()
+                .key = Some(KeyCode::ControlLeft);
+            world.resource_mut::<Driver>().ctrl = false;
+        }
         probe_point(world, point, Some((button, Edge::Up)));
         return false;
     }
@@ -507,8 +519,10 @@ pub(super) fn smoke(world: &mut World, step: u8, directory: &std::path::Path) ->
         crate::hud_probe::save_screenshot(world, directory.join("05-complete.ppm"));
         return true;
     };
-    if matches!(goal, Goal::Journey(Send(_) | Redirect))
-        && world.resource::<Driver>().located != Some(index)
+    if matches!(
+        goal,
+        Goal::Journey(Send(_) | Redirect) | Goal::Role(Role::Race(_)) | Goal::Order(..)
+    ) && world.resource::<Driver>().located != Some(index)
     {
         let point = button_rect(world, Control::Locate)
             .expect("guide Find button")
@@ -528,17 +542,21 @@ pub(super) fn smoke(world: &mut World, step: u8, directory: &std::path::Path) ->
         world.resource_mut::<Driver>().captured = Some(index);
         if matches!(
             goal,
-            Goal::Journey(
-                Send(_)
-                    | Moving
-                    | Redirect
-                    | Recovered
-                    | Faster
-                    | Assembled
-                    | HeldLine
-                    | Stopped
-                    | LoanArrived
-            )
+            Goal::Role(_)
+                | Goal::Order(..)
+                | Goal::Lend
+                | Goal::Return
+                | Goal::Journey(
+                    Send(_)
+                        | Moving
+                        | Redirect
+                        | Recovered
+                        | Faster
+                        | Assembled
+                        | HeldLine
+                        | Stopped
+                        | LoanArrived
+                )
         ) {
             crate::hud_probe::save_screenshot(world, directory.join(format!("stage-{index}.ppm")));
         }
@@ -550,7 +568,10 @@ pub(super) fn smoke(world: &mut World, step: u8, directory: &std::path::Path) ->
     if world.resource::<Driver>().issued == Some(index) {
         if matches!(
             goal,
-            Goal::Select(_) | Goal::Journey(Mode | Send(_) | Redirect)
+            Goal::Select(_)
+                | Goal::Journey(Mode | Send(_) | Redirect)
+                | Goal::Order(..)
+                | Goal::Role(Role::Race(_) | Role::Engage)
         ) {
             world.resource_mut::<Driver>().waiting += 1;
             let frames = world.resource::<Driver>().waiting;
@@ -574,8 +595,66 @@ pub(super) fn smoke(world: &mut World, step: u8, directory: &std::path::Path) ->
         return false;
     }
     let paused = world.resource::<ClockControl>().is_paused();
+    if matches!(goal, Goal::Lend | Goal::Return | Goal::Role(Role::Transfer)) {
+        let (rect, ctrl) = match goal {
+            Goal::Lend => {
+                let choice = button_rect(world, crate::personnel_ui::TransferChoice::Target(FIRST))
+                    .or_else(|| button_rect(world, GroupAction::Confirm));
+                if choice.is_some() {
+                    (choice, false)
+                } else {
+                    (unit_rect(world, HQ), true)
+                }
+            }
+            Goal::Return => (return_control(world), false),
+            _ => (
+                crate::personnel_ui::assignment_picker(world, FormationId::new(20051))
+                    .and_then(|id| entity_rect(world, id)),
+                false,
+            ),
+        };
+        let mut driver = world.resource_mut::<Driver>();
+        driver.waiting += 1;
+        if driver.waiting == 60 {
+            crate::hud_probe::save_screenshot(world, directory.join("miss.ppm"));
+            return false;
+        }
+        assert!(driver.waiting < 95, "Missing command control {goal:?}");
+        let Some(point) = rect.map(|r| r.center()) else {
+            return false;
+        };
+        if driver.previous == Some((index, point)) {
+            return false;
+        }
+        driver.previous = Some((index, point));
+        driver.ctrl = ctrl;
+        driver.up = ctrl.then_some((point, MouseButton::Right));
+        let attempt = driver.waiting;
+        crate::hud_probe::save_screenshot(
+            world,
+            directory.join(format!("action-{index}-{attempt}.ppm")),
+        );
+        let mut probe = world.resource_mut::<crate::session::ReviewBrowserProbe>();
+        if ctrl {
+            probe.key = Some(KeyCode::ControlLeft);
+        } else {
+            probe.settle = 8;
+        }
+        probe_point(
+            world,
+            point,
+            ctrl.then_some((MouseButton::Right, Edge::Down)),
+        );
+        return false;
+    }
     let (rect, button) = match goal {
         Goal::Select(id) => (unit_rect(world, id), Some(MouseButton::Left)),
+        Goal::Order(_, cell) => (cell_rect(world, cell), Some(MouseButton::Right)),
+        Goal::Role(stage @ (Role::Race(_) | Role::Engage)) => {
+            (cell_rect(world, stage.anchor()), Some(MouseButton::Right))
+        }
+        Goal::Role(_) if paused => (button_rect(world, ClockButtonAction::PauseToggle), None),
+        Goal::Role(_) => return false,
         Goal::Journey(Mode) => (button_rect(world, ToolbarAction::Redeploy), None),
         Goal::Journey(Send(cell)) => (cell_rect(world, cell), Some(MouseButton::Right)),
         Goal::Journey(Redirect) if !paused => {

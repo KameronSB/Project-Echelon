@@ -7,6 +7,58 @@ impl GameState {
         self.command.summaries.get(&formation)
     }
 
+    /// Current on-map physical Battalions by BattalionType::ALL, including
+    /// reserves. Operational reporting has exactly one parent per child.
+    #[must_use]
+    pub fn battalion_composition(&self, formation: FormationId) -> [u32; 6] {
+        self.composition
+            .get(&formation)
+            .copied()
+            .unwrap_or_default()
+    }
+
+    pub(super) fn rebuild_battalion_composition(&mut self) {
+        self.composition.clear();
+        // The OOB is already validated, including its timed assignments.
+        // A scenario may have no operational graph yet at tick zero.
+        for formation in self.oob.formations().filter(|f| f.is_active()) {
+            let Some(kind) = formation
+                .unit()
+                .and_then(|unit| self.units.get(&unit))
+                .filter(|u| u.is_on_map())
+                .and_then(Unit::battalion_type)
+            else {
+                continue;
+            };
+            let mut cursor = Some(formation);
+            while let Some(current) = cursor {
+                self.composition.entry(current.id()).or_default()[kind as usize] += 1;
+                cursor = self
+                    .oob
+                    .effective_parent(current.id(), self.clock.elapsed());
+            }
+        }
+    }
+
+    pub(super) fn remove_from_composition(&mut self, unit: UnitId) {
+        let Some(kind) = self.unit(unit).and_then(Unit::battalion_type) else {
+            return;
+        };
+        let mut cursor = self
+            .oob
+            .battalion_formation_for_unit(unit)
+            .map(FormationRecord::id);
+        while let Some(id) = cursor {
+            if let Some(counts) = self.composition.get_mut(&id) {
+                counts[kind as usize] = counts[kind as usize].saturating_sub(1);
+            }
+            cursor = self
+                .oob
+                .effective_parent(id, self.clock.elapsed())
+                .map(FormationRecord::id);
+        }
+    }
+
     pub(super) fn refresh_command_graph(&mut self) {
         if self.command.graph_revision == Some(self.operational_membership_revision) {
             return;
@@ -42,6 +94,7 @@ impl GameState {
             .summaries
             .retain(|id, _| self.oob.formation(*id).is_some());
         self.command.graph_revision = Some(self.operational_membership_revision);
+        self.rebuild_battalion_composition();
         self.refresh_personnel_summary_cache(&[]);
     }
 

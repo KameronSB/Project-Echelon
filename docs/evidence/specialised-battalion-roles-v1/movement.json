@@ -1,0 +1,2158 @@
+{
+  "confirmed": {
+    "roles-mixed-2000-divisions.json": {
+      "divisions": 2000,
+      "equal_final_authority_and_work": true,
+      "final_digest": "0b788d48ebb7e317caaf3137746c429887bb8ae3553b5fbb61627254d0ff2972",
+      "map_cells": 858000,
+      "mixed_roles": true,
+      "outcome": {
+        "admission_nodes": 7361893,
+        "admission_searches": 23000,
+        "arrived": 20000,
+        "closed_cells": 0,
+        "ending_active_orders": 0,
+        "interrupted": 0,
+        "last_active_tick": 195,
+        "peak_active_orders": 20000,
+        "redeployed": 10000,
+        "summary_children": 1125411,
+        "summary_units": 837322,
+        "tick_nodes": 0,
+        "tick_searches": 0,
+        "ticks_delivered": 280,
+        "waiting_for_capacity": 0
+      },
+      "profile": "release",
+      "scope": "All units ordered. Fixed ticks exclude admission, lost control injection and verification. Active ticks start with a nonempty movement index. Headless throughput excludes rendering.",
+      "timings": [
+        {
+          "active_tick_ns": {
+            "maximum": 93795500,
+            "median": 15022100.0,
+            "p95": 54666000,
+            "p99": 74725100,
+            "samples": 195
+          },
+          "active_ticks_per_second": 48.69662241475562,
+          "admission_ns": {
+            "maximum": 45317700,
+            "median": 7003350.0,
+            "p95": 24295300,
+            "p99": 26525800,
+            "samples": 2000
+          },
+          "all_tick_ns": {
+            "maximum": 93795500,
+            "median": 8279900.0,
+            "p95": 51113000,
+            "p99": 68211700,
+            "samples": 280
+          },
+          "control_loss_ns": null
+        },
+        {
+          "active_tick_ns": {
+            "maximum": 93846000,
+            "median": 19849000.0,
+            "p95": 58117400,
+            "p99": 74570400,
+            "samples": 195
+          },
+          "active_ticks_per_second": 42.062773966171434,
+          "admission_ns": {
+            "maximum": 35427400,
+            "median": 6847300.0,
+            "p95": 20559700,
+            "p99": 24520400,
+            "samples": 2000
+          },
+          "all_tick_ns": {
+            "maximum": 93846000,
+            "median": 10628350.0,
+            "p95": 56571200,
+            "p99": 71555700,
+            "samples": 280
+          },
+          "control_loss_ns": null
+        }
+      ],
+      "units": 20000,
+      "unmeasured_reference_trials": 1,
+      "workload": "Mixed"
+    },
+    "roles-mixed-process-memory.json": [
+      {
+        "divisions": 2000,
+        "peak_working_set_bytes": 252964864,
+        "requested_sample_interval_ms": 10,
+        "sampled_working_set_bytes": 252960768,
+        "samples": 2561,
+        "scope": "Whole worker, including fixture, reference trial, timed runs and verification",
+        "total_divisions": 2000
+      }
+    ]
+  },
+  "d-base-20k": {
+    "mixed-2000-divisions.json": {
+      "divisions": 2000,
+      "equal_final_authority_and_work": true,
+      "final_digest": "fe200db1d183073c86e0e1f27b00a589e474c5d6011ad5575336c71c7aff192c",
+      "map_cells": 858000,
+      "outcome": {
+        "admission_nodes": 6726000,
+        "admission_searches": 23000,
+        "arrived": 20000,
+        "closed_cells": 0,
+        "ending_active_orders": 0,
+        "interrupted": 0,
+        "last_active_tick": 190,
+        "peak_active_orders": 20000,
+        "redeployed": 10000,
+        "summary_children": 1127400,
+        "summary_units": 2484670,
+        "tick_nodes": 0,
+        "tick_searches": 0,
+        "ticks_delivered": 280,
+        "waiting_for_capacity": 0
+      },
+      "profile": "release",
+      "scope": "All units ordered. Fixed ticks exclude admission, lost control injection and verification. Active ticks start with a nonempty movement index. Headless throughput excludes rendering.",
+      "timings": [
+        {
+          "active_tick_ns": {
+            "maximum": 83050100,
+            "median": 19986700.0,
+            "p95": 58333800,
+            "p99": 68040400,
+            "samples": 190
+          },
+          "active_ticks_per_second": 40.68047297687176,
+          "admission_ns": {
+            "maximum": 26053600,
+            "median": 7695750.0,
+            "p95": 19249100,
+            "p99": 22900700,
+            "samples": 2000
+          },
+          "all_tick_ns": {
+            "maximum": 83050100,
+            "median": 8739800.0,
+            "p95": 54106800,
+            "p99": 67212700,
+            "samples": 280
+          },
+          "control_loss_ns": null
+        },
+        {
+          "active_tick_ns": {
+            "maximum": 84631400,
+            "median": 24314150.0,
+            "p95": 65952600,
+            "p99": 79572700,
+            "samples": 190
+          },
+          "active_ticks_per_second": 34.17697271779982,
+          "admission_ns": {
+            "maximum": 26764600,
+            "median": 5877050.0,
+            "p95": 19882400,
+            "p99": 23370400,
+            "samples": 2000
+          },
+          "all_tick_ns": {
+            "maximum": 84631400,
+            "median": 11956400.0,
+            "p95": 61300700,
+            "p99": 78960500,
+            "samples": 280
+          },
+          "control_loss_ns": null
+        }
+      ],
+      "units": 20000,
+      "unmeasured_reference_trials": 1,
+      "workload": "Mixed"
+    },
+    "mixed-process-memory.json": [
+      {
+        "divisions": 2000,
+        "peak_working_set_bytes": 247345152,
+        "requested_sample_interval_ms": 10,
+        "sampled_working_set_bytes": 247341056,
+        "samples": 2533,
+        "scope": "Whole worker, including fixture, reference trial, timed runs and verification",
+        "total_divisions": 2000
+      }
+    ]
+  },
+  "d-opt-20k": {
+    "mixed-2000-divisions.json": {
+      "divisions": 2000,
+      "equal_final_authority_and_work": true,
+      "final_digest": "fe200db1d183073c86e0e1f27b00a589e474c5d6011ad5575336c71c7aff192c",
+      "map_cells": 858000,
+      "outcome": {
+        "admission_nodes": 6726000,
+        "admission_searches": 23000,
+        "arrived": 20000,
+        "closed_cells": 0,
+        "ending_active_orders": 0,
+        "interrupted": 0,
+        "last_active_tick": 190,
+        "peak_active_orders": 20000,
+        "redeployed": 10000,
+        "summary_children": 1127400,
+        "summary_units": 868840,
+        "tick_nodes": 0,
+        "tick_searches": 0,
+        "ticks_delivered": 280,
+        "waiting_for_capacity": 0
+      },
+      "profile": "release",
+      "scope": "All units ordered. Fixed ticks exclude admission, lost control injection and verification. Active ticks start with a nonempty movement index. Headless throughput excludes rendering.",
+      "timings": [
+        {
+          "active_tick_ns": {
+            "maximum": 68483400,
+            "median": 15491400.0,
+            "p95": 55017200,
+            "p99": 67871900,
+            "samples": 190
+          },
+          "active_ticks_per_second": 49.83092890359105,
+          "admission_ns": {
+            "maximum": 27672100,
+            "median": 5972700.0,
+            "p95": 19816800,
+            "p99": 22705100,
+            "samples": 2000
+          },
+          "all_tick_ns": {
+            "maximum": 68483400,
+            "median": 2487400.0,
+            "p95": 50835700,
+            "p99": 63416800,
+            "samples": 280
+          },
+          "control_loss_ns": null
+        },
+        {
+          "active_tick_ns": {
+            "maximum": 70831500,
+            "median": 16221850.0,
+            "p95": 53524700,
+            "p99": 61630000,
+            "samples": 190
+          },
+          "active_ticks_per_second": 51.537088231549305,
+          "admission_ns": {
+            "maximum": 26551700,
+            "median": 5831750.0,
+            "p95": 19132300,
+            "p99": 23091400,
+            "samples": 2000
+          },
+          "all_tick_ns": {
+            "maximum": 70831500,
+            "median": 2755150.0,
+            "p95": 48254000,
+            "p99": 60674200,
+            "samples": 280
+          },
+          "control_loss_ns": null
+        }
+      ],
+      "units": 20000,
+      "unmeasured_reference_trials": 1,
+      "workload": "Mixed"
+    },
+    "mixed-process-memory.json": [
+      {
+        "divisions": 2000,
+        "peak_working_set_bytes": 248147968,
+        "requested_sample_interval_ms": 10,
+        "sampled_working_set_bytes": 248143872,
+        "samples": 2336,
+        "scope": "Whole worker, including fixture, reference trial, timed runs and verification",
+        "total_divisions": 2000
+      }
+    ]
+  },
+  "headless": {
+    "roles-combat-100-divisions.json": {
+      "divisions": 100,
+      "equal_final_authority_and_work": true,
+      "final_digest": "9016db94c9bdb4674ac8755fd2c84ec0bae72fb3e65506c9a19e16251bb57e24",
+      "map_cells": 2700,
+      "mixed_roles": true,
+      "outcome": {
+        "admission_nodes": 0,
+        "admission_searches": 0,
+        "completed_combats": 50,
+        "expiry_ticks": 0,
+        "last_active_tick": 100,
+        "returned_loans": 0,
+        "summary_children": 3534,
+        "summary_units": 7316,
+        "tick_nodes": 0,
+        "tick_searches": 0,
+        "ticks_delivered": 280
+      },
+      "profile": "release",
+      "scope": "Active ticks start with active combats or outstanding loans. Admission includes preview. Validation and setup excluded.",
+      "timings": [
+        {
+          "active_tick_ns": {
+            "maximum": 1577300,
+            "median": 1450.0,
+            "p95": 193800,
+            "p99": 243700,
+            "samples": 100
+          },
+          "active_ticks_per_second": 19071.231047964146,
+          "admission_ns": {
+            "maximum": 9400,
+            "median": 2900.0,
+            "p95": 6700,
+            "p99": 9400,
+            "samples": 50
+          },
+          "all_tick_ns": {
+            "maximum": 1577300,
+            "median": 800.0,
+            "p95": 121400,
+            "p99": 243700,
+            "samples": 280
+          },
+          "expiry_tick_ns": {
+            "maximum": null,
+            "median": null,
+            "p95": null,
+            "p99": null,
+            "samples": 0
+          }
+        },
+        {
+          "active_tick_ns": {
+            "maximum": 1503100,
+            "median": 1400.0,
+            "p95": 191900,
+            "p99": 239900,
+            "samples": 100
+          },
+          "active_ticks_per_second": 19407.677677289135,
+          "admission_ns": {
+            "maximum": 11100,
+            "median": 2700.0,
+            "p95": 7400,
+            "p99": 11100,
+            "samples": 50
+          },
+          "all_tick_ns": {
+            "maximum": 1503100,
+            "median": 800.0,
+            "p95": 124700,
+            "p99": 238300,
+            "samples": 280
+          },
+          "expiry_tick_ns": {
+            "maximum": null,
+            "median": null,
+            "p95": null,
+            "p99": null,
+            "samples": 0
+          }
+        }
+      ],
+      "units": 1000,
+      "unmeasured_reference_trials": 1,
+      "workload": "Combat"
+    },
+    "roles-combat-1000-divisions.json": {
+      "divisions": 1000,
+      "equal_final_authority_and_work": true,
+      "final_digest": "a3d8a73fe3983822d23afddc5bf456a4887cbc0819cd42f45da96570af7b1c72",
+      "map_cells": 27000,
+      "mixed_roles": true,
+      "outcome": {
+        "admission_nodes": 0,
+        "admission_searches": 0,
+        "completed_combats": 500,
+        "expiry_ticks": 0,
+        "last_active_tick": 100,
+        "returned_loans": 0,
+        "summary_children": 34992,
+        "summary_units": 72940,
+        "tick_nodes": 0,
+        "tick_searches": 0,
+        "ticks_delivered": 280
+      },
+      "profile": "release",
+      "scope": "Active ticks start with active combats or outstanding loans. Admission includes preview. Validation and setup excluded.",
+      "timings": [
+        {
+          "active_tick_ns": {
+            "maximum": 16361900,
+            "median": 12500.0,
+            "p95": 4557700,
+            "p99": 5122600,
+            "samples": 100
+          },
+          "active_ticks_per_second": 1345.0532304815963,
+          "admission_ns": {
+            "maximum": 27600,
+            "median": 2700.0,
+            "p95": 4400,
+            "p99": 12200,
+            "samples": 500
+          },
+          "all_tick_ns": {
+            "maximum": 16361900,
+            "median": 5200.0,
+            "p95": 1515500,
+            "p99": 5021300,
+            "samples": 280
+          },
+          "expiry_tick_ns": {
+            "maximum": null,
+            "median": null,
+            "p95": null,
+            "p99": null,
+            "samples": 0
+          }
+        },
+        {
+          "active_tick_ns": {
+            "maximum": 16808300,
+            "median": 12450.0,
+            "p95": 4757900,
+            "p99": 5523100,
+            "samples": 100
+          },
+          "active_ticks_per_second": 1291.665913194884,
+          "admission_ns": {
+            "maximum": 26900,
+            "median": 2600.0,
+            "p95": 4200,
+            "p99": 10800,
+            "samples": 500
+          },
+          "all_tick_ns": {
+            "maximum": 16808300,
+            "median": 5100.0,
+            "p95": 1568300,
+            "p99": 5427900,
+            "samples": 280
+          },
+          "expiry_tick_ns": {
+            "maximum": null,
+            "median": null,
+            "p95": null,
+            "p99": null,
+            "samples": 0
+          }
+        }
+      ],
+      "units": 10000,
+      "unmeasured_reference_trials": 1,
+      "workload": "Combat"
+    },
+    "roles-combat-2000-divisions.json": {
+      "divisions": 2000,
+      "equal_final_authority_and_work": true,
+      "final_digest": "4522967db9e3c80abe8c11d78ec956b5c62a560253c0831f1a95ca764a374e41",
+      "map_cells": 54000,
+      "mixed_roles": true,
+      "outcome": {
+        "admission_nodes": 0,
+        "admission_searches": 0,
+        "completed_combats": 1000,
+        "expiry_ticks": 0,
+        "last_active_tick": 100,
+        "returned_loans": 0,
+        "summary_children": 70020,
+        "summary_units": 145836,
+        "tick_nodes": 0,
+        "tick_searches": 0,
+        "ticks_delivered": 280
+      },
+      "profile": "release",
+      "scope": "Active ticks start with active combats or outstanding loans. Admission includes preview. Validation and setup excluded.",
+      "timings": [
+        {
+          "active_tick_ns": {
+            "maximum": 45625600,
+            "median": 36150.0,
+            "p95": 17710900,
+            "p99": 23817600,
+            "samples": 100
+          },
+          "active_ticks_per_second": 370.25051890610223,
+          "admission_ns": {
+            "maximum": 71200,
+            "median": 2700.0,
+            "p95": 3800,
+            "p99": 11900,
+            "samples": 1000
+          },
+          "all_tick_ns": {
+            "maximum": 45625600,
+            "median": 12650.0,
+            "p95": 5676500,
+            "p99": 21312700,
+            "samples": 280
+          },
+          "expiry_tick_ns": {
+            "maximum": null,
+            "median": null,
+            "p95": null,
+            "p99": null,
+            "samples": 0
+          }
+        },
+        {
+          "active_tick_ns": {
+            "maximum": 47899800,
+            "median": 37800.0,
+            "p95": 21686200,
+            "p99": 28072600,
+            "samples": 100
+          },
+          "active_ticks_per_second": 322.53954738025317,
+          "admission_ns": {
+            "maximum": 114300,
+            "median": 4500.0,
+            "p95": 8200,
+            "p99": 20800,
+            "samples": 1000
+          },
+          "all_tick_ns": {
+            "maximum": 47899800,
+            "median": 13750.0,
+            "p95": 6656400,
+            "p99": 26681800,
+            "samples": 280
+          },
+          "expiry_tick_ns": {
+            "maximum": null,
+            "median": null,
+            "p95": null,
+            "p99": null,
+            "samples": 0
+          }
+        }
+      ],
+      "units": 20000,
+      "unmeasured_reference_trials": 1,
+      "workload": "Combat"
+    },
+    "roles-combat-500-divisions.json": {
+      "divisions": 500,
+      "equal_final_authority_and_work": true,
+      "final_digest": "5e721e64006c7a67ac40560a31f3d3bf86ace7455c34fc1c9df70f23f3fd56a3",
+      "map_cells": 13500,
+      "mixed_roles": true,
+      "outcome": {
+        "admission_nodes": 0,
+        "admission_searches": 0,
+        "completed_combats": 250,
+        "expiry_ticks": 0,
+        "last_active_tick": 100,
+        "returned_loans": 0,
+        "summary_children": 17478,
+        "summary_units": 36442,
+        "tick_nodes": 0,
+        "tick_searches": 0,
+        "ticks_delivered": 280
+      },
+      "profile": "release",
+      "scope": "Active ticks start with active combats or outstanding loans. Admission includes preview. Validation and setup excluded.",
+      "timings": [
+        {
+          "active_tick_ns": {
+            "maximum": 7025500,
+            "median": 6000.0,
+            "p95": 1597900,
+            "p99": 2169300,
+            "samples": 100
+          },
+          "active_ticks_per_second": 3134.147793873368,
+          "admission_ns": {
+            "maximum": 22000,
+            "median": 2500.0,
+            "p95": 4100,
+            "p99": 9400,
+            "samples": 250
+          },
+          "all_tick_ns": {
+            "maximum": 7025500,
+            "median": 3000.0,
+            "p95": 713500,
+            "p99": 2155700,
+            "samples": 280
+          },
+          "expiry_tick_ns": {
+            "maximum": null,
+            "median": null,
+            "p95": null,
+            "p99": null,
+            "samples": 0
+          }
+        },
+        {
+          "active_tick_ns": {
+            "maximum": 7637400,
+            "median": 5500.0,
+            "p95": 1437000,
+            "p99": 1715600,
+            "samples": 100
+          },
+          "active_ticks_per_second": 3287.0408414824556,
+          "admission_ns": {
+            "maximum": 21500,
+            "median": 2600.0,
+            "p95": 3700,
+            "p99": 12500,
+            "samples": 250
+          },
+          "all_tick_ns": {
+            "maximum": 7637400,
+            "median": 1900.0,
+            "p95": 720000,
+            "p99": 1652800,
+            "samples": 280
+          },
+          "expiry_tick_ns": {
+            "maximum": null,
+            "median": null,
+            "p95": null,
+            "p99": null,
+            "samples": 0
+          }
+        }
+      ],
+      "units": 5000,
+      "unmeasured_reference_trials": 1,
+      "workload": "Combat"
+    },
+    "roles-combat-process-memory.json": [
+      {
+        "divisions": 100,
+        "peak_working_set_bytes": 9043968,
+        "requested_sample_interval_ms": 10,
+        "sampled_working_set_bytes": 8814592,
+        "samples": 3,
+        "scope": "Whole worker, including fixture, reference trial, timed runs and verification",
+        "total_divisions": 100
+      },
+      {
+        "divisions": 500,
+        "peak_working_set_bytes": 22933504,
+        "requested_sample_interval_ms": 10,
+        "sampled_working_set_bytes": 22929408,
+        "samples": 8,
+        "scope": "Whole worker, including fixture, reference trial, timed runs and verification",
+        "total_divisions": 500
+      },
+      {
+        "divisions": 1000,
+        "peak_working_set_bytes": 41463808,
+        "requested_sample_interval_ms": 10,
+        "sampled_working_set_bytes": 38469632,
+        "samples": 19,
+        "scope": "Whole worker, including fixture, reference trial, timed runs and verification",
+        "total_divisions": 1000
+      },
+      {
+        "divisions": 2000,
+        "peak_working_set_bytes": 75046912,
+        "requested_sample_interval_ms": 10,
+        "sampled_working_set_bytes": 70504448,
+        "samples": 63,
+        "scope": "Whole worker, including fixture, reference trial, timed runs and verification",
+        "total_divisions": 2000
+      }
+    ],
+    "roles-loans-100-divisions.json": {
+      "divisions": 100,
+      "equal_final_authority_and_work": true,
+      "final_digest": "95803ab47d2e187710941663eef90f8a16aa19765ab5c6151a14e7723cf6ce63",
+      "map_cells": 2700,
+      "mixed_roles": true,
+      "outcome": {
+        "admission_nodes": 0,
+        "admission_searches": 0,
+        "completed_combats": 0,
+        "expiry_ticks": 8,
+        "last_active_tick": 44,
+        "returned_loans": 24,
+        "summary_children": 9600,
+        "summary_units": 7200,
+        "tick_nodes": 0,
+        "tick_searches": 0,
+        "ticks_delivered": 280
+      },
+      "profile": "release",
+      "scope": "Active ticks start with active combats or outstanding loans. Admission includes preview. Validation and setup excluded.",
+      "timings": [
+        {
+          "active_tick_ns": {
+            "maximum": 1984600,
+            "median": 600.0,
+            "p95": 1800800,
+            "p99": 1984600,
+            "samples": 44
+          },
+          "active_ticks_per_second": 3078.8177339901476,
+          "admission_ns": {
+            "maximum": 3306200,
+            "median": 2737950.0,
+            "p95": 3306200,
+            "p99": 3306200,
+            "samples": 8
+          },
+          "all_tick_ns": {
+            "maximum": 1984600,
+            "median": 600.0,
+            "p95": 1400,
+            "p99": 1800800,
+            "samples": 280
+          },
+          "expiry_tick_ns": {
+            "maximum": 1984600,
+            "median": 1748050.0,
+            "p95": 1984600,
+            "p99": 1984600,
+            "samples": 8
+          }
+        },
+        {
+          "active_tick_ns": {
+            "maximum": 1547600,
+            "median": 400.0,
+            "p95": 1442700,
+            "p99": 1547600,
+            "samples": 44
+          },
+          "active_ticks_per_second": 3935.5992844364937,
+          "admission_ns": {
+            "maximum": 3965600,
+            "median": 3599900.0,
+            "p95": 3965600,
+            "p99": 3965600,
+            "samples": 8
+          },
+          "all_tick_ns": {
+            "maximum": 1547600,
+            "median": 300.0,
+            "p95": 900,
+            "p99": 1442700,
+            "samples": 280
+          },
+          "expiry_tick_ns": {
+            "maximum": 1547600,
+            "median": 1383100.0,
+            "p95": 1547600,
+            "p99": 1547600,
+            "samples": 8
+          }
+        }
+      ],
+      "units": 1000,
+      "unmeasured_reference_trials": 1,
+      "workload": "Loans"
+    },
+    "roles-loans-1000-divisions.json": {
+      "divisions": 1000,
+      "equal_final_authority_and_work": true,
+      "final_digest": "c90546eafcb8e1cb4be3429c301bc19db986513f7d7295ac0095eef2bd2ae1fc",
+      "map_cells": 27000,
+      "mixed_roles": true,
+      "outcome": {
+        "admission_nodes": 0,
+        "admission_searches": 0,
+        "completed_combats": 0,
+        "expiry_ticks": 8,
+        "last_active_tick": 44,
+        "returned_loans": 24,
+        "summary_children": 96000,
+        "summary_units": 72000,
+        "tick_nodes": 0,
+        "tick_searches": 0,
+        "ticks_delivered": 280
+      },
+      "profile": "release",
+      "scope": "Active ticks start with active combats or outstanding loans. Admission includes preview. Validation and setup excluded.",
+      "timings": [
+        {
+          "active_tick_ns": {
+            "maximum": 29577800,
+            "median": 800.0,
+            "p95": 26395000,
+            "p99": 29577800,
+            "samples": 44
+          },
+          "active_ticks_per_second": 219.83578267034525,
+          "admission_ns": {
+            "maximum": 48037100,
+            "median": 42929850.0,
+            "p95": 48037100,
+            "p99": 48037100,
+            "samples": 8
+          },
+          "all_tick_ns": {
+            "maximum": 29577800,
+            "median": 300.0,
+            "p95": 10800,
+            "p99": 26395000,
+            "samples": 280
+          },
+          "expiry_tick_ns": {
+            "maximum": 29577800,
+            "median": 24921350.0,
+            "p95": 29577800,
+            "p99": 29577800,
+            "samples": 8
+          }
+        },
+        {
+          "active_tick_ns": {
+            "maximum": 27507900,
+            "median": 900.0,
+            "p95": 26063600,
+            "p99": 27507900,
+            "samples": 44
+          },
+          "active_ticks_per_second": 232.49239776278907,
+          "admission_ns": {
+            "maximum": 47361700,
+            "median": 37155800.0,
+            "p95": 47361700,
+            "p99": 47361700,
+            "samples": 8
+          },
+          "all_tick_ns": {
+            "maximum": 27507900,
+            "median": 700.0,
+            "p95": 5700,
+            "p99": 26063600,
+            "samples": 280
+          },
+          "expiry_tick_ns": {
+            "maximum": 27507900,
+            "median": 24053750.0,
+            "p95": 27507900,
+            "p99": 27507900,
+            "samples": 8
+          }
+        }
+      ],
+      "units": 10000,
+      "unmeasured_reference_trials": 1,
+      "workload": "Loans"
+    },
+    "roles-loans-2000-divisions.json": {
+      "divisions": 2000,
+      "equal_final_authority_and_work": true,
+      "final_digest": "be18020f4d7a6140f9d4fa39506cbcb0a7dadcb953518794949f3b2738b591d9",
+      "map_cells": 54000,
+      "mixed_roles": true,
+      "outcome": {
+        "admission_nodes": 0,
+        "admission_searches": 0,
+        "completed_combats": 0,
+        "expiry_ticks": 8,
+        "last_active_tick": 44,
+        "returned_loans": 24,
+        "summary_children": 192000,
+        "summary_units": 144000,
+        "tick_nodes": 0,
+        "tick_searches": 0,
+        "ticks_delivered": 280
+      },
+      "profile": "release",
+      "scope": "Active ticks start with active combats or outstanding loans. Admission includes preview. Validation and setup excluded.",
+      "timings": [
+        {
+          "active_tick_ns": {
+            "maximum": 67467800,
+            "median": 800.0,
+            "p95": 56446300,
+            "p99": 67467800,
+            "samples": 44
+          },
+          "active_ticks_per_second": 99.28142810016413,
+          "admission_ns": {
+            "maximum": 84626400,
+            "median": 76883650.0,
+            "p95": 84626400,
+            "p99": 84626400,
+            "samples": 8
+          },
+          "all_tick_ns": {
+            "maximum": 67467800,
+            "median": 700.0,
+            "p95": 16500,
+            "p99": 56446300,
+            "samples": 280
+          },
+          "expiry_tick_ns": {
+            "maximum": 67467800,
+            "median": 54084350.0,
+            "p95": 67467800,
+            "p99": 67467800,
+            "samples": 8
+          }
+        },
+        {
+          "active_tick_ns": {
+            "maximum": 60355900,
+            "median": 700.0,
+            "p95": 52571900,
+            "p99": 60355900,
+            "samples": 44
+          },
+          "active_ticks_per_second": 109.77564602343959,
+          "admission_ns": {
+            "maximum": 97832500,
+            "median": 85475600.0,
+            "p95": 97832500,
+            "p99": 97832500,
+            "samples": 8
+          },
+          "all_tick_ns": {
+            "maximum": 60355900,
+            "median": 300.0,
+            "p95": 13200,
+            "p99": 52571900,
+            "samples": 280
+          },
+          "expiry_tick_ns": {
+            "maximum": 60355900,
+            "median": 49243250.0,
+            "p95": 60355900,
+            "p99": 60355900,
+            "samples": 8
+          }
+        }
+      ],
+      "units": 20000,
+      "unmeasured_reference_trials": 1,
+      "workload": "Loans"
+    },
+    "roles-loans-500-divisions.json": {
+      "divisions": 500,
+      "equal_final_authority_and_work": true,
+      "final_digest": "bc6428cc594362298fb8673551c31e5977213d5d3bb6d1b2e7bf02300103bf59",
+      "map_cells": 13500,
+      "mixed_roles": true,
+      "outcome": {
+        "admission_nodes": 0,
+        "admission_searches": 0,
+        "completed_combats": 0,
+        "expiry_ticks": 8,
+        "last_active_tick": 44,
+        "returned_loans": 24,
+        "summary_children": 48000,
+        "summary_units": 36000,
+        "tick_nodes": 0,
+        "tick_searches": 0,
+        "ticks_delivered": 280
+      },
+      "profile": "release",
+      "scope": "Active ticks start with active combats or outstanding loans. Admission includes preview. Validation and setup excluded.",
+      "timings": [
+        {
+          "active_tick_ns": {
+            "maximum": 12926300,
+            "median": 700.0,
+            "p95": 11473100,
+            "p99": 12926300,
+            "samples": 44
+          },
+          "active_ticks_per_second": 495.75118698608065,
+          "admission_ns": {
+            "maximum": 22635700,
+            "median": 21234100.0,
+            "p95": 22635700,
+            "p99": 22635700,
+            "samples": 8
+          },
+          "all_tick_ns": {
+            "maximum": 12926300,
+            "median": 300.0,
+            "p95": 3000,
+            "p99": 11473100,
+            "samples": 280
+          },
+          "expiry_tick_ns": {
+            "maximum": 12926300,
+            "median": 11209600.0,
+            "p95": 12926300,
+            "p99": 12926300,
+            "samples": 8
+          }
+        },
+        {
+          "active_tick_ns": {
+            "maximum": 10158700,
+            "median": 600.0,
+            "p95": 9431100,
+            "p99": 10158700,
+            "samples": 44
+          },
+          "active_ticks_per_second": 640.4070660186911,
+          "admission_ns": {
+            "maximum": 17461500,
+            "median": 16187500.0,
+            "p95": 17461500,
+            "p99": 17461500,
+            "samples": 8
+          },
+          "all_tick_ns": {
+            "maximum": 10158700,
+            "median": 300.0,
+            "p95": 3100,
+            "p99": 9431100,
+            "samples": 280
+          },
+          "expiry_tick_ns": {
+            "maximum": 10158700,
+            "median": 8259450.0,
+            "p95": 10158700,
+            "p99": 10158700,
+            "samples": 8
+          }
+        }
+      ],
+      "units": 5000,
+      "unmeasured_reference_trials": 1,
+      "workload": "Loans"
+    },
+    "roles-loans-process-memory.json": [
+      {
+        "divisions": 100,
+        "peak_working_set_bytes": 11005952,
+        "requested_sample_interval_ms": 10,
+        "sampled_working_set_bytes": 10670080,
+        "samples": 7,
+        "scope": "Whole worker, including fixture, reference trial, timed runs and verification",
+        "total_divisions": 100
+      },
+      {
+        "divisions": 500,
+        "peak_working_set_bytes": 30388224,
+        "requested_sample_interval_ms": 10,
+        "sampled_working_set_bytes": 30044160,
+        "samples": 29,
+        "scope": "Whole worker, including fixture, reference trial, timed runs and verification",
+        "total_divisions": 500
+      },
+      {
+        "divisions": 1000,
+        "peak_working_set_bytes": 53350400,
+        "requested_sample_interval_ms": 10,
+        "sampled_working_set_bytes": 53346304,
+        "samples": 60,
+        "scope": "Whole worker, including fixture, reference trial, timed runs and verification",
+        "total_divisions": 1000
+      },
+      {
+        "divisions": 2000,
+        "peak_working_set_bytes": 99360768,
+        "requested_sample_interval_ms": 10,
+        "sampled_working_set_bytes": 97345536,
+        "samples": 116,
+        "scope": "Whole worker, including fixture, reference trial, timed runs and verification",
+        "total_divisions": 2000
+      }
+    ],
+    "roles-march-100-divisions.json": {
+      "divisions": 100,
+      "equal_final_authority_and_work": true,
+      "final_digest": "1e90799c9f981498d111fa83c6ab3153242d28b58a40cf1504e35565d3a3553f",
+      "map_cells": 42900,
+      "mixed_roles": true,
+      "outcome": {
+        "admission_nodes": 708429,
+        "admission_searches": 2000,
+        "arrived": 1000,
+        "closed_cells": 0,
+        "ending_active_orders": 0,
+        "interrupted": 0,
+        "last_active_tick": 195,
+        "peak_active_orders": 1000,
+        "redeployed": 0,
+        "summary_children": 49152,
+        "summary_units": 24667,
+        "tick_nodes": 0,
+        "tick_searches": 0,
+        "ticks_delivered": 280,
+        "waiting_for_capacity": 0
+      },
+      "profile": "release",
+      "scope": "All units ordered. Fixed ticks exclude admission, lost control injection and verification. Active ticks start with a nonempty movement index. Headless throughput excludes rendering.",
+      "timings": [
+        {
+          "active_tick_ns": {
+            "maximum": 2694100,
+            "median": 58900.0,
+            "p95": 2387700,
+            "p99": 2661100,
+            "samples": 195
+          },
+          "active_ticks_per_second": 2286.2663394765505,
+          "admission_ns": {
+            "maximum": 16256600,
+            "median": 11741650.0,
+            "p95": 14645700,
+            "p99": 16175500,
+            "samples": 100
+          },
+          "all_tick_ns": {
+            "maximum": 2694100,
+            "median": 48650.0,
+            "p95": 2223900,
+            "p99": 2578300,
+            "samples": 280
+          },
+          "control_loss_ns": null
+        },
+        {
+          "active_tick_ns": {
+            "maximum": 2429300,
+            "median": 54200.0,
+            "p95": 2234600,
+            "p99": 2340800,
+            "samples": 195
+          },
+          "active_ticks_per_second": 2552.964187803901,
+          "admission_ns": {
+            "maximum": 16405900,
+            "median": 12049950.0,
+            "p95": 16160400,
+            "p99": 16367600,
+            "samples": 100
+          },
+          "all_tick_ns": {
+            "maximum": 2429300,
+            "median": 45550.0,
+            "p95": 2133700,
+            "p99": 2340400,
+            "samples": 280
+          },
+          "control_loss_ns": null
+        }
+      ],
+      "units": 1000,
+      "unmeasured_reference_trials": 1,
+      "workload": "March"
+    },
+    "roles-march-1000-divisions.json": {
+      "divisions": 1000,
+      "equal_final_authority_and_work": true,
+      "final_digest": "044f0f42c46f996190c82aeaa3a7121d5cbf7470552e4c05956d2d23e22a8570",
+      "map_cells": 429000,
+      "mixed_roles": true,
+      "outcome": {
+        "admission_nodes": 7084820,
+        "admission_searches": 20000,
+        "arrived": 10000,
+        "closed_cells": 0,
+        "ending_active_orders": 0,
+        "interrupted": 0,
+        "last_active_tick": 195,
+        "peak_active_orders": 10000,
+        "redeployed": 0,
+        "summary_children": 491502,
+        "summary_units": 246667,
+        "tick_nodes": 0,
+        "tick_searches": 0,
+        "ticks_delivered": 280,
+        "waiting_for_capacity": 0
+      },
+      "profile": "release",
+      "scope": "All units ordered. Fixed ticks exclude admission, lost control injection and verification. Active ticks start with a nonempty movement index. Headless throughput excludes rendering.",
+      "timings": [
+        {
+          "active_tick_ns": {
+            "maximum": 42451100,
+            "median": 1449900.0,
+            "p95": 32393800,
+            "p99": 40083700,
+            "samples": 195
+          },
+          "active_ticks_per_second": 150.6969618565124,
+          "admission_ns": {
+            "maximum": 25263800,
+            "median": 13606750.0,
+            "p95": 17244000,
+            "p99": 20077300,
+            "samples": 1000
+          },
+          "all_tick_ns": {
+            "maximum": 42451100,
+            "median": 657900.0,
+            "p95": 30597400,
+            "p99": 36958700,
+            "samples": 280
+          },
+          "control_loss_ns": null
+        },
+        {
+          "active_tick_ns": {
+            "maximum": 37425900,
+            "median": 1058300.0,
+            "p95": 33006800,
+            "p99": 36112100,
+            "samples": 195
+          },
+          "active_ticks_per_second": 173.01182353929667,
+          "admission_ns": {
+            "maximum": 26251900,
+            "median": 14255250.0,
+            "p95": 21084600,
+            "p99": 23736900,
+            "samples": 1000
+          },
+          "all_tick_ns": {
+            "maximum": 37425900,
+            "median": 633750.0,
+            "p95": 31900500,
+            "p99": 35515800,
+            "samples": 280
+          },
+          "control_loss_ns": null
+        }
+      ],
+      "units": 10000,
+      "unmeasured_reference_trials": 1,
+      "workload": "March"
+    },
+    "roles-march-2000-divisions.json": {
+      "divisions": 2000,
+      "equal_final_authority_and_work": true,
+      "final_digest": "6c3e584b07d61211d9a026dca4154616aeec4980ca8e43b37449aa30a26ab5de",
+      "map_cells": 858000,
+      "mixed_roles": true,
+      "outcome": {
+        "admission_nodes": 14169122,
+        "admission_searches": 40000,
+        "arrived": 20000,
+        "closed_cells": 0,
+        "ending_active_orders": 0,
+        "interrupted": 0,
+        "last_active_tick": 195,
+        "peak_active_orders": 20000,
+        "redeployed": 0,
+        "summary_children": 982992,
+        "summary_units": 493333,
+        "tick_nodes": 0,
+        "tick_searches": 0,
+        "ticks_delivered": 280,
+        "waiting_for_capacity": 0
+      },
+      "profile": "release",
+      "scope": "All units ordered. Fixed ticks exclude admission, lost control injection and verification. Active ticks start with a nonempty movement index. Headless throughput excludes rendering.",
+      "timings": [
+        {
+          "active_tick_ns": {
+            "maximum": 111409500,
+            "median": 4367300.0,
+            "p95": 79216400,
+            "p99": 106242500,
+            "samples": 195
+          },
+          "active_ticks_per_second": 59.493151300968776,
+          "admission_ns": {
+            "maximum": 28430700,
+            "median": 14745750.0,
+            "p95": 21740600,
+            "p99": 24877800,
+            "samples": 2000
+          },
+          "all_tick_ns": {
+            "maximum": 111409500,
+            "median": 3098800.0,
+            "p95": 71267600,
+            "p99": 99993300,
+            "samples": 280
+          },
+          "control_loss_ns": null
+        },
+        {
+          "active_tick_ns": {
+            "maximum": 103426200,
+            "median": 4131500.0,
+            "p95": 82986100,
+            "p99": 100340500,
+            "samples": 195
+          },
+          "active_ticks_per_second": 56.876486846160304,
+          "admission_ns": {
+            "maximum": 32798600,
+            "median": 16339150.0,
+            "p95": 24416800,
+            "p99": 26977000,
+            "samples": 2000
+          },
+          "all_tick_ns": {
+            "maximum": 103426200,
+            "median": 2916800.0,
+            "p95": 75443400,
+            "p99": 95646800,
+            "samples": 280
+          },
+          "control_loss_ns": null
+        }
+      ],
+      "units": 20000,
+      "unmeasured_reference_trials": 1,
+      "workload": "March"
+    },
+    "roles-march-500-divisions.json": {
+      "divisions": 500,
+      "equal_final_authority_and_work": true,
+      "final_digest": "c7a89db80c4805af5a625f088bca84a17a94fc35e22949a502d5d3aea7f0433c",
+      "map_cells": 214500,
+      "mixed_roles": true,
+      "outcome": {
+        "admission_nodes": 3542456,
+        "admission_searches": 10000,
+        "arrived": 5000,
+        "closed_cells": 0,
+        "ending_active_orders": 0,
+        "interrupted": 0,
+        "last_active_tick": 195,
+        "peak_active_orders": 5000,
+        "redeployed": 0,
+        "summary_children": 245742,
+        "summary_units": 123333,
+        "tick_nodes": 0,
+        "tick_searches": 0,
+        "ticks_delivered": 280,
+        "waiting_for_capacity": 0
+      },
+      "profile": "release",
+      "scope": "All units ordered. Fixed ticks exclude admission, lost control injection and verification. Active ticks start with a nonempty movement index. Headless throughput excludes rendering.",
+      "timings": [
+        {
+          "active_tick_ns": {
+            "maximum": 14800700,
+            "median": 361100.0,
+            "p95": 13637900,
+            "p99": 14365400,
+            "samples": 195
+          },
+          "active_ticks_per_second": 420.17069272787955,
+          "admission_ns": {
+            "maximum": 21779400,
+            "median": 12933750.0,
+            "p95": 15152400,
+            "p99": 18479800,
+            "samples": 500
+          },
+          "all_tick_ns": {
+            "maximum": 14800700,
+            "median": 288700.0,
+            "p95": 12804700,
+            "p99": 14295200,
+            "samples": 280
+          },
+          "control_loss_ns": null
+        },
+        {
+          "active_tick_ns": {
+            "maximum": 19868100,
+            "median": 404400.0,
+            "p95": 13994900,
+            "p99": 19591100,
+            "samples": 195
+          },
+          "active_ticks_per_second": 386.1668308040726,
+          "admission_ns": {
+            "maximum": 20679600,
+            "median": 12909700.0,
+            "p95": 14930800,
+            "p99": 17148700,
+            "samples": 500
+          },
+          "all_tick_ns": {
+            "maximum": 19868100,
+            "median": 289350.0,
+            "p95": 13589000,
+            "p99": 17946300,
+            "samples": 280
+          },
+          "control_loss_ns": null
+        }
+      ],
+      "units": 5000,
+      "unmeasured_reference_trials": 1,
+      "workload": "March"
+    },
+    "roles-march-process-memory.json": [
+      {
+        "divisions": 100,
+        "peak_working_set_bytes": 18894848,
+        "requested_sample_interval_ms": 10,
+        "sampled_working_set_bytes": 18604032,
+        "samples": 175,
+        "scope": "Whole worker, including fixture, reference trial, timed runs and verification",
+        "total_divisions": 100
+      },
+      {
+        "divisions": 500,
+        "peak_working_set_bytes": 67051520,
+        "requested_sample_interval_ms": 10,
+        "sampled_working_set_bytes": 67047424,
+        "samples": 1148,
+        "scope": "Whole worker, including fixture, reference trial, timed runs and verification",
+        "total_divisions": 500
+      },
+      {
+        "divisions": 1000,
+        "peak_working_set_bytes": 127926272,
+        "requested_sample_interval_ms": 10,
+        "sampled_working_set_bytes": 127922176,
+        "samples": 2259,
+        "scope": "Whole worker, including fixture, reference trial, timed runs and verification",
+        "total_divisions": 1000
+      },
+      {
+        "divisions": 2000,
+        "peak_working_set_bytes": 247836672,
+        "requested_sample_interval_ms": 10,
+        "sampled_working_set_bytes": 247832576,
+        "samples": 4293,
+        "scope": "Whole worker, including fixture, reference trial, timed runs and verification",
+        "total_divisions": 2000
+      }
+    ],
+    "roles-mass-100-divisions.json": {
+      "divisions": 100,
+      "equal_final_authority_and_work": true,
+      "final_digest": "d5242ae96601b692408883b30fa8eb39602556b5e2b06227329cf9aebd253897",
+      "map_cells": 42900,
+      "mixed_roles": true,
+      "outcome": {
+        "admission_nodes": 35300,
+        "admission_searches": 250,
+        "arrived": 1000,
+        "closed_cells": 0,
+        "ending_active_orders": 0,
+        "interrupted": 0,
+        "last_active_tick": 79,
+        "peak_active_orders": 1000,
+        "redeployed": 1000,
+        "summary_children": 57360,
+        "summary_units": 58964,
+        "tick_nodes": 0,
+        "tick_searches": 0,
+        "ticks_delivered": 280,
+        "waiting_for_capacity": 0
+      },
+      "profile": "release",
+      "scope": "All units ordered. Fixed ticks exclude admission, lost control injection and verification. Active ticks start with a nonempty movement index. Headless throughput excludes rendering.",
+      "timings": [
+        {
+          "active_tick_ns": {
+            "maximum": 3205400,
+            "median": 1394300.0,
+            "p95": 2841300,
+            "p99": 3205400,
+            "samples": 79
+          },
+          "active_ticks_per_second": 675.0578926230698,
+          "admission_ns": {
+            "maximum": 1007200,
+            "median": 575150.0,
+            "p95": 874100,
+            "p99": 988000,
+            "samples": 100
+          },
+          "all_tick_ns": {
+            "maximum": 3205400,
+            "median": 600.0,
+            "p95": 2387400,
+            "p99": 2937200,
+            "samples": 280
+          },
+          "control_loss_ns": null
+        },
+        {
+          "active_tick_ns": {
+            "maximum": 3253300,
+            "median": 1395100.0,
+            "p95": 2882100,
+            "p99": 3253300,
+            "samples": 79
+          },
+          "active_ticks_per_second": 689.3434483577047,
+          "admission_ns": {
+            "maximum": 934800,
+            "median": 563050.0,
+            "p95": 656500,
+            "p99": 795400,
+            "samples": 100
+          },
+          "all_tick_ns": {
+            "maximum": 3253300,
+            "median": 600.0,
+            "p95": 2399900,
+            "p99": 2910400,
+            "samples": 280
+          },
+          "control_loss_ns": null
+        }
+      ],
+      "units": 1000,
+      "unmeasured_reference_trials": 1,
+      "workload": "Mass"
+    },
+    "roles-mass-1000-divisions.json": {
+      "divisions": 1000,
+      "equal_final_authority_and_work": true,
+      "final_digest": "07f9c2093bdf2b1ee784640f788946d48098279939af933d7cfb4f8c037a63dc",
+      "map_cells": 429000,
+      "mixed_roles": true,
+      "outcome": {
+        "admission_nodes": 353000,
+        "admission_searches": 2500,
+        "arrived": 10000,
+        "closed_cells": 0,
+        "ending_active_orders": 0,
+        "interrupted": 0,
+        "last_active_tick": 79,
+        "peak_active_orders": 10000,
+        "redeployed": 10000,
+        "summary_children": 582498,
+        "summary_units": 592616,
+        "tick_nodes": 0,
+        "tick_searches": 0,
+        "ticks_delivered": 280,
+        "waiting_for_capacity": 0
+      },
+      "profile": "release",
+      "scope": "All units ordered. Fixed ticks exclude admission, lost control injection and verification. Active ticks start with a nonempty movement index. Headless throughput excludes rendering.",
+      "timings": [
+        {
+          "active_tick_ns": {
+            "maximum": 44006400,
+            "median": 18276300.0,
+            "p95": 38658400,
+            "p99": 44006400,
+            "samples": 79
+          },
+          "active_ticks_per_second": 52.036556009942274,
+          "admission_ns": {
+            "maximum": 1002400,
+            "median": 628650.0,
+            "p95": 735100,
+            "p99": 836700,
+            "samples": 1000
+          },
+          "all_tick_ns": {
+            "maximum": 44006400,
+            "median": 1150.0,
+            "p95": 28883000,
+            "p99": 39109200,
+            "samples": 280
+          },
+          "control_loss_ns": null
+        },
+        {
+          "active_tick_ns": {
+            "maximum": 40568900,
+            "median": 18935000.0,
+            "p95": 37848600,
+            "p99": 40568900,
+            "samples": 79
+          },
+          "active_ticks_per_second": 50.86039041723289,
+          "admission_ns": {
+            "maximum": 1228000,
+            "median": 634700.0,
+            "p95": 883800,
+            "p99": 1052700,
+            "samples": 1000
+          },
+          "all_tick_ns": {
+            "maximum": 40568900,
+            "median": 1100.0,
+            "p95": 29901900,
+            "p99": 37976000,
+            "samples": 280
+          },
+          "control_loss_ns": null
+        }
+      ],
+      "units": 10000,
+      "unmeasured_reference_trials": 1,
+      "workload": "Mass"
+    },
+    "roles-mass-2000-divisions.json": {
+      "divisions": 2000,
+      "equal_final_authority_and_work": true,
+      "final_digest": "86e05f5d9a6899223e380af3820242a822a998310b87785fc752e82e4b77122d",
+      "map_cells": 858000,
+      "mixed_roles": true,
+      "outcome": {
+        "admission_nodes": 706000,
+        "admission_searches": 5000,
+        "arrived": 20000,
+        "closed_cells": 0,
+        "ending_active_orders": 0,
+        "interrupted": 0,
+        "last_active_tick": 79,
+        "peak_active_orders": 20000,
+        "redeployed": 20000,
+        "summary_children": 1166013,
+        "summary_units": 1185634,
+        "tick_nodes": 0,
+        "tick_searches": 0,
+        "ticks_delivered": 280,
+        "waiting_for_capacity": 0
+      },
+      "profile": "release",
+      "scope": "All units ordered. Fixed ticks exclude admission, lost control injection and verification. Active ticks start with a nonempty movement index. Headless throughput excludes rendering.",
+      "timings": [
+        {
+          "active_tick_ns": {
+            "maximum": 96678000,
+            "median": 41546800.0,
+            "p95": 87065900,
+            "p99": 96678000,
+            "samples": 79
+          },
+          "active_ticks_per_second": 23.046087770529347,
+          "admission_ns": {
+            "maximum": 953100,
+            "median": 630150.0,
+            "p95": 716700,
+            "p99": 814100,
+            "samples": 2000
+          },
+          "all_tick_ns": {
+            "maximum": 96678000,
+            "median": 2800.0,
+            "p95": 66488900,
+            "p99": 92783800,
+            "samples": 280
+          },
+          "control_loss_ns": null
+        },
+        {
+          "active_tick_ns": {
+            "maximum": 89203300,
+            "median": 40604000.0,
+            "p95": 81029200,
+            "p99": 89203300,
+            "samples": 79
+          },
+          "active_ticks_per_second": 23.62041173128379,
+          "admission_ns": {
+            "maximum": 1376000,
+            "median": 643700.0,
+            "p95": 805300,
+            "p99": 1000800,
+            "samples": 2000
+          },
+          "all_tick_ns": {
+            "maximum": 89203300,
+            "median": 3250.0,
+            "p95": 63291400,
+            "p99": 81161300,
+            "samples": 280
+          },
+          "control_loss_ns": null
+        }
+      ],
+      "units": 20000,
+      "unmeasured_reference_trials": 1,
+      "workload": "Mass"
+    },
+    "roles-mass-500-divisions.json": {
+      "divisions": 500,
+      "equal_final_authority_and_work": true,
+      "final_digest": "a32e67de450fa1d29f2a78b49a7b1ecddf568672f29fa308010d2c6da2f20f04",
+      "map_cells": 214500,
+      "mixed_roles": true,
+      "outcome": {
+        "admission_nodes": 176500,
+        "admission_searches": 1250,
+        "arrived": 5000,
+        "closed_cells": 0,
+        "ending_active_orders": 0,
+        "interrupted": 0,
+        "last_active_tick": 79,
+        "peak_active_orders": 5000,
+        "redeployed": 5000,
+        "summary_children": 290748,
+        "summary_units": 296146,
+        "tick_nodes": 0,
+        "tick_searches": 0,
+        "ticks_delivered": 280,
+        "waiting_for_capacity": 0
+      },
+      "profile": "release",
+      "scope": "All units ordered. Fixed ticks exclude admission, lost control injection and verification. Active ticks start with a nonempty movement index. Headless throughput excludes rendering.",
+      "timings": [
+        {
+          "active_tick_ns": {
+            "maximum": 18183100,
+            "median": 7640300.0,
+            "p95": 16680700,
+            "p99": 18183100,
+            "samples": 79
+          },
+          "active_ticks_per_second": 119.63753159604494,
+          "admission_ns": {
+            "maximum": 831400,
+            "median": 601300.0,
+            "p95": 668300,
+            "p99": 710300,
+            "samples": 500
+          },
+          "all_tick_ns": {
+            "maximum": 18183100,
+            "median": 850.0,
+            "p95": 12839800,
+            "p99": 16731700,
+            "samples": 280
+          },
+          "control_loss_ns": null
+        },
+        {
+          "active_tick_ns": {
+            "maximum": 20659900,
+            "median": 8002100.0,
+            "p95": 18724600,
+            "p99": 20659900,
+            "samples": 79
+          },
+          "active_ticks_per_second": 117.01758611383411,
+          "admission_ns": {
+            "maximum": 836300,
+            "median": 596350.0,
+            "p95": 655900,
+            "p99": 700100,
+            "samples": 500
+          },
+          "all_tick_ns": {
+            "maximum": 20659900,
+            "median": 800.0,
+            "p95": 13260900,
+            "p99": 18784100,
+            "samples": 280
+          },
+          "control_loss_ns": null
+        }
+      ],
+      "units": 5000,
+      "unmeasured_reference_trials": 1,
+      "workload": "Mass"
+    },
+    "roles-mass-process-memory.json": [
+      {
+        "divisions": 100,
+        "peak_working_set_bytes": 19435520,
+        "requested_sample_interval_ms": 10,
+        "sampled_working_set_bytes": 19365888,
+        "samples": 29,
+        "scope": "Whole worker, including fixture, reference trial, timed runs and verification",
+        "total_divisions": 100
+      },
+      {
+        "divisions": 500,
+        "peak_working_set_bytes": 69820416,
+        "requested_sample_interval_ms": 10,
+        "sampled_working_set_bytes": 69816320,
+        "samples": 191,
+        "scope": "Whole worker, including fixture, reference trial, timed runs and verification",
+        "total_divisions": 500
+      },
+      {
+        "divisions": 1000,
+        "peak_working_set_bytes": 131944448,
+        "requested_sample_interval_ms": 10,
+        "sampled_working_set_bytes": 131940352,
+        "samples": 442,
+        "scope": "Whole worker, including fixture, reference trial, timed runs and verification",
+        "total_divisions": 1000
+      },
+      {
+        "divisions": 2000,
+        "peak_working_set_bytes": 255410176,
+        "requested_sample_interval_ms": 10,
+        "sampled_working_set_bytes": 255406080,
+        "samples": 885,
+        "scope": "Whole worker, including fixture, reference trial, timed runs and verification",
+        "total_divisions": 2000
+      }
+    ],
+    "roles-mixed-100-divisions.json": {
+      "divisions": 100,
+      "equal_final_authority_and_work": true,
+      "final_digest": "4cc00fb5fbfd7611bdfaa8b0de5739b37d791fa20f07119d5ad6747e1ecdc1ef",
+      "map_cells": 42900,
+      "mixed_roles": true,
+      "outcome": {
+        "admission_nodes": 368082,
+        "admission_searches": 1150,
+        "arrived": 1000,
+        "closed_cells": 0,
+        "ending_active_orders": 0,
+        "interrupted": 0,
+        "last_active_tick": 195,
+        "peak_active_orders": 1000,
+        "redeployed": 500,
+        "summary_children": 55716,
+        "summary_units": 41712,
+        "tick_nodes": 0,
+        "tick_searches": 0,
+        "ticks_delivered": 280,
+        "waiting_for_capacity": 0
+      },
+      "profile": "release",
+      "scope": "All units ordered. Fixed ticks exclude admission, lost control injection and verification. Active ticks start with a nonempty movement index. Headless throughput excludes rendering.",
+      "timings": [
+        {
+          "active_tick_ns": {
+            "maximum": 2460900,
+            "median": 362300.0,
+            "p95": 1542300,
+            "p99": 1816600,
+            "samples": 195
+          },
+          "active_ticks_per_second": 1821.180610683886,
+          "admission_ns": {
+            "maximum": 14255800,
+            "median": 5286100.0,
+            "p95": 11925100,
+            "p99": 13501800,
+            "samples": 100
+          },
+          "all_tick_ns": {
+            "maximum": 2460900,
+            "median": 208000.0,
+            "p95": 1493300,
+            "p99": 1815100,
+            "samples": 280
+          },
+          "control_loss_ns": null
+        },
+        {
+          "active_tick_ns": {
+            "maximum": 2557600,
+            "median": 392000.0,
+            "p95": 1512000,
+            "p99": 1906800,
+            "samples": 195
+          },
+          "active_ticks_per_second": 1785.6832161345178,
+          "admission_ns": {
+            "maximum": 14969200,
+            "median": 5306250.0,
+            "p95": 11849700,
+            "p99": 13035500,
+            "samples": 100
+          },
+          "all_tick_ns": {
+            "maximum": 2557600,
+            "median": 211000.0,
+            "p95": 1478000,
+            "p99": 1889100,
+            "samples": 280
+          },
+          "control_loss_ns": null
+        }
+      ],
+      "units": 1000,
+      "unmeasured_reference_trials": 1,
+      "workload": "Mixed"
+    },
+    "roles-mixed-1000-divisions.json": {
+      "divisions": 1000,
+      "equal_final_authority_and_work": true,
+      "final_digest": "8ea8a425f5f79d27b031718a1f53c4e70defb8657658e252b0f0e4bfed0c09b4",
+      "map_cells": 429000,
+      "mixed_roles": true,
+      "outcome": {
+        "admission_nodes": 3681080,
+        "admission_searches": 11500,
+        "arrived": 10000,
+        "closed_cells": 0,
+        "ending_active_orders": 0,
+        "interrupted": 0,
+        "last_active_tick": 195,
+        "peak_active_orders": 10000,
+        "redeployed": 5000,
+        "summary_children": 562407,
+        "summary_units": 418563,
+        "tick_nodes": 0,
+        "tick_searches": 0,
+        "ticks_delivered": 280,
+        "waiting_for_capacity": 0
+      },
+      "profile": "release",
+      "scope": "All units ordered. Fixed ticks exclude admission, lost control injection and verification. Active ticks start with a nonempty movement index. Headless throughput excludes rendering.",
+      "timings": [
+        {
+          "active_tick_ns": {
+            "maximum": 31805000,
+            "median": 4613700.0,
+            "p95": 21369700,
+            "p99": 28298300,
+            "samples": 195
+          },
+          "active_ticks_per_second": 138.4928525969434,
+          "admission_ns": {
+            "maximum": 23660000,
+            "median": 6076900.0,
+            "p95": 16225900,
+            "p99": 18982700,
+            "samples": 1000
+          },
+          "all_tick_ns": {
+            "maximum": 31805000,
+            "median": 2587150.0,
+            "p95": 20463400,
+            "p99": 25896300,
+            "samples": 280
+          },
+          "control_loss_ns": null
+        },
+        {
+          "active_tick_ns": {
+            "maximum": 28741600,
+            "median": 5400800.0,
+            "p95": 22184200,
+            "p99": 28564300,
+            "samples": 195
+          },
+          "active_ticks_per_second": 124.77777558083575,
+          "admission_ns": {
+            "maximum": 20591200,
+            "median": 6027700.0,
+            "p95": 15950600,
+            "p99": 19140700,
+            "samples": 1000
+          },
+          "all_tick_ns": {
+            "maximum": 28741600,
+            "median": 3049550.0,
+            "p95": 20123800,
+            "p99": 26236500,
+            "samples": 280
+          },
+          "control_loss_ns": null
+        }
+      ],
+      "units": 10000,
+      "unmeasured_reference_trials": 1,
+      "workload": "Mixed"
+    },
+    "roles-mixed-2000-divisions.json": {
+      "divisions": 2000,
+      "equal_final_authority_and_work": true,
+      "final_digest": "0b788d48ebb7e317caaf3137746c429887bb8ae3553b5fbb61627254d0ff2972",
+      "map_cells": 858000,
+      "mixed_roles": true,
+      "outcome": {
+        "admission_nodes": 7361893,
+        "admission_searches": 23000,
+        "arrived": 20000,
+        "closed_cells": 0,
+        "ending_active_orders": 0,
+        "interrupted": 0,
+        "last_active_tick": 195,
+        "peak_active_orders": 20000,
+        "redeployed": 10000,
+        "summary_children": 1125411,
+        "summary_units": 837322,
+        "tick_nodes": 0,
+        "tick_searches": 0,
+        "ticks_delivered": 280,
+        "waiting_for_capacity": 0
+      },
+      "profile": "release",
+      "scope": "All units ordered. Fixed ticks exclude admission, lost control injection and verification. Active ticks start with a nonempty movement index. Headless throughput excludes rendering.",
+      "timings": [
+        {
+          "active_tick_ns": {
+            "maximum": 57851700,
+            "median": 10169200.0,
+            "p95": 45342600,
+            "p99": 52121100,
+            "samples": 195
+          },
+          "active_ticks_per_second": 65.48798371061969,
+          "admission_ns": {
+            "maximum": 21345700,
+            "median": 6288500.0,
+            "p95": 14862800,
+            "p99": 17343300,
+            "samples": 2000
+          },
+          "all_tick_ns": {
+            "maximum": 57851700,
+            "median": 5787300.0,
+            "p95": 40200900,
+            "p99": 51240600,
+            "samples": 280
+          },
+          "control_loss_ns": null
+        },
+        {
+          "active_tick_ns": {
+            "maximum": 60251500,
+            "median": 12157800.0,
+            "p95": 44273000,
+            "p99": 53432500,
+            "samples": 195
+          },
+          "active_ticks_per_second": 61.00339510484982,
+          "admission_ns": {
+            "maximum": 23997400,
+            "median": 6228050.0,
+            "p95": 14564400,
+            "p99": 15766700,
+            "samples": 2000
+          },
+          "all_tick_ns": {
+            "maximum": 60251500,
+            "median": 6713150.0,
+            "p95": 41954100,
+            "p99": 51378400,
+            "samples": 280
+          },
+          "control_loss_ns": null
+        }
+      ],
+      "units": 20000,
+      "unmeasured_reference_trials": 1,
+      "workload": "Mixed"
+    },
+    "roles-mixed-500-divisions.json": {
+      "divisions": 500,
+      "equal_final_authority_and_work": true,
+      "final_digest": "c5052833cbb0f971de85ab84352fac9f5fe6baf1942c3f702a259acfb3f28d40",
+      "map_cells": 214500,
+      "mixed_roles": true,
+      "outcome": {
+        "admission_nodes": 1840563,
+        "admission_searches": 5750,
+        "arrived": 5000,
+        "closed_cells": 0,
+        "ending_active_orders": 0,
+        "interrupted": 0,
+        "last_active_tick": 195,
+        "peak_active_orders": 5000,
+        "redeployed": 2500,
+        "summary_children": 280905,
+        "summary_units": 209203,
+        "tick_nodes": 0,
+        "tick_searches": 0,
+        "ticks_delivered": 280,
+        "waiting_for_capacity": 0
+      },
+      "profile": "release",
+      "scope": "All units ordered. Fixed ticks exclude admission, lost control injection and verification. Active ticks start with a nonempty movement index. Headless throughput excludes rendering.",
+      "timings": [
+        {
+          "active_tick_ns": {
+            "maximum": 14280300,
+            "median": 2292500.0,
+            "p95": 10957600,
+            "p99": 12495500,
+            "samples": 195
+          },
+          "active_ticks_per_second": 281.4257693350688,
+          "admission_ns": {
+            "maximum": 24789000,
+            "median": 5730250.0,
+            "p95": 17484800,
+            "p99": 19482000,
+            "samples": 500
+          },
+          "all_tick_ns": {
+            "maximum": 14280300,
+            "median": 1304050.0,
+            "p95": 10068200,
+            "p99": 12433300,
+            "samples": 280
+          },
+          "control_loss_ns": null
+        },
+        {
+          "active_tick_ns": {
+            "maximum": 14956300,
+            "median": 2326800.0,
+            "p95": 10435400,
+            "p99": 14276300,
+            "samples": 195
+          },
+          "active_ticks_per_second": 294.1596191553124,
+          "admission_ns": {
+            "maximum": 23955300,
+            "median": 5779400.0,
+            "p95": 18007600,
+            "p99": 22698200,
+            "samples": 500
+          },
+          "all_tick_ns": {
+            "maximum": 14956300,
+            "median": 1283700.0,
+            "p95": 9598500,
+            "p99": 14013800,
+            "samples": 280
+          },
+          "control_loss_ns": null
+        }
+      ],
+      "units": 5000,
+      "unmeasured_reference_trials": 1,
+      "workload": "Mixed"
+    },
+    "roles-mixed-process-memory.json": [
+      {
+        "divisions": 100,
+        "peak_working_set_bytes": 19222528,
+        "requested_sample_interval_ms": 10,
+        "sampled_working_set_bytes": 18972672,
+        "samples": 121,
+        "scope": "Whole worker, including fixture, reference trial, timed runs and verification",
+        "total_divisions": 100
+      },
+      {
+        "divisions": 500,
+        "peak_working_set_bytes": 68968448,
+        "requested_sample_interval_ms": 10,
+        "sampled_working_set_bytes": 68915200,
+        "samples": 617,
+        "scope": "Whole worker, including fixture, reference trial, timed runs and verification",
+        "total_divisions": 500
+      },
+      {
+        "divisions": 1000,
+        "peak_working_set_bytes": 130330624,
+        "requested_sample_interval_ms": 10,
+        "sampled_working_set_bytes": 130318336,
+        "samples": 1312,
+        "scope": "Whole worker, including fixture, reference trial, timed runs and verification",
+        "total_divisions": 1000
+      },
+      {
+        "divisions": 2000,
+        "peak_working_set_bytes": 251592704,
+        "requested_sample_interval_ms": 10,
+        "sampled_working_set_bytes": 251588608,
+        "samples": 3054,
+        "scope": "Whole worker, including fixture, reference trial, timed runs and verification",
+        "total_divisions": 2000
+      }
+    ]
+  }
+}

@@ -475,6 +475,7 @@ impl GameState {
         let mut used = BTreeSet::new();
         let mut participants = Vec::new();
         // The physical root HQ is fixed at the chosen command destination.
+        let pace = crate::movement::mixed_pace(units.keys().filter_map(|&id| self.unit(id)));
         let ordered = std::iter::once((headquarters, request.formation)).chain(
             units
                 .iter()
@@ -543,6 +544,7 @@ impl GameState {
                 id,
                 &candidates,
                 Some(remaining.min(RELOCATION_MAX_ROUTE_NODES_PER_UNIT)),
+                pace,
             )
             .map_err(|_| RelocationRejection::IneligibleParticipant(id))?;
             work.route_nodes += nodes;
@@ -669,6 +671,16 @@ impl GameState {
         };
         let id = RelocationPlanId(next_id);
         // All fallible work ends above. Install already validated ordinary routes as one command.
+        let cause = crate::movement::mixed_pace(
+            fresh
+                .participants
+                .iter()
+                .filter_map(|p| self.unit(p.unit_id)),
+        )
+        .map_or(
+            UnitEntryCause::FrontlineDeployment,
+            UnitEntryCause::PacedDeployment,
+        );
         let mut participants = Vec::new();
         for assignment in &fresh.participants {
             let unit_id = assignment.unit_id;
@@ -704,11 +716,7 @@ impl GameState {
                 if prior.destination() == Some(assignment.destination) {
                     prior.set_source(source);
                 } else {
-                    prior.append(
-                        assignment.destination,
-                        UnitEntryCause::FrontlineDeployment,
-                        source,
-                    );
+                    prior.append(assignment.destination, cause, source);
                 }
                 prior
             } else {
@@ -718,7 +726,7 @@ impl GameState {
                     assignment.route.clone(),
                     self.clock.elapsed(),
                     revision,
-                    UnitEntryCause::FrontlineDeployment,
+                    cause,
                     source,
                 )
             };

@@ -173,6 +173,17 @@ impl GameState {
             });
         }
         for record in self.command_personnel.records.values() {
+            if record.status == OfficerStatus::Reserve
+                && let Some(country) = self.unit_country(record.container)
+                && let Some(command) = self.oob.formation(record.last_formation)
+            {
+                self.command_personnel
+                    .indexes
+                    .reserve
+                    .entry((country, command.kind(), record.billet))
+                    .or_default()
+                    .insert(record.id);
+            }
             if record.status != OfficerStatus::Active {
                 continue;
             }
@@ -639,6 +650,25 @@ impl GameState {
         billet: OfficerBillet,
         slot: u32,
     ) {
+        // Only a funded, vacant slot can recall a previously released name.
+        // Resolve by the national owner, echelon and billet, then stable ID.
+        if let Some(country) = self.unit_country(container)
+            && let Some(id) = self
+                .command_personnel
+                .indexes
+                .reserve
+                .get_mut(&(country, kind, billet))
+                .and_then(BTreeSet::pop_first)
+            && let Some(record) = self.command_personnel.records.get_mut(&id)
+        {
+            record.formation = Some(formation);
+            record.last_formation = formation;
+            record.container = container;
+            record.status = OfficerStatus::Active;
+            record.personnel_slot = slot;
+            self.index_appointment(formation, container, id);
+            return;
+        }
         let Some(next_id) = self.command_personnel.next_id else {
             return;
         };
@@ -705,6 +735,11 @@ impl GameState {
                 personnel_slot: slot,
             },
         );
+        self.command_personnel.next_id = next_id.checked_add(1);
+        self.index_appointment(formation, container, id);
+    }
+
+    fn index_appointment(&mut self, formation: FormationId, container: UnitId, id: OfficerId) {
         self.command_personnel
             .indexes
             .by_formation
@@ -717,7 +752,6 @@ impl GameState {
             .entry(container)
             .or_default()
             .push(id);
-        self.command_personnel.next_id = next_id.checked_add(1);
         self.command_personnel.revision = self.command_personnel.revision.saturating_add(1);
     }
 
@@ -1219,6 +1253,17 @@ impl GameState {
         let mut occupied = BTreeSet::new();
         let mut billets = BTreeSet::new();
         for officer in self.command_personnel.records.values() {
+            if officer.status == OfficerStatus::Reserve
+                && (self.oob.formation(officer.last_formation).is_none_or(|r| {
+                    r.is_active()
+                        || r.hq_unit() != Some(officer.container)
+                        || r.faction() != officer.faction
+                }) || self
+                    .unit(officer.container)
+                    .is_none_or(|u| u.disposition() != UnitDisposition::Disbanded))
+            {
+                return Err("reserve officer has no retired headquarters".into());
+            }
             if officer.status != OfficerStatus::Active {
                 continue;
             }

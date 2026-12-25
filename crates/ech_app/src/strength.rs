@@ -126,6 +126,7 @@ pub(crate) fn confidence(enemy: &EnemyStrength) -> &'static str {
         StrengthConfidence::Unknown => "unknown",
         StrengthConfidence::Partial => "partial local observation",
         StrengthConfidence::Local => "local observation",
+        StrengthConfidence::Reconnaissance => "reconnaissance",
     }
 }
 

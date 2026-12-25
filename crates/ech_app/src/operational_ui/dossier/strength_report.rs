@@ -274,13 +274,18 @@ fn forces(
 ) -> String {
     let percent =
         |bp: Option<u16>| bp.map_or_else(|| "unknown".into(), |value| format!("{}%", value / 100));
+    let recon = if enemy.recon_cells > 0 {
+        format!(", {} from recon", enemy.recon_cells)
+    } else {
+        String::new()
+    };
     let commands = match reserve_commands.len() {
         0 => String::new(),
         1 => " · 1 reserve command".into(),
         count => format!(" · {count} reserve commands"),
     };
     format!(
-        "{} local attack ÷ upper enemy defence estimate\nOwn attack · {} effective / {} nominal / {} committed\nDefence {} · ready {} · stocks {}\nEnemy defence {} · {} ({} cells)\nReserve attack · {} total / {} usable / {} deployed{commands}\nEnemy reserve defence {}",
+        "{} local attack ÷ upper enemy defence estimate\nOwn attack · {} effective / {} nominal / {} committed\nDefence {} · ready {} · stocks {}\nEnemy defence {} · {} ({} cells{recon})\nReserve attack · {} total / {} usable / {} deployed{commands}\nEnemy reserve defence {}",
         own.local_available.attack,
         own.effective.attack,
         own.nominal.attack,

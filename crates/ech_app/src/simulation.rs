@@ -139,7 +139,10 @@ impl SimulationResource {
     fn routes_to_country(&self, command: &GameCommand) -> bool {
         matches!(
             command,
-            GameCommand::Reorganise { .. } | GameCommand::CancelHandoff { .. }
+            GameCommand::Reorganise { .. }
+                | GameCommand::CancelHandoff { .. }
+                | GameCommand::SetCommandRetention { .. }
+                | GameCommand::DisbandEmptyCommand { .. }
         ) || (self.state.uses_explicit_countries() && command.requires_country_authority())
     }
 
@@ -195,6 +198,21 @@ impl SimulationResource {
             Opening::Counterattack => {
                 self.state.advance_ticks(192);
                 ech_sim::prepare_counteroffensive_demo(&mut self.state)?;
+            }
+            Opening::Roles(roles) => {
+                use ech_sim::RoleReview::*;
+                let mut mixed = ech_sim::build_mixed_northern_italy_free_play(
+                    self.state.map().clone(),
+                    self.state.river_crossings().clone(),
+                )?;
+                mixed.prepare_role_review(roles)?;
+                self.state = mixed;
+                focus = Some(ech_sim::FormationId::new(match roles {
+                    Recon => 20049,
+                    Transfer => 20050,
+                    Loan => 130,
+                    _ => 110,
+                }));
             }
             Opening::March(review) => {
                 // Restoring the nested save envelope inside Bevy's session

@@ -168,7 +168,7 @@ mod tests {
         );
         let valid = encode_save(&metadata(&state), &snapshot).unwrap();
         let mut bytes = valid.clone();
-        let unsupported = crate::REDEPLOYMENT_SAVE_FORMAT_VERSION + 1;
+        let unsupported = crate::BATTALION_SAVE_FORMAT_VERSION + 1;
         bytes[8..12].copy_from_slice(&unsupported.to_le_bytes());
         assert!(matches!(
             decode_save(&bytes),
@@ -409,6 +409,11 @@ impl GameState {
             if unit.technical_label().len() > 256 {
                 return Err(invalid("unit label budget exceeded"));
             }
+            if !unit.valid_profiles() {
+                return Err(invalid(
+                    "inconsistent unit role, movement or combat profile",
+                ));
+            }
         }
         for order in self.orders.values() {
             if order.waypoint_count() > MAX_GEOMETRY
@@ -498,13 +503,10 @@ impl GameState {
             &self.handoffs.independence,
         )
         .map_err(|e| invalid(e.to_string()))?;
+        self.rebuild_battalion_composition();
         self.occupancy.clear();
         self.contact = ContactIndex::new();
-        for unit in self
-            .units
-            .values()
-            .filter(|u| u.disposition() != UnitDisposition::Defeated)
-        {
+        for unit in self.units.values().filter(|u| u.is_on_map()) {
             self.occupancy
                 .entry(unit.position())
                 .or_default()
@@ -565,6 +567,7 @@ impl GameState {
 
     pub(crate) fn validate_persistence(&self) -> Result<(), SaveError> {
         self.validate_countries().map_err(invalid)?;
+        self.validate_lifecycle(&self.oob).map_err(invalid)?;
         self.validate_intelligence().map_err(invalid)?;
         self.validate_opponent().map_err(invalid)?;
         self.validate_force_policy(&self.oob).map_err(invalid)?;
@@ -634,7 +637,7 @@ impl GameState {
                     "invalid unit identity/readiness/map position {id}"
                 )));
             }
-            if unit.disposition() != UnitDisposition::Defeated {
+            if unit.is_on_map() {
                 occupancy.entry(unit.position()).or_default().push(id);
                 contact.add_influence(unit.position(), unit.faction());
             }
@@ -699,7 +702,7 @@ impl GameState {
         }
         for (&id, order) in &self.orders {
             if id != order.unit_id()
-                || (order.status().is_active() && !self.units.contains_key(&id))
+                || (order.status().is_active() && !self.units.get(&id).is_some_and(Unit::is_on_map))
             {
                 return Err(invalid("movement order identity/reference mismatch"));
             }
@@ -725,7 +728,8 @@ impl GameState {
         }
         for (&id, intent) in &self.destination_intents {
             if id != intent.unit_id()
-                || (intent.status().is_active() && !self.units.contains_key(&id))
+                || (intent.status().is_active()
+                    && !self.units.get(&id).is_some_and(Unit::is_on_map))
             {
                 return Err(invalid("destination intent identity/reference mismatch"));
             }
@@ -761,9 +765,7 @@ impl GameState {
                     let Some(unit) = self.units.get(&participant.unit_id()) else {
                         return Err(invalid("active combat participant is absent"));
                     };
-                    if unit.position() != participant.origin()
-                        || unit.disposition() == UnitDisposition::Defeated
-                    {
+                    if unit.position() != participant.origin() || !unit.is_on_map() {
                         return Err(invalid(
                             "active combat participant position/disposition mismatch",
                         ));
@@ -1243,9 +1245,10 @@ impl GameState {
             MovementPlanSource::FrontLine { order_id, .. } => {
                 self.front_line_orders.contains_key(&order_id)
             }
-            MovementPlanSource::HeadquartersPositioning { formation_id, .. } => {
-                self.oob.formation(formation_id).is_some()
-            }
+            MovementPlanSource::HeadquartersPositioning { formation_id, .. } => self
+                .oob
+                .formation(formation_id)
+                .is_some_and(FormationRecord::is_active),
         };
         if !valid {
             return Err(invalid("active movement has no matching command owner"));
@@ -1618,6 +1621,8 @@ impl GameState {
             force_policy: self.force_policy.clone(),
             player_orders: self.player_orders.clone(),
             transport: self.transport.clone(),
+            composition: Default::default(),
+            lifecycle: self.lifecycle.clone(),
             tactical_advance_scopes: self.tactical_advance_scopes.clone(),
             strength: Default::default(),
             frontage_missions: self.frontage_missions.clone(),

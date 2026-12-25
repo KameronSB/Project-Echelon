@@ -25,6 +25,28 @@ use std::{
     time::Instant,
 };
 
+pub(super) fn roles_enabled() -> bool {
+    std::env::var("ECH_SCALE_ROLES").as_deref() == Ok("1")
+}
+
+/// Rotate nine leaves across the 20 Divisions in a row, varying contact
+/// and transport slots while preserving both sides' role counts.
+pub(super) fn mixed_roster(count: usize) -> Result<ech_sim::GameState, String> {
+    use ech_sim::{BattalionType, MovementProfile};
+
+    crate::personnel_ui::personnel_fixture::fixture_with_profiles(count, |division, offset| {
+        let kind = match (division + offset as usize) % 9 {
+            0 | 3 | 6 => BattalionType::Infantry,
+            1 | 4 => BattalionType::MotorisedInfantry,
+            2 => BattalionType::CavalryRecon,
+            5 => BattalionType::MotorisedRecon,
+            7 => BattalionType::ArmouredCarRecon,
+            _ => BattalionType::LightArmour,
+        };
+        MovementProfile::Specialised(kind)
+    })
+}
+
 #[derive(Resource, Default)]
 pub(super) struct Probe {
     /// Counts creation of retained counter roots, including during warmup.
@@ -336,6 +358,70 @@ pub(super) fn write(path: &Path, frames: &[Frame]) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn typed_scale_roster_preserves_layout_and_delivers_mixed_transport() {
+        use ech_sim::{BattalionType, UnitRole};
+
+        let original = crate::personnel_ui::personnel_fixture::fixture(1_000).unwrap();
+        let mixed = mixed_roster(1_000).unwrap();
+        assert_eq!(mixed, mixed_roster(1_000).unwrap());
+        assert_eq!(original.oob().definition(), mixed.oob().definition());
+        for unit in original.units() {
+            let typed = mixed.unit(unit.id()).unwrap();
+            assert_eq!(unit.position(), typed.position());
+            assert_eq!(unit.faction(), typed.faction());
+            assert_eq!(unit.role(), typed.role());
+            if unit.role() == UnitRole::Headquarters {
+                assert_eq!(unit, typed);
+            } else {
+                assert_eq!(unit.battalion_type(), Some(BattalionType::Infantry));
+            }
+        }
+        let mut sim = SimulationResource::new(mixed);
+        move_roster_with_transport(&mut sim, true).unwrap();
+        assert_eq!(sim.state().redeploying_units().count(), 480);
+        let mut distribution = std::collections::BTreeMap::new();
+        for unit in sim.state().units() {
+            if let Some(kind) = unit.battalion_type() {
+                let (count, transport, march) = distribution
+                    .entry((unit.faction(), kind))
+                    .or_insert((0, false, false));
+                *count += 1;
+                if sim.state().redeployment(unit.id()).is_some() {
+                    *transport = true;
+                } else if sim
+                    .state()
+                    .order(unit.id())
+                    .is_some_and(|order| order.status().is_active())
+                {
+                    *march = true;
+                }
+            }
+        }
+        for side in [FactionId::SideA, FactionId::SideB] {
+            for kind in BattalionType::ALL {
+                let &(count, transport, march) = distribution.get(&(side, kind)).unwrap();
+                assert!(transport && march);
+                assert_eq!(
+                    count,
+                    match kind {
+                        BattalionType::Infantry => 150,
+                        BattalionType::MotorisedInfantry => 100,
+                        _ => 50,
+                    }
+                );
+            }
+        }
+        for _ in 0..64 {
+            sim.advance_one_tick();
+        }
+        assert_eq!(sim.state().active_movement_order_ids().len(), 0);
+        assert_eq!(sim.state().redeploying_units().count(), 0);
+        assert_eq!(fight(&mut sim).unwrap(), 240);
+        sim.state().validate_combat_indexes().unwrap();
+        sim.state().validate_movement_order_index().unwrap();
+    }
 
     #[test]
     fn scalability_script_reaches_four_unit_stacks_and_live_contact() {

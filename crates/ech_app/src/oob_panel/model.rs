@@ -56,7 +56,7 @@ impl Catalog {
             .collect::<BTreeSet<_>>();
         for formation in oob
             .formations()
-            .filter(|formation| visibility.permits(formation.faction()))
+            .filter(|formation| formation.is_active() && visibility.permits(formation.faction()))
         {
             let key = Key::Formation(formation.id());
             let parent = oob
@@ -105,10 +105,10 @@ impl Catalog {
         }
         // Physical HQs occur exactly once under their actual owner. A command
         // host is only an action target, never a duplicated subordinate.
-        for unit in state
-            .units()
-            .filter(|unit| visibility.permits(unit.faction()))
-        {
+        for unit in state.units().filter(|unit| {
+            visibility.permits(unit.faction())
+                && unit.disposition() != ech_sim::UnitDisposition::Disbanded
+        }) {
             if result.unit_keys.contains_key(&unit.id()) {
                 continue;
             }
@@ -175,10 +175,15 @@ impl Catalog {
             if let Some(entry) = result.entries.get_mut(&key) {
                 entry.depth = depth;
                 entry.search = format!(
-                    "{} {} {}",
+                    "{} {} {} {}",
                     entry.name,
                     entry.unit_name.as_deref().unwrap_or(""),
-                    entry.identity()
+                    entry.identity(),
+                    entry
+                        .unit
+                        .and_then(|id| state.unit(id))
+                        .and_then(|unit| unit.battalion_definition())
+                        .map_or("", |profile| profile.label)
                 )
                 .to_lowercase();
             }
@@ -188,8 +193,13 @@ impl Catalog {
                 if let Some(entry) = result.entries.get_mut(&ancestor) {
                     entry.members.insert(unit);
                     if let Some(u) = state.unit(unit) {
-                        entry.infantry |=
-                            u.combat_profile_id() == ech_sim::CombatProfileId::InfantryBattalion;
+                        entry.infantry |= matches!(
+                            u.battalion_type(),
+                            Some(
+                                ech_sim::BattalionType::Infantry
+                                    | ech_sim::BattalionType::MotorisedInfantry
+                            )
+                        );
                         entry.hq |= u.role() == UnitRole::Headquarters;
                     }
                 }

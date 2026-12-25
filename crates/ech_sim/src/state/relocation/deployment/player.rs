@@ -753,6 +753,9 @@ impl GameState {
             });
         }
         participants.sort_by_key(|p| p.unit_id);
+        if !excluded.is_empty() {
+            planner.reprice_partial(&mut participants);
+        }
         let mut by_group = BTreeMap::<_, Vec<_>>::new();
         for assignment in &participants {
             if Some(assignment.unit_id) != headquarters {

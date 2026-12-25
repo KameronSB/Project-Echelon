@@ -43,6 +43,9 @@ pub const TACTICAL_ADVANCE_SAVE_FORMAT_VERSION: u32 = 14;
 pub const PLAYER_ORDER_SAVE_FORMAT_VERSION: u32 = 15;
 /// Strategic transport rules, countdowns, retained queued routes and holds.
 pub const REDEPLOYMENT_SAVE_FORMAT_VERSION: u32 = 16;
+/// V1 immutable capability catalogue, mixed pace, command retention and HQ returns.
+pub const BATTALION_SAVE_FORMAT_VERSION: u32 = 17;
+const CATALOGUE_VERSION: u16 = 1;
 const MAGIC: &[u8; 8] = b"ECHSAVE1";
 const HEADER_BYTES: usize = 8 + 4 + 8 + 32;
 
@@ -218,6 +221,7 @@ impl FrozenSimulation {
                     &state.tactical_advance_scopes,
                     &state.player_orders,
                     &state.transport,
+                    &state.lifecycle,
                 ),
             ))
             .map_err(codec_error)?
@@ -523,6 +527,9 @@ impl FrozenSimulation {
         )
         .map_err(|e| SaveError::InvalidState(e.to_string()))?;
         self.state
+            .validate_lifecycle(&oob)
+            .map_err(SaveError::InvalidState)?;
+        self.state
             .validate_force_policy(&oob)
             .map_err(SaveError::InvalidState)?;
         self.state
@@ -532,6 +539,19 @@ impl FrozenSimulation {
             .validate_tactical_advance_scopes(&oob)
             .map_err(SaveError::InvalidState)?;
         Ok(())
+    }
+
+    fn needs_battalion_envelope(&self) -> bool {
+        self.state.lifecycle != Default::default()
+            || self.state.units().any(|u| {
+                u.battalion_type()
+                    .is_some_and(|b| b != crate::BattalionType::Infantry)
+                    || u.disposition() == crate::UnitDisposition::Disbanded
+            })
+            || self
+                .state
+                .orders()
+                .any(|o| o.waypoints().any(|w| w.march_pace().is_some()))
     }
 
     fn handoff_bytes(&self) -> Result<Vec<u8>, SaveError> {
@@ -562,7 +582,22 @@ impl FrozenSimulation {
     /// Deterministic authority-only encoding suitable for continuation evidence.
     pub fn canonical_bytes(&self) -> Result<Vec<u8>, SaveError> {
         let legacy = self.legacy_canonical_bytes()?;
-        if self.state.transport.present() {
+        if self.needs_battalion_envelope() {
+            codec()
+                .serialize(&(
+                    BATTALION_SAVE_FORMAT_VERSION,
+                    legacy,
+                    &self.state.frontage_missions,
+                    &self.state.offensive_recovery,
+                    &self.state.force_policy,
+                    &self.state.tactical_advance_scopes,
+                    &self.state.player_orders,
+                    &self.state.transport,
+                    CATALOGUE_VERSION,
+                    &self.state.lifecycle,
+                ))
+                .map_err(codec_error)
+        } else if self.state.transport.present() {
             codec()
                 .serialize(&(
                     REDEPLOYMENT_SAVE_FORMAT_VERSION,
@@ -760,7 +795,9 @@ pub fn encode_save(
     if metadata.map_fingerprint != snapshot.map_fingerprint {
         return Err(SaveError::MapMismatch);
     }
-    let (version, payload) = if snapshot.state.transport.present()
+    let roles = snapshot.needs_battalion_envelope();
+    let (version, payload) = if roles
+        || snapshot.state.transport.present()
         || !snapshot.state.player_orders.is_empty()
         || !snapshot.state.tactical_advance_scopes.is_empty()
         || snapshot.state.force_policy.present()
@@ -788,7 +825,22 @@ pub fn encode_save(
             &snapshot.state.frontage_missions,
             &snapshot.state.offensive_recovery,
         );
-        if snapshot.state.transport.present() {
+        if roles {
+            (
+                BATTALION_SAVE_FORMAT_VERSION,
+                codec()
+                    .serialize(&(
+                        operational,
+                        &snapshot.state.force_policy,
+                        &snapshot.state.tactical_advance_scopes,
+                        &snapshot.state.player_orders,
+                        &snapshot.state.transport,
+                        CATALOGUE_VERSION,
+                        &snapshot.state.lifecycle,
+                    ))
+                    .map_err(codec_error)?,
+            )
+        } else if snapshot.state.transport.present() {
             (
                 REDEPLOYMENT_SAVE_FORMAT_VERSION,
                 codec()
@@ -1027,6 +1079,7 @@ pub fn decode_save(bytes: &[u8]) -> Result<(SaveMetadata, FrozenSimulation), Sav
         TACTICAL_ADVANCE_SAVE_FORMAT_VERSION,
         PLAYER_ORDER_SAVE_FORMAT_VERSION,
         REDEPLOYMENT_SAVE_FORMAT_VERSION,
+        BATTALION_SAVE_FORMAT_VERSION,
     ]
     .contains(&version)
     {
@@ -1051,12 +1104,33 @@ pub fn decode_save(bytes: &[u8]) -> Result<(SaveMetadata, FrozenSimulation), Sav
             | TACTICAL_ADVANCE_SAVE_FORMAT_VERSION
             | PLAYER_ORDER_SAVE_FORMAT_VERSION
             | REDEPLOYMENT_SAVE_FORMAT_VERSION
+            | BATTALION_SAVE_FORMAT_VERSION
     ) {
         let mut player_orders = std::collections::BTreeSet::new();
         let mut transport = crate::state::redeployment::Transport::default();
-        let (decoded, force_policy, scopes, canonical) = if version
-            == REDEPLOYMENT_SAVE_FORMAT_VERSION
+        let mut lifecycle = crate::state::CommandLifecycle::default();
+        let (decoded, force_policy, scopes, canonical) = if version == BATTALION_SAVE_FORMAT_VERSION
         {
+            let envelope: (
+                FrontageMissionSavePayload,
+                crate::state::intelligence::ForcePolicyState,
+                std::collections::BTreeMap<FrontLineOrderId, crate::state::TacticalAdvanceScope>,
+                std::collections::BTreeSet<crate::UnitId>,
+                crate::state::redeployment::Transport,
+                u16,
+                crate::state::CommandLifecycle,
+            ) = codec().deserialize(payload).map_err(codec_error)?;
+            if envelope.5 != CATALOGUE_VERSION {
+                return Err(SaveError::InvalidState(
+                    "unknown Battalion catalogue".into(),
+                ));
+            }
+            let canonical = codec().serialize(&envelope).map_err(codec_error)?;
+            transport = envelope.4;
+            player_orders = envelope.3;
+            lifecycle = envelope.6;
+            (envelope.0, envelope.1, envelope.2, canonical)
+        } else if version == REDEPLOYMENT_SAVE_FORMAT_VERSION {
             let envelope: (
                 FrontageMissionSavePayload,
                 crate::state::intelligence::ForcePolicyState,
@@ -1137,7 +1211,8 @@ pub fn decode_save(bytes: &[u8]) -> Result<(SaveMetadata, FrozenSimulation), Sav
             missions,
             recovery,
         ) = decoded;
-        if (!transport.present()
+        if (version != BATTALION_SAVE_FORMAT_VERSION
+            && !transport.present()
             && player_orders.is_empty()
             && scopes.is_empty()
             && !force_policy.present()
@@ -1167,6 +1242,7 @@ pub fn decode_save(bytes: &[u8]) -> Result<(SaveMetadata, FrozenSimulation), Sav
         snapshot.state.tactical_advance_scopes = scopes;
         snapshot.state.player_orders = player_orders;
         snapshot.state.transport = transport;
+        snapshot.state.lifecycle = lifecycle;
         (metadata, snapshot, canonical)
     } else if matches!(
         version,
@@ -1338,6 +1414,11 @@ pub fn decode_save(bytes: &[u8]) -> Result<(SaveMetadata, FrozenSimulation), Sav
             .map_err(codec_error)?;
         (metadata, snapshot, canonical)
     };
+    if (version == BATTALION_SAVE_FORMAT_VERSION) != snapshot.needs_battalion_envelope() {
+        return Err(SaveError::InvalidState(
+            "Battalion authority envelope mismatch".into(),
+        ));
+    }
     metadata.validate()?;
     snapshot.validate()?;
     metadata.validate_player(&snapshot)?;

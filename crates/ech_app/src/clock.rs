@@ -791,6 +791,8 @@ pub(crate) fn apply_queued_commands(
                 | ech_sim::GameCommand::TransferFormations { .. }
                 | ech_sim::GameCommand::Reorganise { .. }
                 | ech_sim::GameCommand::CancelHandoff { .. }
+                | ech_sim::GameCommand::SetCommandRetention { .. }
+                | ech_sim::GameCommand::DisbandEmptyCommand { .. }
                 | ech_sim::GameCommand::ApplyBattleGroup { .. }
                 | ech_sim::GameCommand::CommitReserveFormation { .. }
                 | ech_sim::GameCommand::SetReserveFormation { .. }
@@ -976,6 +978,7 @@ fn advance_simulation_clock(
     mut invalidations: Option<ResMut<PresentationInvalidations>>,
     mut timing: Option<ResMut<crate::timing_capture::TimingCapture>>,
     battle_group_ui: Option<Res<crate::battle_groups::BattleGroupUi>>,
+    mut guide: Option<ResMut<crate::session::guided::Guide>>,
 ) {
     if battle_group_ui
         .as_deref()
@@ -1003,6 +1006,9 @@ fn advance_simulation_clock(
         let outcome = simulation.advance_one_tick();
         if let (Some(started), Some(capture)) = (tick_started, timing.as_deref_mut()) {
             capture.finish_tick(started);
+        }
+        if let Some(guide) = guide.as_deref_mut() {
+            guide.observe_race_tick(simulation.state());
         }
         if let Some(invalidations) = invalidations.as_deref_mut() {
             invalidations.mark_units(outcome.changed_units());

@@ -2,6 +2,58 @@ use super::*;
 use ech_core::{Elevation, MicroHexTile, TerrainClass};
 
 #[test]
+fn specialised_partial_column_excludes_unreachable_slowest_member_from_eta() {
+    let origin = MicroHexCoord::new(-12, 0);
+    let isolated = MicroHexCoord::new(-23, 8);
+    let anchor = MicroHexCoord::new(0, 0);
+    let mut map = MicroHexMap::new();
+    let cells = anchor
+        .checked_within_radius(14)
+        .unwrap()
+        .chain([isolated])
+        .collect::<Vec<_>>();
+    for &cell in &cells {
+        map.insert(MicroHexTile::new(
+            cell,
+            TerrainClass::Mountains,
+            Elevation::new(0),
+            true,
+        ))
+        .unwrap();
+    }
+    let mut state = GameState::new(map);
+    let side = FactionId::SideB;
+    for cell in cells {
+        state
+            .set_control(cell, TerritorialControl::Controlled(side))
+            .unwrap();
+    }
+    let units = [
+        (UnitId::new(1), origin, crate::BattalionType::CavalryRecon),
+        (UnitId::new(2), origin, crate::BattalionType::Infantry),
+        (UnitId::new(3), isolated, crate::BattalionType::LightArmour),
+    ];
+    for (id, position, kind) in units {
+        state
+            .insert_unit(Unit::new_battalion(id, side, "Column", position, kind))
+            .unwrap();
+    }
+    let origins = units
+        .map(|(id, position, _)| (id, position))
+        .into_iter()
+        .collect();
+    let routes = state.redeployment_routes(&origins, anchor, side);
+    assert!(routes[&UnitId::new(3)].is_err());
+    for id in [UnitId::new(1), UnitId::new(2)] {
+        let route = routes[&id].as_ref().unwrap();
+        assert_eq!(
+            route.total_duration().value(),
+            15 * (route.path().len() as u64 - 1)
+        );
+    }
+}
+
+#[test]
 fn march_deployment_uses_one_shared_search_and_reports_an_isolated_member() {
     let origin = MicroHexCoord::new(-18, 0);
     let isolated = MicroHexCoord::new(-23, 8);

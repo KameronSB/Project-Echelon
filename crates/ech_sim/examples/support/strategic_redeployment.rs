@@ -17,6 +17,8 @@ pub(super) enum Case {
     Mixed,
     Choke,
     Interrupted,
+    Combat,
+    Loans,
 }
 
 impl Case {
@@ -27,7 +29,9 @@ impl Case {
             "mixed" => Ok(Self::Mixed),
             "choke" => Ok(Self::Choke),
             "interrupted" => Ok(Self::Interrupted),
-            _ => Err("use --strategic=march|mass|mixed|choke|interrupted".into()),
+            "combat" => Ok(Self::Combat),
+            "loans" => Ok(Self::Loans),
+            _ => Err("use --strategic=march|mass|mixed|choke|interrupted|combat|loans".into()),
         }
     }
 }
@@ -36,8 +40,11 @@ pub(super) fn run(options: &Options, case: Case) -> Result<(), String> {
     let &[count] = options.divisions.as_slice() else {
         return Err("one roster per worker required".into());
     };
-    let shared = matches!(case, Case::Choke | Case::Interrupted);
-    let (initial, requests) = fixture(count, count, shared, false)?;
+    let contact = matches!(case, Case::Combat | Case::Loans);
+    if contact && (count < 4 || count % 4 != 0) {
+        return Err("combat and loans require complete groups of four Divisions".into());
+    }
+    let (initial, requests) = fixture(count, count, options)?;
     // The untimed trial checks every physical step. Timed repeats check full
     // final authority and work against the instrumented trial.
     let warm = trial(initial.clone(), &requests, case, options.ticks, true)?;
@@ -59,9 +66,15 @@ pub(super) fn run(options: &Options, case: Case) -> Result<(), String> {
     let report = json!({
         "workload":format!("{case:?}"), "profile":if cfg!(debug_assertions) {"debug"} else {"release"},
         "units":initial.units().len(), "map_cells":initial.map().len(), "divisions":count,
-        "outcome":warm.outcome, "timings":timings,
+        "mixed_roles":options.roles,"outcome":warm.outcome, "timings":timings,
+        "final_digest":ech_sim::FrozenSimulation::capture(&warm.state)
+            .and_then(|frozen| frozen.canonical_digest()).map_err(message)?,
         "unmeasured_reference_trials":1, "equal_final_authority_and_work":true,
-        "scope":"All units ordered. Fixed ticks exclude admission, lost control injection and verification. Active ticks start with a nonempty movement index. Headless throughput excludes rendering."
+        "scope":if contact {
+            "Active ticks start with active combats or outstanding loans. Admission includes preview. Validation and setup excluded."
+        } else {
+            "All units ordered. Fixed ticks exclude admission, lost control injection and verification. Active ticks start with a nonempty movement index. Headless throughput excludes rendering."
+        }
     });
     fs::write(
         &options.output,
@@ -77,6 +90,9 @@ fn trial(
     ticks: u64,
     verify: bool,
 ) -> Result<super::Trial, String> {
+    if matches!(case, Case::Combat | Case::Loans) {
+        return super::roles::trial(state, requests, case, ticks, verify);
+    }
     let mut admission = Vec::new();
     let mut destinations = Vec::new();
     let mut strategic_units = 0;
@@ -233,7 +249,8 @@ fn trial(
         "peak_active_orders":peak, "ending_active_orders":backlog, "last_active_tick":last_active,
         "ticks_delivered":state.clock().elapsed().value(), "admission_searches":work.movement_searches,
         "admission_nodes":work.movement_nodes_visited, "tick_searches":tick_work.movement_searches,
-        "tick_nodes":tick_work.movement_nodes_visited
+        "tick_nodes":tick_work.movement_nodes_visited,
+        "summary_units":tick_work.command_summary_units,"summary_children":tick_work.command_summary_children
     });
     let timing = json!({
         "admission_ns":statistics(admission), "control_loss_ns":loss_ns,

@@ -25,6 +25,7 @@ mod handoff;
 pub(crate) use handoff::{InspectorHandoff, inspector_handoff, review_inspector_handoff};
 pub(crate) use handoff::{operation_brief, physical_formation, resume_frontline_source};
 mod manager;
+pub(crate) use manager::assignment_picker;
 mod rapid;
 #[cfg(debug_assertions)]
 pub(crate) use rapid::overlap_targets;
@@ -148,6 +149,15 @@ pub(crate) fn control_help(
                     }
                     Duty::ResumeFrontage => {
                         "Review returning this formation to its retained frontline assignment."
+                    }
+                    Duty::RetainCommand => {
+                        "Review keeping this command and its HQ after its last subordinate transfers away."
+                    }
+                    Duty::AllowDisband => {
+                        "Review allowing automatic disbandment after a transfer leaves this command empty and eligible."
+                    }
+                    Duty::DisbandEmpty => {
+                        "Review removing this empty command and its physical HQ. The simulation rechecks outstanding duties before disbanding."
                     }
                     Duty::ReviewMarch => {
                         "Inspect the formation march blocking the handoff. Choose Cancel move in Relocate to stop that march."
@@ -550,13 +560,7 @@ pub(crate) fn review_visible(world: &World) -> bool {
 
 /// Resolve the live review control without coupling guide steps to its text.
 pub(crate) fn assignment_confirmation(world: &mut World) -> Option<Entity> {
-    world
-        .query::<(Entity, &Action, &InheritedVisibility)>()
-        .iter(world)
-        .find_map(|(entity, action, visible)| {
-            (*action == Action::Manage(manager::Control::Confirm) && visible.get())
-                .then_some(entity)
-        })
+    assignment_picker(world, None)
 }
 
 pub(crate) fn reset_controlled_faction(world: &mut World) {
@@ -1315,6 +1319,20 @@ fn command_feedback(state: &ech_sim::GameState, result: &ech_sim::CommandResult)
     };
     match result {
         ech_sim::CommandResult::Handoff(result) => handoff::feedback(result),
+        ech_sim::CommandResult::CommandRetentionSet { formation, retain } => {
+            let status = if *retain {
+                "Retained when empty"
+            } else {
+                "Automatic disband allowed"
+            };
+            format!("{} · {status}", name(*formation))
+        }
+        ech_sim::CommandResult::EmptyCommandDisbanded { formation } => {
+            format!("Disbanded · {}", name(*formation))
+        }
+        ech_sim::CommandResult::CommandLifecycleRejected(reason) => {
+            format!("Command unchanged · {reason}")
+        }
         ech_sim::CommandResult::BattleGroup(result) => match result {
             ech_sim::BattleGroupCommandResult::Rejected(reason) => {
                 format!("Battle group update rejected · {reason}")
@@ -1417,6 +1435,7 @@ fn commander_text(state: &ech_sim::GameState, id: FormationId) -> String {
                 match officer.status {
                     ech_sim::OfficerStatus::Active => "Active",
                     ech_sim::OfficerStatus::Lost => "Lost",
+                    ech_sim::OfficerStatus::Reserve => "In reserve",
                 }
             )
         })

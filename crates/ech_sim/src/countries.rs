@@ -161,11 +161,31 @@ impl CountryRegistry {
         {
             return Err("invalid production country set".into());
         }
+        if state.lifecycle.returned_supply.iter().any(|(id, &amount)| {
+            !self.national_supply
+                || amount == 0
+                || self
+                    .entries
+                    .get(id)
+                    .is_none_or(|c| amount > c.delivered_supply)
+        }) {
+            return Err("invalid supply return ledger".into());
+        }
         for (id, country) in &self.entries {
             let industry = state.production.get(id);
             let funds = country
                 .initial_supply
-                .checked_add(industry.map_or(0, |p| p.produced));
+                .checked_add(industry.map_or(0, |p| p.produced))
+                .and_then(|v| {
+                    v.checked_add(
+                        state
+                            .lifecycle
+                            .returned_supply
+                            .get(id)
+                            .copied()
+                            .unwrap_or_default(),
+                    )
+                });
             if id.value() == 0
                 || !valid_label(&country.name, 80)
                 || !valid_label(&country.short_label, 16)

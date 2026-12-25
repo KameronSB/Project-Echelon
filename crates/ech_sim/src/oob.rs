@@ -889,11 +889,25 @@ impl OrderOfBattle {
         tick: SimTick,
     ) -> Option<&OperationalAssignment> {
         let index = *self.id_to_index.get(&id)?;
+        if !self.definition.formations.get(index)?.is_active() {
+            return None;
+        }
         let range = self.assignment_offsets[index]..self.assignment_offsets[index + 1];
         self.assignment_indices[range]
             .iter()
             .map(|&assignment| &self.definition.operational_assignments[assignment])
             .find(|assignment| assignment_is_active(assignment, tick))
+    }
+
+    /// Keep administrative provenance, IDs and completed transfer history.
+    pub(crate) fn retire_command(&mut self, id: FormationId) {
+        if let Some(record) = self
+            .id_to_index
+            .get(&id)
+            .and_then(|&i| self.definition.formations.get_mut(i))
+        {
+            record.active = false;
+        }
     }
 
     /// Returns the effective parent without replacing administrative parentage.
@@ -902,7 +916,7 @@ impl OrderOfBattle {
         if let Some(assignment) = self.active_operational_assignment(id, tick) {
             return self.formation(assignment.operational_parent);
         }
-        if self.independence.at(id, tick) {
+        if self.independence.at(id, tick) || !self.formation(id)?.is_active() {
             return None;
         }
         self.administrative_parent(id)

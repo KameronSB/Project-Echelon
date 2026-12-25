@@ -50,12 +50,31 @@ pub(crate) struct SharedFormationApproach {
 }
 
 impl SharedFormationApproach {
+    #[cfg(test)]
     pub(crate) fn search(
+        state: &GameState,
+        representative: &Unit,
+        remaining: BTreeSet<MicroHexCoord>,
+        assembly: &BTreeSet<MicroHexCoord>,
+        maximum_nodes: usize,
+    ) -> Self {
+        Self::search_column(
+            state,
+            representative,
+            remaining,
+            assembly,
+            maximum_nodes,
+            None,
+        )
+    }
+
+    pub(crate) fn search_column(
         state: &GameState,
         representative: &Unit,
         mut remaining: BTreeSet<MicroHexCoord>,
         assembly: &BTreeSet<MicroHexCoord>,
         maximum_nodes: usize,
+        pace: Option<[u16; 3]>,
     ) -> Self {
         let mut field = Self {
             durations: BTreeMap::new(),
@@ -69,10 +88,9 @@ impl SharedFormationApproach {
         }
         state.record_work(crate::WorkMetric::MovementSearches, 1);
         let bounds = OriginBounds::new(&remaining);
-        let min_step = representative
-            .movement_profile()
-            .terrain_entry_duration(TerrainClass::Plains)
-            .value();
+        let [plain, hill, mountain] =
+            pace.unwrap_or_else(|| representative.movement_profile().terrain_ticks());
+        let min_step = u64::from(plain.min(hill).min(mountain));
         let heuristic = |cell| bounds.distance(cell).saturating_mul(min_step);
         let may_transit = |cell| {
             let faction = representative.faction();
@@ -137,9 +155,13 @@ impl SharedFormationApproach {
                     continue;
                 }
                 // The reverse search still prices the original forward edge.
-                let Some(cost) =
-                    duration.checked_add(edge_duration(state, representative, previous, cell))
-                else {
+                let Some(cost) = duration.checked_add(paced_edge_duration(
+                    state,
+                    representative,
+                    previous,
+                    cell,
+                    pace,
+                )) else {
                     continue;
                 };
                 if current.is_none_or(|current| cost < current) {
@@ -204,6 +226,7 @@ impl FormationLocalRoutes {
         assembly: &BTreeSet<MicroHexCoord>,
         closed: &BTreeSet<MicroHexCoord>,
         maximum_nodes: usize,
+        pace: Option<[u16; 3]>,
     ) -> Self {
         let search = dijkstra_from_until(
             state,
@@ -213,6 +236,7 @@ impl FormationLocalRoutes {
             RouteSearchOptions {
                 maximum_nodes: Some(maximum_nodes),
                 allowed_cells: Some(assembly),
+                pace,
                 excluded_cells: Some(closed),
                 required_control: Some(unit.faction()),
                 ..RouteSearchOptions::default()
@@ -228,6 +252,7 @@ impl FormationLocalRoutes {
         destinations: &BTreeSet<MicroHexCoord>,
         closed: &BTreeSet<MicroHexCoord>,
         maximum_nodes: usize,
+        pace: Option<[u16; 3]>,
     ) -> Self {
         let start = unit.position();
         let region = FrontLineDeploymentRouteRegion::new(start, destinations);
@@ -241,6 +266,7 @@ impl FormationLocalRoutes {
                 excluded_cells: Some(closed),
                 required_control: Some(unit.faction()),
                 route_region: Some(&region),
+                pace,
                 goal: SearchGoal::Remaining(destinations.clone()),
                 ..RouteSearchOptions::default()
             },

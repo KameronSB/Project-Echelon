@@ -2,12 +2,14 @@
 mod frontage_demo;
 mod intelligence_demo;
 mod march_review;
+mod role_review;
 mod strength_review;
 use crate::{GameState, RiverCrossingRules, RiverCrossings, SupplyConfig};
 use ech_core::MicroHexMap;
 pub use frontage_demo::*;
 pub use intelligence_demo::*;
 pub use march_review::MarchReview;
+pub use role_review::RoleReview;
 pub use strength_review::StrengthReview;
 
 pub const FREE_PLAY_SCENARIO_ID: &str = "italy-free-play-v1";
@@ -52,12 +54,27 @@ pub fn build_legacy_free_play(
     map: MicroHexMap,
     crossings: RiverCrossings,
 ) -> Result<GameState, String> {
+    opening(map, crossings, false)
+}
+
+/// Optional mixed-role exercise on the same map, countries and supply rules.
+/// The original Northern Italy Free Play opening remains unchanged.
+pub fn build_mixed_northern_italy_free_play(
+    map: MicroHexMap,
+    crossings: RiverCrossings,
+) -> Result<GameState, String> {
+    let mut state = opening(map, crossings, true)?;
+    state.initialise_production(crate::FREE_PLAY_SUPPLY_RATE);
+    Ok(state)
+}
+
+fn opening(map: MicroHexMap, crossings: RiverCrossings, mixed: bool) -> Result<GameState, String> {
     if crossings.rules() != Some(RiverCrossingRules::v1()) {
         return Err("Northern Italy Free Play requires canonical V3 river crossing rules".into());
     }
     let mut state = GameState::new(map);
     state.set_river_crossings(crossings)?;
-    crate::scenario::deploy_northern_italy_roster(&mut state)?;
+    crate::scenario::deploy_italy_roster(&mut state, mixed)?;
     state.enable_supply(free_play_supply_config())?;
     crate::countries::install_sandbox_countries(&mut state, COUNTRY_SETUP)?;
     state.enable_named_commanders(0x4543_4820_4650)?;

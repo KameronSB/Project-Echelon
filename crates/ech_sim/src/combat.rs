@@ -70,6 +70,27 @@ impl Organisation {
 pub enum CombatProfileId {
     InfantryBattalion,
     Headquarters,
+    /// V1 speciality. Standard infantry keeps its original wire identity.
+    Specialised(crate::BattalionType),
+}
+
+impl CombatProfileId {
+    #[must_use]
+    pub const fn battalion_type(self) -> Option<crate::BattalionType> {
+        match self {
+            Self::InfantryBattalion => Some(crate::BattalionType::Infantry),
+            Self::Specialised(kind) => Some(kind),
+            Self::Headquarters => None,
+        }
+    }
+
+    #[must_use]
+    pub const fn for_battalion(kind: crate::BattalionType) -> Self {
+        match kind {
+            crate::BattalionType::Infantry => Self::InfantryBattalion,
+            _ => Self::Specialised(kind),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -85,13 +106,8 @@ impl CombatProfile {
     #[must_use]
     pub const fn for_id(id: CombatProfileId) -> Self {
         match id {
-            CombatProfileId::InfantryBattalion => Self {
-                attack: 12,
-                defence: 10,
-                maximum_strength: Strength::new(100),
-                maximum_organisation: Organisation::new(100),
-                may_initiate: true,
-            },
+            CombatProfileId::InfantryBattalion => Self::battalion(crate::BattalionType::Infantry),
+            CombatProfileId::Specialised(kind) => Self::battalion(kind),
             CombatProfileId::Headquarters => Self {
                 attack: 0,
                 defence: 0,
@@ -99,6 +115,16 @@ impl CombatProfile {
                 maximum_organisation: Organisation::new(0),
                 may_initiate: false,
             },
+        }
+    }
+    const fn battalion(kind: crate::BattalionType) -> Self {
+        let definition = kind.definition();
+        Self {
+            attack: definition.attack,
+            defence: definition.protected_defence(),
+            maximum_strength: Strength::new(100),
+            maximum_organisation: Organisation::new(definition.max_organisation),
+            may_initiate: true,
         }
     }
     #[must_use]
@@ -128,6 +154,8 @@ pub enum UnitDisposition {
     Active,
     Routed,
     Defeated,
+    /// Retired command HQ. Kept only for history, never a combat loss.
+    Disbanded,
 }
 
 /// One of the six target-relative origin directions, in stable neighbour order.

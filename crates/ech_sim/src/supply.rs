@@ -175,6 +175,28 @@ impl SupplyConfig {
             UnitRole::Headquarters => self.headquarters_refill_limit,
         }
     }
+
+    /// Apply capability demand to the scenario rate, keeping the original
+    /// million-point bound used by the deterministic rationing arithmetic.
+    pub(crate) fn demand_for(&self, unit: &Unit, engaged: bool, moving: bool) -> u32 {
+        let Some(definition) = unit.battalion_definition() else {
+            return if engaged || moving {
+                self.headquarters_active_demand
+            } else {
+                self.headquarters_demand
+            };
+        };
+        let rate = if engaged {
+            self.engaged_demand
+        } else if moving {
+            self.moving_demand
+        } else {
+            self.stationary_demand
+        };
+        (u64::from(rate) * u64::from(definition.supply_percent))
+            .div_ceil(100)
+            .min(1_000_000) as u32
+    }
 }
 
 /// Read-only explanation from the last complete tick; reads never run a solver.
@@ -342,15 +364,10 @@ impl SupplyState {
                 units.get(id).is_none_or(|unit| {
                     stock.stock > config.capacity(unit.role())
                         || stock.last_demand
-                            > match unit.role() {
-                                UnitRole::Battalion => config
-                                    .engaged_demand
-                                    .max(config.moving_demand)
-                                    .max(config.stationary_demand),
-                                UnitRole::Headquarters => config
-                                    .headquarters_active_demand
-                                    .max(config.headquarters_demand),
-                            }
+                            > config
+                                .demand_for(unit, true, false)
+                                .max(config.demand_for(unit, false, true))
+                                .max(config.demand_for(unit, false, false))
                         || stock.last_consumed > stock.last_demand
                         || stock.last_refill > config.refill_limit(unit.role())
                 })

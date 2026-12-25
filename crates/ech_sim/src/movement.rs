@@ -62,24 +62,29 @@ impl fmt::Display for TravelTicks {
     }
 }
 
-/// Small provisional movement profile shared by the demonstration units.
+/// Ground movement capability. The original variant preserves old saves.
 ///
-/// Entry costs are 6 ticks for plains, 9 for hills, and 15 for mountains.
+/// Legacy entry costs are 6 ticks for plains, 9 for hills, and 15 for mountains.
 /// Uphill movement adds one tick for each started 100 authoritative elevation
 /// units; level and downhill movement add no elevation penalty.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 pub enum MovementProfile {
     ProvisionalGround,
+    /// Use the shared, immutable terrain table of this Battalion type.
+    Specialised(crate::BattalionType),
 }
 
 impl MovementProfile {
+    pub(crate) const fn terrain_ticks(self) -> [u16; 3] {
+        match self {
+            Self::ProvisionalGround => crate::BattalionType::Infantry.definition().movement_ticks,
+            Self::Specialised(kind) => kind.definition().movement_ticks,
+        }
+    }
+
     #[must_use]
     pub const fn terrain_entry_duration(self, terrain: TerrainClass) -> TravelTicks {
-        match (self, terrain) {
-            (Self::ProvisionalGround, TerrainClass::Plains) => TravelTicks::new(6),
-            (Self::ProvisionalGround, TerrainClass::Hills) => TravelTicks::new(9),
-            (Self::ProvisionalGround, TerrainClass::Mountains) => TravelTicks::new(15),
-        }
+        terrain_duration(self.terrain_ticks(), terrain)
     }
 
     /// Returns the duration for entering an adjacent destination tile.
@@ -104,6 +109,52 @@ impl MovementProfile {
             self.terrain_entry_duration(destination.terrain()).value() + elevation_penalty,
         )
     }
+}
+
+const fn terrain_duration(
+    [plains, hills, mountains]: [u16; 3],
+    terrain: TerrainClass,
+) -> TravelTicks {
+    TravelTicks::new(match terrain {
+        TerrainClass::Plains => plains,
+        TerrainClass::Hills => hills,
+        TerrainClass::Mountains => mountains,
+    } as u64)
+}
+
+/// One terrain-specific column pace per admitted leg. No live membership
+/// lookup is needed. Homogeneous columns retain the original waypoint wire form.
+pub(crate) fn mixed_pace<'a>(units: impl Iterator<Item = &'a Unit>) -> Option<[u16; 3]> {
+    let mut profiles = units.map(|unit| unit.movement_profile().terrain_ticks());
+    let first = profiles.next()?;
+    let mut slowest = first;
+    let mut mixed = false;
+    for ticks in profiles {
+        mixed |= first != ticks;
+        slowest = std::array::from_fn(|i| slowest[i].max(ticks[i]));
+    }
+    mixed.then_some(slowest)
+}
+
+/// Only an envelope formed from actual profile costs is a valid saved pace.
+pub(crate) fn valid_pace(unit: &Unit, pace: [u16; 3]) -> bool {
+    let mut slowest = unit.movement_profile().terrain_ticks();
+    for kind in crate::BattalionType::ALL {
+        let ticks = kind.definition().movement_ticks;
+        if ticks.iter().zip(pace).all(|(&t, limit)| t <= limit) {
+            slowest = std::array::from_fn(|i| slowest[i].max(ticks[i]));
+        }
+    }
+    slowest == pace
+}
+
+/// Adjust only the terrain term. Uphill, contact and river costs stay intact.
+pub(crate) fn pace_delay(unit: &Unit, terrain: TerrainClass, pace: [u16; 3]) -> u64 {
+    terrain_duration(pace, terrain).value().saturating_sub(
+        unit.movement_profile()
+            .terrain_entry_duration(terrain)
+            .value(),
+    )
 }
 
 /// Error shared by authoritative movement queries.
@@ -139,6 +190,14 @@ pub struct PlannedRoute {
 }
 
 impl PlannedRoute {
+    /// Refresh a partial column's estimate without searching or changing its path.
+    pub(crate) fn reprice(&mut self, state: &GameState, unit: &Unit, pace: Option<[u16; 3]>) {
+        self.total_duration = self.path.windows(2).fold(TravelTicks::ZERO, |total, edge| {
+            let step = paced_edge_duration(state, unit, edge[0], edge[1], pace);
+            TravelTicks::new(total.value().saturating_add(step.value()))
+        });
+    }
+
     #[must_use]
     pub fn path(&self) -> &[MicroHexCoord] {
         &self.path
@@ -322,6 +381,7 @@ impl SearchGoal {
 
 #[derive(Debug, Default)]
 struct RouteSearchOptions<'a> {
+    pace: Option<[u16; 3]>,
     maximum_nodes: Option<usize>,
     allowed_cells: Option<&'a BTreeSet<MicroHexCoord>>,
     excluded_cells: Option<&'a BTreeSet<MicroHexCoord>>,
@@ -491,6 +551,29 @@ pub fn plan_route_from(
         destination,
         horizon,
         RouteSearchOptions::default(),
+    )
+}
+
+pub(crate) fn plan_column_route(
+    state: &GameState,
+    unit_id: UnitId,
+    start: MicroHexCoord,
+    destination: MicroHexCoord,
+    pace: [u16; 3],
+    friendly_only: bool,
+) -> Result<RoutePlan, MovementQueryError> {
+    let unit = movement_query_unit(state, unit_id)?;
+    plan_route_from_with_options(
+        state,
+        unit_id,
+        start,
+        destination,
+        UNBOUNDED_ROUTE_HORIZON,
+        RouteSearchOptions {
+            pace: Some(pace),
+            required_control: friendly_only.then_some(unit.faction()),
+            ..RouteSearchOptions::default()
+        },
     )
 }
 
@@ -782,7 +865,7 @@ pub(crate) fn plan_front_line_deployment_routes(
     unit_id: UnitId,
     destinations: &[MicroHexCoord],
 ) -> Result<FrontLineDeploymentRouteSearch, MovementQueryError> {
-    plan_deployment_routes_with_budget(state, unit_id, destinations, None)
+    plan_deployment_routes_with_budget(state, unit_id, destinations, None, None)
         .map(|(result, _, _)| result)
 }
 
@@ -792,6 +875,7 @@ pub(crate) fn plan_deployment_routes_with_budget(
     unit_id: UnitId,
     destinations: &[MicroHexCoord],
     maximum_nodes: Option<usize>,
+    pace: Option<[u16; 3]>,
 ) -> Result<(FrontLineDeploymentRouteSearch, usize, bool), MovementQueryError> {
     let unit = movement_query_unit(state, unit_id)?;
     let mut occupancy_dependencies = BTreeSet::new();
@@ -834,6 +918,7 @@ pub(crate) fn plan_deployment_routes_with_budget(
         UNBOUNDED_ROUTE_HORIZON,
         RouteSearchOptions {
             maximum_nodes,
+            pace,
             required_control: Some(unit.faction()),
             route_region: Some(&route_region),
             goal: SearchGoal::Remaining(destinations_to_search.clone()),
@@ -919,6 +1004,26 @@ pub(crate) fn edge_duration(
     } else {
         base
     }
+}
+
+pub(crate) fn paced_edge_duration(
+    state: &GameState,
+    unit: &Unit,
+    source: MicroHexCoord,
+    destination: MicroHexCoord,
+    pace: Option<[u16; 3]>,
+) -> TravelTicks {
+    let duration = edge_duration(state, unit, source, destination);
+    if let Some(pace) = pace
+        && let Some(tile) = state.map().get(destination)
+    {
+        return TravelTicks::new(duration.value().saturating_add(pace_delay(
+            unit,
+            tile.terrain(),
+            pace,
+        )));
+    }
+    duration
 }
 
 fn dijkstra(state: &GameState, unit: &Unit, horizon: TravelTicks) -> SearchResult {
@@ -1042,7 +1147,8 @@ fn dijkstra_from_until(
                     continue;
                 }
             }
-            let edge_duration = crate::movement::edge_duration(state, unit, coordinate, neighbour);
+            let edge_duration =
+                paced_edge_duration(state, unit, coordinate, neighbour, options.pace);
             let Some(candidate_duration) = duration.checked_add(edge_duration) else {
                 continue;
             };

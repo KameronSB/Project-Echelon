@@ -657,6 +657,11 @@ fn build_northern_italy_from_state(
 
 /// Reuses the imported sandbox's placement and administrative roster without issuing orders.
 pub(crate) fn deploy_northern_italy_roster(state: &mut GameState) -> Result<(), String> {
+    deploy_italy_roster(state, false)
+}
+
+pub(crate) fn deploy_italy_roster(state: &mut GameState, mixed: bool) -> Result<(), String> {
+    use crate::BattalionType::*;
     let template = build_provisional_scenario(
         ech_core::generate_synthetic_map(ech_core::SyntheticMapConfig::demonstration())
             .map_err(|e| e.to_string())?,
@@ -689,16 +694,36 @@ pub(crate) fn deploy_northern_italy_roster(state: &mut GameState) -> Result<(), 
             })
             .min_by_key(|c| (c.distance_to(unit.position()), *c))
             .ok_or("no legal Italy deployment")?;
-        state
-            .insert_unit(Unit::new_with_role(
+        // Preserve the physical slots and reporting hierarchy. Each side
+        // gets mixed organic and independent formations. B's fourth
+        // Battalion holds the comparative infantry defence.
+        let deployed = if mixed && unit.role() == UnitRole::Battalion {
+            let kind = match unit.id().value() {
+                1004 | 1015 | 2015 => LightArmour,
+                1002 | 2002 | 1011 | 2011 | 1022 | 2022 => MotorisedInfantry,
+                1003 | 2003 | 1012 | 2012 | 1040 | 2040 => CavalryRecon,
+                1005 | 2005 | 1014 | 2014 => ArmouredCarRecon,
+                1006 | 2006 | 1020 | 2020 => MotorisedRecon,
+                _ => Infantry,
+            };
+            Unit::new_battalion(
+                unit.id(),
+                unit.faction(),
+                unit.technical_label(),
+                position,
+                kind,
+            )
+        } else {
+            Unit::new_with_role(
                 unit.id(),
                 unit.faction(),
                 unit.technical_label(),
                 position,
                 unit.movement_profile(),
                 unit.role(),
-            ))
-            .map_err(|e| e.to_string())?;
+            )
+        };
+        state.insert_unit(deployed).map_err(|e| e.to_string())?;
     }
     state
         .install_order_of_battle(provisional_oob_definition(false))

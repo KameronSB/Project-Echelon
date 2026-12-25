@@ -74,6 +74,16 @@ pub(crate) fn selection_entity(world: &mut World, target: FormationId) -> Option
     })
 }
 
+/// The shelf remains the entry to Organise for a single selected command.
+pub(crate) fn organise_entity(world: &mut World) -> Option<Entity> {
+    world
+        .query::<(Entity, &Action, &InheritedVisibility)>()
+        .iter(world)
+        .find_map(|(entity, action, visible)| {
+            (*action == Action::Open(None) && visible.get()).then_some(entity)
+        })
+}
+
 pub(crate) fn control_help(
     target: &bevy::ecs::world::EntityRef,
 ) -> Option<crate::context_help::Help> {
@@ -1729,7 +1739,12 @@ fn show_card_tip(
             let organic = record
                 .administrative_parent()
                 .and_then(|id| state.oob().formation(id));
-            let relationship = if parent.map(|r| r.id()) != record.administrative_parent() {
+            let relationship = if let Some(home) = organic.filter(|r| !r.is_active()) {
+                format!(
+                    "Reports to {reporting} · {} disbanded",
+                    home.technical_label()
+                )
+            } else if parent.map(|r| r.id()) != record.administrative_parent() {
                 format!(
                     "Reports to {reporting} · Organic command {}",
                     organic.map_or("Independent", |r| r.technical_label())

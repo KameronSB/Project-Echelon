@@ -105,16 +105,14 @@ pub(crate) struct LocalFormationPresence {
 }
 
 /// Compact profile composition, counting only actual Battalion-role units.
-/// The exhaustive match intentionally follows the simulation's existing profiles.
 pub(crate) fn profile_composition(counts: &BTreeMap<CombatProfileId, usize>) -> String {
     counts
         .iter()
         .map(|(profile, count)| {
-            let label = match profile {
-                CombatProfileId::InfantryBattalion => "INF",
-                CombatProfileId::Headquarters => "OTHER",
-            };
-            format!("{label}{count}")
+            let label = profile
+                .battalion_type()
+                .map_or("OTHER", |kind| kind.definition().short_label);
+            format!("{}{count}", label.to_ascii_uppercase())
         })
         .collect::<Vec<_>>()
         .join(" / ")

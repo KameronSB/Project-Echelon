@@ -83,6 +83,8 @@ impl OfficerBillet {
 pub enum OfficerStatus {
     Active,
     Lost,
+    /// Released to the owning country's existing personnel pool.
+    Reserve,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -401,6 +403,7 @@ impl CommandPersonnelState {
 pub(crate) struct CommandPersonnelIndexes {
     pub by_formation: BTreeMap<FormationId, Vec<OfficerId>>,
     pub by_container: BTreeMap<UnitId, Vec<OfficerId>>,
+    pub reserve: BTreeMap<(CountryId, FormationKind, OfficerBillet), BTreeSet<OfficerId>>,
     pub containers: BTreeMap<FormationId, UnitId>,
     pub container_formations: BTreeMap<UnitId, Vec<FormationId>>,
     pub parent_candidates: BTreeMap<CountryId, BTreeMap<FormationKind, Vec<FormationId>>>,

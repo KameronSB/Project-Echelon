@@ -9,7 +9,8 @@ param(
     [int]$Repeats = 3,
     [switch]$Exact,
     [switch]$Player,
-    [ValidateSet("march", "mass", "mixed", "choke", "interrupted")][string]$Strategic,
+    [ValidateSet("march", "mass", "mixed", "choke", "interrupted", "combat", "loans")][string]$Strategic,
+    [switch]$Roles,
     [switch]$SharedChoke,
     [ValidateSet("none", "legacy", "direct")][string]$Replacement = "none",
     [switch]$MassTransfers,
@@ -17,11 +18,13 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+if ($Roles -and -not $Strategic) { throw "-Roles requires -Strategic" }
 $benchmarkExe = (Resolve-Path -LiteralPath $Executable).ProviderPath
 $benchmarkOutput = (New-Item -ItemType Directory -Path $OutputDirectory -Force).FullName
 $memory = foreach ($count in $Divisions) {
     $label = if ($TotalDivisions -gt 0) { "$count-active-$TotalDivisions-total" } else { "$count-divisions" }
     if ($Strategic) { $label = "$Strategic-$label" }
+    if ($Roles) { $label = "roles-$label" }
     $report = Join-Path $benchmarkOutput "$label.json"
     $workerArguments = @(
         "--divisions=$count", "--ticks=$Ticks", "--repeats=$Repeats", ('--output="{0}"' -f $report)
@@ -30,6 +33,7 @@ $memory = foreach ($count in $Divisions) {
     if ($Exact) { $workerArguments += "--exact" }
     if ($Player) { $workerArguments += "--player" }
     if ($Strategic) { $workerArguments += "--strategic=$Strategic" }
+    if ($Roles) { $workerArguments += "--roles" }
     if ($SharedChoke) { $workerArguments += "--shared-choke" }
     if ($Replacement -ne "none") { $workerArguments += "--replace-$Replacement" }
     if ($MassTransfers) { $workerArguments += "--mass-transfers" }
@@ -67,13 +71,14 @@ $memory = foreach ($count in $Divisions) {
             sampled_working_set_bytes = $sampledWorking
             samples = $samples
             requested_sample_interval_ms = 10
-            scope = "Whole release worker, including fixture, timed runs, checkpoint and replay"
+            scope = "Whole worker, including fixture, reference trial, timed runs and verification"
         }
     } finally {
         $worker.Dispose()
     }
 }
 $memoryFile = if ($Strategic) { "$Strategic-process-memory.json" } else { "process-memory.json" }
+if ($Roles) { $memoryFile = "roles-$memoryFile" }
 ConvertTo-Json -InputObject @($memory) -Depth 4 |
     Set-Content -LiteralPath (Join-Path $benchmarkOutput $memoryFile) -Encoding UTF8
 $memory | Format-Table -AutoSize

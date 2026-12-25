@@ -341,6 +341,7 @@ fn watch(changed: HoverChanges, mut hover: ResMut<Hover>) {
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Message {
     owner: Option<Entity>,
+    battalion: Option<crate::military::BattalionHint>,
     text: &'static str,
     blocked: Option<&'static str>,
     keyboard: bool,
@@ -388,6 +389,12 @@ fn message(world: &World, scale: f32) -> Option<(Rect, Message)> {
             Rect::from_center_size(centre, computed.size() / scale),
             Message {
                 owner: Some(id),
+                battalion: match target.get::<crate::counter_access::AccessAction>() {
+                    Some(crate::counter_access::AccessAction::Unit(id)) if !disabled => world
+                        .get_resource::<crate::simulation::SimulationResource>()
+                        .and_then(|sim| crate::military::BattalionHint::read(sim, *id)),
+                    _ => None,
+                },
                 text: effect,
                 blocked: disabled.then_some(remedy),
                 keyboard: focus.is_some(),
@@ -406,6 +413,7 @@ fn message(world: &World, scale: f32) -> Option<(Rect, Message)> {
         rect,
         Message {
             owner: None,
+            battalion: None,
             text,
             blocked: None,
             keyboard: false,
@@ -504,7 +512,10 @@ fn display(world: &mut World, mut state: Local<DisplayState>, mut window: Local<
     if !state.visible {
         let content = match info.blocked {
             Some(remedy) => format!("{}\nUnavailable · {remedy}", info.text),
-            None => info.text.to_owned(),
+            None => info.battalion.map_or_else(
+                || info.text.to_owned(),
+                |hint| format!("{}\n{}", hint.text(), info.text),
+            ),
         };
         world.get_mut::<Text>(label).unwrap().0 = content;
         world.get_mut::<TextColor>(label).unwrap().0 = ink;

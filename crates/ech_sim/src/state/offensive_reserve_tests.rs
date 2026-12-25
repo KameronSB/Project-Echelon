@@ -1,5 +1,29 @@
 // Included with the existing 25-participant Corps and V2 command fixtures.
 #[test]
+fn specialised_reserve_prefers_mobile_response_to_withholding_forward_screens() {
+    let (mut state, plan) = v2_fixture(4);
+    let mobile = UnitId::new(5);
+    for (id, kind) in [
+        (BATTALION_A, crate::BattalionType::MotorisedRecon),
+        (mobile, crate::BattalionType::MotorisedInfantry),
+    ] {
+        let unit = state.units.get_mut(&id).unwrap();
+        *unit = Unit::new_battalion(id, unit.faction(), "Role test", unit.position(), kind);
+    }
+    reserve_policy_command(&mut state, plan, crate::OffensiveReservePolicy::Percent30);
+    execution_command(&mut state, plan, ExecutionAction::Execute);
+    state.advance_one_tick();
+    let selected = &state
+        .offensive_plan(plan)
+        .unwrap()
+        .execution
+        .reserves
+        .selected;
+    assert_eq!(selected.len(), 1);
+    assert!(selected.contains(&mobile));
+}
+
+#[test]
 fn reserve_point_wake_matches_entire_staging_domain_across_reprojection() {
     let (mut state, id) = sustained_v2_fixture(Posture::Balanced);
     reserve_policy_command(&mut state, id, crate::OffensiveReservePolicy::Auto);
