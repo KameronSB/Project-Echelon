@@ -272,6 +272,12 @@ impl SimulationResource {
             }
             Opening::Strength(review) => focus = Some(self.state.prepare_strength_review(review)?),
         }
+        if review.key == "design-v2-legacy" {
+            let actor = self.strategic_country().ok_or("Missing template owner")?;
+            self.state
+                .seed_legacy_regiment(actor)
+                .map_err(|e| e.to_string())?;
+        }
         let remaining = review
             .tick
             .checked_sub(self.clock().elapsed().value())
@@ -390,6 +396,8 @@ impl CommandQueue {
 /// Latest command outcome relevant to the selected unit, for display.
 #[derive(Resource, Default, Clone, Debug)]
 pub(crate) struct CommandOutcome {
+    /// A concurrent map order cannot overwrite the editor's publication receipt.
+    pub(crate) template_result: Option<CommandResult>,
     pub(crate) intelligence_result: Option<(ech_sim::FormationId, ech_sim::IntelligenceResult)>,
     pub(crate) result: Option<CommandResult>,
     pub(crate) authority_rejection: Option<ech_sim::CommandAuthorityRejection>,

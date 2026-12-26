@@ -432,23 +432,23 @@ fn draw(p: &mut ChildSpawnerCommands, t: &OperationalUiTheme, state: &GameState,
             );
             for group in &template.draft.groups {
                 for company in &group.companies {
-                    let definition = company.kind.definition();
-                    let assignment = match company.allocation {
-                        ech_sim::CompanyAllocation::Central => "Held at HQ".to_owned(),
-                        ech_sim::CompanyAllocation::Distributed => {
-                            let shares = group
-                                .company_shares(*company)
-                                .into_iter()
-                                .map(|s| s.equipment.to_string())
-                                .collect::<Vec<_>>();
-                            format!("Distributed {}", shares.join(" + "))
-                        }
+                    let definition = company.definition();
+                    let shares = group.company_shares(*company);
+                    let (assignment, amount) = if company.allocation.is_distributed() {
+                        let total = shares.iter().map(|s| u32::from(s.equipment)).sum();
+                        let parts = shares
+                            .iter()
+                            .map(|s| s.equipment.to_string())
+                            .collect::<Vec<_>>();
+                        (format!("Distributed {}", parts.join(" + ")), total)
+                    } else {
+                        ("Held at HQ".to_owned(), u32::from(definition.equipment))
                     };
                     caption(
                         p,
                         format!(
                             "{}   ·   {} {}   ·   {assignment}",
-                            definition.label, definition.equipment, definition.equipment_label
+                            definition.label, amount, definition.equipment_label
                         ),
                         t.secondary,
                     );

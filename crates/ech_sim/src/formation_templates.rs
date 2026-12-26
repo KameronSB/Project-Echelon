@@ -7,17 +7,21 @@ use serde::{Deserialize, Serialize};
 use crate::{BattalionType, CompanyShare, FormationKind, SupportCompany};
 
 mod accounting;
+mod conversion;
 mod library;
+mod organisation;
 #[cfg(test)]
 mod tests;
 
-pub use accounting::{TemplateEquipment, TemplateSummary, TemplateWarning};
+pub use accounting::{TemplateEquipment, TemplateScope, TemplateSummary, TemplateWarning};
 pub use library::{FormationTemplate, TemplateLibrary};
+
+pub use organisation::{OrganicRole, TemplateCapacity};
 
 pub const MAX_TEMPLATE_NAME_BYTES: usize = 64;
 pub const MAX_TEMPLATE_GROUPS: usize = 64;
 pub const MAX_TEMPLATE_BATTALIONS: usize = 256;
-/// Per Regiment. Several companies of the same kind are allowed.
+/// Storage bound retained for V1. V2 commands have five support slots.
 pub const MAX_TEMPLATE_COMPANIES: usize = 24;
 
 /// Unique across the session library, independent of deployed FormationId.
@@ -77,6 +81,13 @@ pub struct TemplateDraft {
     pub groups: Vec<TemplateGroup>,
 }
 
+/// Rules are pinned on immutable revisions. Commands cannot select old rules.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TemplateRules {
+    LegacyV1,
+    V2,
+}
+
 /// Country ownership comes from the host. Edits require the current revision.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub enum TemplateChange {
@@ -88,6 +99,11 @@ pub enum TemplateChange {
     Duplicate {
         source: TemplateKey,
         name: String,
+    },
+    /// Publish an explicitly reviewed successor to a historical design.
+    Convert {
+        base: TemplateKey,
+        draft: TemplateDraft,
     },
 }
 
@@ -106,6 +122,16 @@ pub enum TemplateError {
     WrongOwner,
     StaleVersion,
     InvalidHistory,
+    ConversionRequired,
+    NotLegacy,
+    CombatCapacity(TemplateSlotId),
+    SupportCapacity(TemplateSlotId),
+    InvalidSupport(TemplateSlotId),
+    DuplicateSupport(TemplateSlotId),
+    MixedRoles(TemplateSlotId),
+    BrigadeStructure(TemplateSlotId),
+    StandaloneBattalion(TemplateSlotId),
+    ManualConversion,
 }
 
 impl fmt::Display for TemplateError {
@@ -128,6 +154,16 @@ impl fmt::Display for TemplateError {
             Self::UnknownTemplate => "Template version unavailable.",
             Self::WrongOwner => "Template belongs to another country.",
             Self::StaleVersion => "A newer version exists. Reopen it before editing.",
+            Self::ConversionRequired => "Review a V2 conversion before editing or duplicating a legacy design.",
+            Self::NotLegacy => "This design already uses current rules.",
+            Self::ManualConversion => "Rebuild as a new design. The legacy roster cannot fit V2 without changing its support or splitting the force.",
+            Self::CombatCapacity(id) => return write!(f, "Command {} exceeds its combat limit. Check HQ staff and subordinate size.", id.0),
+            Self::SupportCapacity(id) => return write!(f, "Command {} has only five support slots, including expanded HQ staff.", id.0),
+            Self::InvalidSupport(id) => return write!(f, "Choose support and allocation appropriate to command {} and its direct Battalions.", id.0),
+            Self::DuplicateSupport(id) => return write!(f, "Use only one establishment of each support type in command {}.", id.0),
+            Self::MixedRoles(id) => return write!(f, "Keep one organic role throughout command {}. Use a separate column for a different role.", id.0),
+            Self::BrigadeStructure(id) => return write!(f, "Brigade {} needs direct Battalions or two Regiments of two to three Battalions each.", id.0),
+            Self::StandaloneBattalion(id) => return write!(f, "Add a second Battalion to command {} or report directly to Division HQ.", id.0),
             Self::InvalidHistory => "Inconsistent template history.",
         })
     }
@@ -156,15 +192,19 @@ impl TemplateDraft {
 
     /// Preview incomplete work including unnamed designs and empty nodes.
     pub fn preview(&self) -> Result<TemplateSummary, TemplateError> {
-        self.evaluate(false)
+        self.evaluate(false, TemplateRules::V2)
     }
 
     /// Validate the same structure and prices required at publication.
     pub fn summary(&self) -> Result<TemplateSummary, TemplateError> {
-        self.evaluate(true)
+        self.evaluate(true, TemplateRules::V2)
     }
 
-    fn evaluate(&self, publish: bool) -> Result<TemplateSummary, TemplateError> {
+    fn evaluate(
+        &self,
+        publish: bool,
+        rules: TemplateRules,
+    ) -> Result<TemplateSummary, TemplateError> {
         if publish
             && (self.name.len() > MAX_TEMPLATE_NAME_BYTES
                 || self.name.trim().is_empty()
@@ -187,8 +227,13 @@ impl TemplateDraft {
             if group.companies.len() > MAX_TEMPLATE_COMPANIES {
                 return Err(TemplateError::DesignTooLarge);
             }
-            if group.kind != FormationKind::Regiment && !group.companies.is_empty() {
-                return Err(TemplateError::CompanyOutsideRegiment);
+            if rules == TemplateRules::LegacyV1 {
+                if group.kind != FormationKind::Regiment && !group.companies.is_empty() {
+                    return Err(TemplateError::CompanyOutsideRegiment);
+                }
+                if !group.companies.iter().all(|c| c.is_legacy()) {
+                    return Err(TemplateError::InvalidSupport(group.id));
+                }
             }
             if group
                 .battalions
@@ -230,6 +275,10 @@ impl TemplateDraft {
             if publish && span == 0 {
                 return Err(TemplateError::EmptyGroup(group.id));
             }
+            let span = match rules {
+                TemplateRules::LegacyV1 => span,
+                TemplateRules::V2 => self.validate_command(group, publish)?,
+            };
             summary.add_group(group, span);
         }
         Ok(summary.finish())

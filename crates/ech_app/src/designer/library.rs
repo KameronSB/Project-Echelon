@@ -50,10 +50,10 @@ fn matches(item: &FormationTemplate, needle: &str) -> bool {
                 .battalions
                 .iter()
                 .any(|b| contains(b.kind.definition().label, needle))
-                || group
-                    .companies
-                    .iter()
-                    .any(|c| contains(c.kind.definition().label, needle))
+                || group.companies.iter().any(|c| {
+                    contains(c.definition().label, needle)
+                        || contains(c.kind.definition().label, needle)
+                })
         })
 }
 
@@ -143,6 +143,7 @@ fn card(
 ) {
     let key = item.key;
     let s = &item.summary;
+    let legacy = item.rules == ech_sim::TemplateRules::LegacyV1;
     let mut kinds = Vec::<(&str, usize)>::new();
     for b in item.draft.groups.iter().flat_map(|g| &g.battalions) {
         let mark = b.kind.definition().short_label;
@@ -165,15 +166,14 @@ fn card(
         Node {
             padding: UiRect::all(px(8.)),
             border: UiRect::left(px(3.)),
-            ..row(6.)
+            ..column(6.)
         },
         BackgroundColor(t.row_alternate),
         BorderColor::all(if pinned { t.accent } else { t.border }),
     ))
     .with_children(|p| {
         p.spawn(Node {
-            flex_grow: 1.,
-            flex_basis: px(255.),
+            min_width: px(0.),
             ..column(2.)
         })
         .with_children(|p| {
@@ -191,7 +191,7 @@ fn card(
             text(
                 p,
                 format!(
-                    "{} Bn    {} Co    {} personnel",
+                    "{} Bn    {} abstract support    {} personnel",
                     s.battalions,
                     s.companies,
                     s.personnel.total()
@@ -201,16 +201,27 @@ fn card(
             );
             text(p, mix, 12., t.accent);
         });
-        control(p, t, Action::Load(key), "Edit", Tone::Primary, true);
-        control(p, t, Action::Copy(key), "Duplicate", Tone::Normal, true);
-        control(
-            p,
-            t,
-            Action::Compare(key),
-            if pinned { "Pinned" } else { "Compare" },
-            if pinned { Tone::Active } else { Tone::Normal },
-            true,
-        );
+        p.spawn(row(6.)).with_children(|p| {
+            control(
+                p,
+                t,
+                Action::Load(key),
+                if legacy { "Review V1" } else { "Edit" },
+                Tone::Primary,
+                true,
+            );
+            if !legacy {
+                control(p, t, Action::Copy(key), "Duplicate", Tone::Normal, true);
+            }
+            control(
+                p,
+                t,
+                Action::Compare(key),
+                if pinned { "Pinned" } else { "Compare" },
+                if pinned { Tone::Active } else { Tone::Normal },
+                true,
+            );
+        });
     });
 }
 
@@ -223,22 +234,23 @@ pub(super) fn draw(
     owner: CountryId,
     side: &str,
     size: Vec2,
-    guided: bool,
+    _guided: bool,
 ) {
-    let guide = if guided && size.x >= 960. { 398. } else { 0. };
-    let top = if guided && guide == 0. { 160. } else { 0. };
+    let top = ui.strip_height + 6.;
     let bounds = Node {
-        width: px((size.x - guide - 30.).clamp(270., 765.)),
-        max_height: px((size.y - top - 32.).max(225.)),
-        margin: UiRect {
-            right: px(guide),
-            top: px(top),
-            ..default()
-        },
+        position_type: PositionType::Absolute,
+        width: px((size.x * 0.32)
+            .clamp(424., 565.)
+            .min((size.x - 16.).max(1.))),
+        left: px(8.),
+        top: px(top),
+        max_height: px((size.y - top - 8.).max(1.)),
         ..panel()
     };
     p.spawn((
         Name::new("Template library"),
+        Panel,
+        FocusPolicy::Block,
         bounds,
         BackgroundColor(t.panel_background),
         BorderColor::all(t.border),
@@ -246,7 +258,7 @@ pub(super) fn draw(
     ))
     .with_children(|p| {
         p.spawn(row(10.)).with_children(|p| {
-            text(p, "Formation templates", 21., t.text);
+            text(p, "Unit Template Library", 18., t.text);
             text(p, side, 13., t.accent);
             p.spawn(Node {
                 flex_grow: 1.,
@@ -264,7 +276,7 @@ pub(super) fn draw(
                     p,
                     t,
                     Action::New(kind),
-                    format!("+   {mark}    {kind:?}"),
+                    format!("+ {mark}  {kind:?}"),
                     Tone::Primary,
                     true,
                 );
@@ -274,7 +286,7 @@ pub(super) fn draw(
         results(p, t, ui, library, owner);
         text(
             p,
-            "Templates stay in this game. Use Menu › Save Game to keep them on disk.",
+            "Designs stay in this campaign. Use Menu › Save Game to keep them on disk.",
             13.,
             t.secondary,
         );
@@ -329,7 +341,7 @@ fn results(
         if count==0 {
             if f.query.is_empty(){
                 text(p,"Create your first template",18.,t.text);
-                let intro="Start with three Infantry Battalions in a Regiment. Repeat it to build a Division.";
+                let intro="Start a Division and click + to add its first column. Time keeps running while you edit.";
                 text(p,intro,14.,t.secondary);
             } else {
                 text(p,"No matches. Try another name or clear the search.",14.,t.secondary);

@@ -403,10 +403,7 @@ impl SessionAppExt for App {
         } else {
             self.add_systems(
                 schedule,
-                systems
-                    .run_if(playing)
-                    .run_if(crate::designer::inactive)
-                    .run_if(crate::industry::inactive),
+                systems.run_if(playing).run_if(crate::industry::inactive),
             )
         }
     }
@@ -470,7 +467,6 @@ impl Plugin for SessionPlugin {
             PreUpdate,
             (review_search_input, interact)
                 .chain()
-                .run_if(crate::designer::inactive)
                 .run_if(crate::industry::inactive)
                 .after(bevy::ui::UiSystems::Focus)
                 .after(crate::ui_theme::route_ui_input)
@@ -508,6 +504,7 @@ impl Plugin for SessionPlugin {
                     PreUpdate,
                     review_browser_probe_input
                         .after(bevy::input::InputSystems)
+                        .before(crate::designer::hit_test)
                         .before(bevy::ui::UiSystems::Focus)
                         .before(crate::ui_theme::route_ui_input),
                 )
@@ -2726,6 +2723,7 @@ struct ReviewBrowserProbe {
     opening_fronts: Vec<ech_sim::FrontLineOrderId>,
     guided_frames: u8,
     wheel: f32,
+    motion: Vec2,
     text: Option<&'static str>,
     key: Option<KeyCode>,
 }
@@ -2781,6 +2779,10 @@ fn review_browser_probe_input(world: &mut World) {
     world
         .resource_mut::<bevy::input::mouse::AccumulatedMouseScroll>()
         .delta = Vec2::new(0., wheel);
+    let motion = std::mem::take(&mut world.resource_mut::<ReviewBrowserProbe>().motion);
+    world
+        .resource_mut::<bevy::input::mouse::AccumulatedMouseMotion>()
+        .delta = motion;
     if let Some(value) = text {
         world.write_message(KeyboardInput {
             key_code: KeyCode::KeyM,

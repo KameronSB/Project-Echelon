@@ -4,8 +4,8 @@ use super::{MicroHexMap, RiverCrossings, build_support_northern_italy_free_play}
 use crate::{
     CommandResult, CompanyAllocation, CompanyKind, CountryId, EquipmentFamily as Family,
     EquipmentSetup, FactionId, FormationId, FormationKind, GameCommand, GameState, MarchReview,
-    ProductionOrder, ProductionResult, SupportCompany, TemplateBattalion, TemplateChange,
-    TemplateDraft, TemplateGroup, TemplateKey, TemplateSlotId, UnitId,
+    ProductionOrder, ProductionResult, SupportCompany, TemplateBattalion, TemplateDraft,
+    TemplateGroup, TemplateKey, TemplateSlotId, UnitId,
 };
 
 /// Developer openings of the canonical Free Play scenario.
@@ -175,14 +175,9 @@ fn regiment(game: &mut GameState, owner: CountryId) -> Result<TemplateKey, Strin
             ],
         }],
     };
-    match game.apply_country_command(
-        owner,
-        &GameCommand::ChangeTemplate {
-            issuing_faction: FactionId::SideA,
-            change: TemplateChange::Create(draft),
-        },
-    ) {
-        Ok(CommandResult::TemplateChanged(key)) => Ok(key),
-        result => Err(format!("Template publication refused {result:?}")),
-    }
+    // The V1 lesson binds an already deployed, mixed Regiment. Preserve its
+    // historical establishment without opening a legacy player command.
+    game.templates
+        .import_legacy_opening(owner, &draft)
+        .map_err(|e| e.to_string())
 }

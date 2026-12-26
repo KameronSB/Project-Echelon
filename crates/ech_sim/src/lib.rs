@@ -106,7 +106,7 @@ mod state;
 mod supply;
 mod support_companies;
 pub use support_companies::{
-    CompanyAllocation, CompanyDefinition, CompanyKind, CompanyShare, SupportCompany,
+    CompanyAllocation, CompanyDefinition, CompanyKind, CompanyShare, SupportCompany, SupportSize,
 };
 mod unit;
 mod unit_duty;

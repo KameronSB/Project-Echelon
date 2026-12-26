@@ -36,6 +36,16 @@ fn design(companies: Vec<SupportCompany>) -> TemplateDraft {
     }
 }
 
+// A reviewed conversion reorganises the design only. Physical equipment
+// remains pegged to the original mixed V1 revision.
+fn updated_regiment() -> TemplateDraft {
+    let mut draft = design(Vec::new());
+    for b in &mut draft.groups[0].battalions {
+        b.kind = BattalionType::Infantry;
+    }
+    draft
+}
+
 #[test]
 fn stable_models_cover_every_role_and_company() {
     let mut expected = BTreeSet::from([Family::Headquarters]);
@@ -70,11 +80,12 @@ fn stable_models_cover_every_role_and_company() {
 #[test]
 fn both_sides_bind_once_central_and_distributed_to_original_slots() {
     let mut game = opening();
+    let mut conversions = Vec::new();
     for (base, regiment) in [(1000, 112), (2000, 212)] {
         let id = FormationId::new(regiment);
         let hq = UnitId::new(base + 190);
         let country = game.unit_country(hq).unwrap();
-        let companies = CompanyKind::ALL
+        let companies = CompanyKind::LEGACY
             .into_iter()
             .flat_map(|kind| {
                 [CompanyAllocation::Central, CompanyAllocation::Distributed]
@@ -83,7 +94,7 @@ fn both_sides_bind_once_central_and_distributed_to_original_slots() {
             .collect();
         let key = game
             .templates
-            .apply(country, &TemplateChange::Create(design(companies)))
+            .import_legacy_opening(country, &design(companies))
             .unwrap();
         let quote = game.templates.get(key).unwrap().equipment_establishment();
         let original = game.equipment_totals(country, Family::LightAntiTank);
@@ -115,13 +126,16 @@ fn both_sides_bind_once_central_and_distributed_to_original_slots() {
             );
         }
         assert!(game.bind_equipment_regiment(id, key).is_err());
+        conversions.push((country, id, key, guns));
+    }
+    for (country, id, key, guns) in conversions {
         let next = game
             .templates
             .apply(
                 country,
-                &TemplateChange::Edit {
+                &TemplateChange::Convert {
                     base: key,
-                    draft: design(vec![]),
+                    draft: updated_regiment(),
                 },
             )
             .unwrap();
@@ -300,9 +314,9 @@ fn v21_continues_real_production_delivery_damage_and_pinned_demand() {
     let family = Family::LightArtillery;
     let key = game
         .templates
-        .apply(
+        .import_legacy_opening(
             owner,
-            &TemplateChange::Create(design(vec![
+            &design(vec![
                 SupportCompany {
                     kind: CompanyKind::Signals,
                     allocation: CompanyAllocation::Central,
@@ -311,7 +325,7 @@ fn v21_continues_real_production_delivery_damage_and_pinned_demand() {
                     kind: CompanyKind::AntiTank,
                     allocation: CompanyAllocation::Distributed,
                 },
-            ])),
+            ]),
         )
         .unwrap();
     let setup = EquipmentSetup {
@@ -324,9 +338,9 @@ fn v21_continues_real_production_delivery_damage_and_pinned_demand() {
     game.templates
         .apply(
             owner,
-            &TemplateChange::Edit {
+            &TemplateChange::Convert {
                 base: key,
-                draft: design(Vec::new()),
+                draft: updated_regiment(),
             },
         )
         .unwrap();
@@ -414,12 +428,12 @@ fn company_at_uses_only_operational_distributed_guns() {
         let owner = game.unit_country(infantry).unwrap();
         let key = game
             .templates
-            .apply(
+            .import_legacy_opening(
                 owner,
-                &TemplateChange::Create(design(vec![SupportCompany {
+                &design(vec![SupportCompany {
                     kind: CompanyKind::AntiTank,
                     allocation,
-                }])),
+                }]),
             )
             .unwrap();
         game.bind_equipment_regiment(formation, key).unwrap();

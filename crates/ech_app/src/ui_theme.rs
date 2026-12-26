@@ -494,10 +494,12 @@ pub(crate) fn route_ui_input(
     }
     // An assignment or OOB search can still be visible behind the active
     // editor. A click there must not move keyboard focus through the panel.
-    if designer.as_deref().is_some_and(|ui| ui.open())
+    let editing = designer.as_deref().is_some_and(|ui| ui.typing());
+    if editing
+        || designer.as_deref().is_some_and(|ui| ui.over_panel())
         || industry.as_deref().is_some_and(|ui| ui.open())
     {
-        capture.external_keyboard = false;
+        capture.external_keyboard = editing;
         capture.surface_focus = None;
     } else if mouse.get_just_pressed().next().is_some() {
         capture.surface_focus = cursor.and_then(|point| {

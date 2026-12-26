@@ -444,10 +444,6 @@ fn message(world: &World, scale: f32) -> Option<(Rect, Message)> {
         }
         let source = if target.contains::<crate::session::guided::Control>() {
             CopySource::resolve(&target)?
-        } else if designer {
-            let action = target.get::<crate::designer::Action>()?;
-            (*action != crate::designer::Action::Open).then_some(())?;
-            CopySource::resolve(&target)?
         } else if industry && !target.contains::<crate::industry::ModalControl>() {
             if target.contains::<crate::clock::ClockButtonAction>() {
                 CopySource::Fixed(
@@ -493,7 +489,7 @@ fn message(world: &World, scale: f32) -> Option<(Rect, Message)> {
             },
         ));
     }
-    if industry || designer {
+    if industry || designer && world.resource::<crate::designer::Designer>().over_panel() {
         return None;
     }
     let (rect, text) = world

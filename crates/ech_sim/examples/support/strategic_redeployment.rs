@@ -161,8 +161,8 @@ pub(super) fn run(options: &Options, case: Case) -> Result<(), String> {
     .map_err(message)
 }
 
-/// Price a mixed Regiment for each country with every eligible Battalion and
-/// company kind. The 64 reusable designs have no deployed counterpart.
+/// Cycle through every eligible role and price 64 reusable, fully staffed
+/// V2 designs. The deployed fixture remains independent of these drafts.
 fn publish_designs(state: &mut GameState) -> Result<(), String> {
     use ech_sim::{
         CompanyAllocation, CompanyKind, FactionId, FormationKind, SupportCompany,
@@ -173,36 +173,51 @@ fn publish_designs(state: &mut GameState) -> Result<(), String> {
             .unique_country_for_faction(side)
             .ok_or("missing actor")?;
         for index in 0..32 {
+            let kind = TemplateBattalion::choices()
+                .nth(index % TemplateBattalion::choices().count())
+                .ok_or("empty designer catalogue")?;
+            let mut companies = vec![SupportCompany {
+                kind: CompanyKind::HqStaff,
+                allocation: CompanyAllocation::Central,
+            }];
+            let role = ech_sim::OrganicRole::of(kind);
+            for support in [
+                CompanyKind::Signals,
+                CompanyKind::Supply,
+                CompanyKind::Transport,
+                CompanyKind::Mortar,
+                CompanyKind::Maintenance,
+            ] {
+                let item = SupportCompany {
+                    kind: support,
+                    allocation: if index.is_multiple_of(2) {
+                        CompanyAllocation::PerBattalion
+                    } else {
+                        CompanyAllocation::Distributed
+                    },
+                };
+                if item.allowed(FormationKind::Regiment, Some(role)) && companies.len() < 5 {
+                    companies.push(item);
+                }
+            }
             let group = TemplateGroup {
                 id: TemplateSlotId(1),
                 parent: None,
                 kind: FormationKind::Regiment,
-                battalions: TemplateBattalion::choices()
-                    .enumerate()
-                    .map(|(i, kind)| TemplateBattalion {
-                        id: TemplateSlotId(2 + i as u32),
+                battalions: (2..=5)
+                    .map(|i| TemplateBattalion {
+                        id: TemplateSlotId(i),
                         kind,
                     })
                     .collect(),
-                companies: CompanyKind::ALL
-                    .into_iter()
-                    .enumerate()
-                    .map(|(i, kind)| SupportCompany {
-                        kind,
-                        allocation: if (index + i).is_multiple_of(2) {
-                            CompanyAllocation::Distributed
-                        } else {
-                            CompanyAllocation::Central
-                        },
-                    })
-                    .collect(),
+                companies,
             };
             let result = state.apply_country_command(
                 actor,
                 &GameCommand::ChangeTemplate {
                     issuing_faction: side,
                     change: TemplateChange::Create(TemplateDraft {
-                        name: format!("Mixed Regiment {index}"),
+                        name: format!("{} Regiment {index}", role.label()),
                         groups: vec![group],
                     }),
                 },

@@ -16,60 +16,57 @@ fn design(artillery: bool) -> TemplateDraft {
         parent: None,
         kind: FormationKind::Division,
         battalions: vec![],
-        companies: vec![],
+        companies: vec![SupportCompany {
+            kind: CompanyKind::HqStaff,
+            allocation: CompanyAllocation::Central,
+        }],
     }];
-    if !artillery {
-        groups.push(TemplateGroup {
-            id: TemplateSlotId(2),
-            parent: Some(TemplateSlotId(1)),
-            kind: FormationKind::Brigade,
-            battalions: vec![],
-            companies: vec![],
-        });
-    }
-    let mut kinds = BattalionType::ALL
-        .into_iter()
-        .filter(|kind| *kind != BattalionType::LightAntiTank)
-        .cycle();
     for index in 0..5 {
-        let battalions = (0..5)
-            .map(|offset| TemplateBattalion {
-                id: TemplateSlotId(10 + index * 5 + offset),
-                kind: if artillery {
-                    BattalionType::HeavyArtillery
-                } else {
-                    kinds.next().unwrap()
-                },
-            })
-            .collect();
-        let companies = if artillery {
-            vec![]
-        } else {
-            CompanyKind::ALL
-                .into_iter()
-                .map(|kind| SupportCompany {
+        let brigade = TemplateSlotId(2 + index);
+        let first = 100 + index * 5;
+        let battalions = |range: std::ops::Range<u32>, kind| {
+            range
+                .map(|n| TemplateBattalion {
+                    id: TemplateSlotId(first + n),
                     kind,
-                    allocation: if index % 2 == 0 {
-                        CompanyAllocation::Distributed
-                    } else {
-                        CompanyAllocation::Central
-                    },
                 })
                 .collect()
         };
         groups.push(TemplateGroup {
-            id: TemplateSlotId(3 + index),
-            parent: Some(TemplateSlotId(if artillery || index > 1 { 1 } else { 2 })),
-            kind: FormationKind::Regiment,
-            battalions,
-            companies,
+            id: brigade,
+            parent: Some(TemplateSlotId(1)),
+            kind: FormationKind::Brigade,
+            battalions: if artillery {
+                battalions(0..5, BattalionType::LightArtillery)
+            } else {
+                vec![]
+            },
+            companies: vec![],
         });
+        if !artillery {
+            for (i, slots) in [0..2, 2..5].into_iter().enumerate() {
+                groups.push(TemplateGroup {
+                    id: TemplateSlotId(10 + 2 * index + i as u32),
+                    parent: Some(brigade),
+                    kind: FormationKind::Regiment,
+                    battalions: battalions(slots, BattalionType::Infantry),
+                    companies: vec![SupportCompany {
+                        kind: CompanyKind::Mortar,
+                        allocation: if i == 0 {
+                            CompanyAllocation::PerBattalion
+                        } else {
+                            CompanyAllocation::Distributed
+                        },
+                    }],
+                });
+            }
+        }
     }
     TemplateDraft {
         name: if artillery {
-            "Heavy guns"
+            "Light guns"
         } else {
-            "Mixed division"
+            "Nested infantry"
         }
         .into(),
         groups,
@@ -113,8 +110,16 @@ fn exercise_both_sides(state: &mut GameState) {
         );
         assert_eq!(edit.id, key.id);
         assert_eq!(edit.version, key.version + 1);
-        assert_eq!(state.templates().get(key).unwrap().summary.companies, 60);
-        assert_eq!(state.templates().get(edit).unwrap().summary.companies, 0);
+        let mixed = &state.templates().get(key).unwrap().summary;
+        assert_eq!(mixed.companies, 11);
+        assert_eq!(
+            mixed.families[&EquipmentFamily::Mortar],
+            25 * 9 + 5 * (6 + 12)
+        );
+        let guns = &state.templates().get(edit).unwrap().summary;
+        assert_eq!(guns.companies, 1);
+        assert_eq!(guns.artillery_guns, 300);
+        assert_eq!(guns.personnel.total(), 15_764);
     }
     assert_eq!(state.oob(), before.oob());
     assert_eq!(state.personnel_state(), before.personnel_state());
@@ -142,7 +147,7 @@ fn digest(state: &GameState) -> String {
 }
 
 #[test]
-fn complete_catalogue_both_owners_and_no_deployment() {
+fn nested_and_direct_both_owners_and_no_deployment() {
     let map =
         ech_core::generate_synthetic_map(ech_core::SyntheticMapConfig::demonstration()).unwrap();
     let mut state = build_provisional_scenario(map).unwrap();
@@ -333,20 +338,28 @@ fn previous_v19_and_designer_in_fresh_process() {
     exercise_both_sides(&mut editing);
     let bytes = encode_save(&metadata, &FrozenSimulation::capture(&editing).unwrap()).unwrap();
     let expected = trace(editing, false);
+    let actual = compare_worker(
+        "previous_v19_and_designer_in_fresh_process",
+        WORKER,
+        &bytes,
+        expected,
+    );
+    println!(
+        "49 legacy and 49 designer states matched, final digest {}",
+        actual.last().unwrap()
+    );
+}
+
+fn compare_worker(name: &str, worker: &str, bytes: &[u8], expected: Vec<String>) -> Vec<String> {
     let mut child = Command::new(env::current_exe().unwrap())
-        .args([
-            "--exact",
-            "previous_v19_and_designer_in_fresh_process",
-            "--ignored",
-            "--nocapture",
-        ])
-        .env(WORKER, "1")
+        .args(["--exact", name, "--ignored", "--nocapture"])
+        .env(worker, "1")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    child.stdin.take().unwrap().write_all(&bytes).unwrap();
+    child.stdin.take().unwrap().write_all(bytes).unwrap();
     let result = child.wait_with_output().unwrap();
     assert!(
         result.status.success(),
@@ -360,8 +373,175 @@ fn previous_v19_and_designer_in_fresh_process() {
         .unwrap();
     let actual: Vec<String> = serde_json::from_str(encoded).unwrap();
     assert_eq!(actual, expected);
+    actual
+}
+
+fn industry_trace(mut game: GameState, inspect: bool) -> Vec<String> {
+    let mut trace = Vec::new();
+    let owner = game.unique_country_for_faction(FactionId::SideA).unwrap();
+    let key = TemplateKey {
+        id: TemplateId(1),
+        version: 1,
+    };
+    assert_eq!(
+        game.templates().get(key).unwrap().rules,
+        TemplateRules::LegacyV1
+    );
+    assert_eq!(
+        game.templates().get(key).unwrap().summary.personnel.total(),
+        950
+    );
+    for tick in 0..=48 {
+        if tick > 0 {
+            game.advance_one_tick();
+        }
+        if tick == 2 {
+            let next = publish(
+                &mut game,
+                FactionId::SideA,
+                TemplateChange::Edit {
+                    base: TemplateKey {
+                        id: key.id,
+                        version: 2,
+                    },
+                    draft: design(true),
+                },
+            );
+            assert_eq!(next.version, 3);
+        }
+        if tick == 4 {
+            let created = publish(
+                &mut game,
+                FactionId::SideB,
+                TemplateChange::Create(design(false)),
+            );
+            assert_eq!(created.id, TemplateId(3));
+        }
+        if inspect {
+            for side in [FactionId::SideA, FactionId::SideB] {
+                let country = game.unique_country_for_faction(side).unwrap();
+                for record in game.templates().latest(country) {
+                    let mut totals = std::collections::BTreeMap::new();
+                    for row in record.equipment_establishment().values() {
+                        for (&family, &quantity) in row {
+                            *totals.entry(family).or_insert(0u32) += u32::from(quantity);
+                        }
+                    }
+                    if record.rules == TemplateRules::V2 {
+                        assert_eq!(totals, record.summary.families);
+                    }
+                }
+            }
+        }
+        game.validate_equipment().unwrap();
+        trace.push(digest(&game));
+    }
+    assert!(
+        game.equipment_totals(owner, EquipmentFamily::Mortar)
+            .produced
+            > 0
+    );
+    trace
+}
+
+// The V1.1 ux-reload lesson saves two single-Battalion Regiments on an
+// equipment-enabled V19 map. Fingerprint the whole unedited continuation.
+#[test]
+#[ignore = "requires Northern Italy V3 and ECH_DESIGNER_V21_SAMPLE from V1.1 ux-reload"]
+fn previous_v21_library_in_fresh_process() {
+    const WORKER: &str = "ECH_CONVERTED_TEMPLATE_WORKER";
+    if env::var_os(WORKER).is_some() {
+        let mut bytes = Vec::new();
+        std::io::stdin().read_to_end(&mut bytes).unwrap();
+        let game = restore(&bytes, EQUIPMENT_SAVE_FORMAT_VERSION);
+        println!(
+            "template-trace={}",
+            serde_json::to_string(&industry_trace(game, true)).unwrap()
+        );
+        return;
+    }
+    let legacy = std::fs::read(env::var_os("ECH_DESIGNER_V21_SAMPLE").unwrap()).unwrap();
+    let mut control = restore(&legacy, EQUIPMENT_SAVE_FORMAT_VERSION);
+    let mut editing = control.clone();
+    assert_eq!(control.templates().revision(), 2);
+    let mut hasher = blake3::Hasher::new();
+    for tick in 0..=48 {
+        if tick > 0 {
+            control.advance_one_tick();
+        }
+        control.validate_equipment().unwrap();
+        hasher.update(digest(&control).as_bytes());
+    }
+    // Original executable source at 50d41ca, native V1.1 acceptance save.
+    let reference = blake3::hash(&legacy).to_hex();
+    if reference.as_str() == "67faf8984489e4ab658720d2f9490ffb54e4e9a9ec69e9a248178b5dbe4fa8e2" {
+        assert_eq!(
+            hasher.finalize().to_hex().as_str(),
+            "5498624cdea6f15be3745d1313308c128f2ca14729ea07cead218f32756f39be"
+        );
+    }
+    println!("V21 fixture={reference} trace={}", hasher.finalize());
+
+    let side = FactionId::SideA;
+    let owner = editing.unique_country_for_faction(side).unwrap();
+    let base = editing.templates().latest(owner).next().unwrap().key;
+    let original = editing.templates().get(base).unwrap().clone();
+    let next = publish(
+        &mut editing,
+        side,
+        TemplateChange::Convert {
+            base,
+            draft: design(false),
+        },
+    );
+    assert_eq!(
+        next,
+        TemplateKey {
+            id: base.id,
+            version: 2
+        }
+    );
+    assert_eq!(editing.templates().get(base), Some(&original));
+    let result = editing.apply_country_command(
+        owner,
+        &GameCommand::SetSupplyFactories {
+            issuing_faction: side,
+            assigned: 3,
+        },
+    );
+    assert!(matches!(
+        result,
+        Ok(CommandResult::SupplyFactories(AllocationResult::Applied(3)))
+    ));
+    let result = editing.apply_country_command(
+        owner,
+        &GameCommand::EquipmentProduction {
+            issuing_faction: side,
+            order: ProductionOrder::Create {
+                model: EquipmentFamily::Mortar.model(),
+                factories: 1,
+                priority: 5,
+            },
+        },
+    );
+    assert!(matches!(
+        result,
+        Ok(CommandResult::EquipmentProduction(
+            ProductionResult::Applied(_)
+        ))
+    ));
+    let (metadata, _) = decode_save(&legacy).unwrap();
+    let bytes = encode_save(&metadata, &FrozenSimulation::capture(&editing).unwrap()).unwrap();
+    let expected = industry_trace(editing, false);
+    let actual = compare_worker(
+        "previous_v21_library_in_fresh_process",
+        WORKER,
+        &bytes,
+        expected,
+    );
     println!(
-        "49 legacy and 49 designer states matched, final digest {}",
+        "Converted V21 matched {} states, final {}",
+        actual.len(),
         actual.last().unwrap()
     );
 }

@@ -66,7 +66,14 @@ impl Review {
     pub fn human(self) -> FactionId {
         match self.opening {
             Opening::Observe(side) | Opening::Adaptive(side) => side,
-            Opening::Industry(_) if self.key == "ux-country-b" => FactionId::SideB,
+            Opening::Industry(_)
+                if matches!(
+                    self.key,
+                    "ux-country-b" | "design-v2-roles" | "design-v2-size"
+                ) =>
+            {
+                FactionId::SideB
+            }
             _ => FactionId::SideA,
         }
     }
@@ -97,6 +104,66 @@ use FrontageDemo::{
 use Opening::{Adaptive, Counterattack, Manual, Observe};
 
 pub(crate) const REVIEWS: &[Review] = &[
+    Review::industry(
+        "design-v2-three",
+        "Three combat columns",
+        ech_sim::EquipmentReview::Line,
+    ),
+    Review::industry(
+        "design-v2-five",
+        "Expand Division HQ",
+        ech_sim::EquipmentReview::Line,
+    ),
+    Review::industry(
+        "design-v2-limit",
+        "Five support elements",
+        ech_sim::EquipmentReview::Line,
+    ),
+    Review::industry(
+        "design-v2-roles",
+        "Organic roles",
+        ech_sim::EquipmentReview::Line,
+    ),
+    Review::industry(
+        "design-v2-standalone",
+        "From Battalion to Brigade",
+        ech_sim::EquipmentReview::Line,
+    ),
+    Review::industry(
+        "design-v2-reinforce",
+        "Reinforce a Regiment",
+        ech_sim::EquipmentReview::Line,
+    ),
+    Review::industry(
+        "design-v2-nested",
+        "Inside a Brigade",
+        ech_sim::EquipmentReview::Line,
+    ),
+    Review::industry(
+        "design-v2-artillery",
+        "A Division with 25 artillery Battalions",
+        ech_sim::EquipmentReview::Line,
+    ),
+    Review::industry(
+        "design-v2-mortars",
+        "Distributed heavy mortars",
+        ech_sim::EquipmentReview::Line,
+    ),
+    Review::industry(
+        "design-v2-size",
+        "Support sizes",
+        ech_sim::EquipmentReview::Line,
+    ),
+    Review::industry(
+        "design-v2-live",
+        "Design while troops march",
+        ech_sim::EquipmentReview::Line,
+    ),
+    Review::industry(
+        "design-v2-legacy",
+        "Review a legacy template",
+        ech_sim::EquipmentReview::Line,
+    ),
     Review::industry(
         "ux-production",
         "Open Production from the top bar",
@@ -694,6 +761,7 @@ pub(crate) const REVIEWS: &[Review] = &[
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Category {
     Essential,
+    Doctrine,
     ProductionUx,
     Industry,
     Designer,
@@ -713,8 +781,9 @@ pub(crate) enum Category {
 }
 
 impl Category {
-    pub(crate) const ALL: [Self; 17] = [
+    pub(crate) const ALL: [Self; 18] = [
         Self::Essential,
+        Self::Doctrine,
         Self::ProductionUx,
         Self::Industry,
         Self::Designer,
@@ -736,6 +805,7 @@ impl Category {
     pub(crate) const fn label(self) -> &'static str {
         match self {
             Self::Essential => "Essential tests",
+            Self::Doctrine => "Formation Designer V2",
             Self::ProductionUx => "Production and Formation UX V1.1",
             Self::Industry => "Equipment and Production V1",
             Self::Designer => "Formation Designer V1",
@@ -770,6 +840,102 @@ impl Review {
     pub(crate) fn guide(self) -> Guide {
         use Category::*;
         let (category, milestone, start, controls, expected, minutes) = match self.key {
+            "design-v2-three" => (
+                Doctrine,
+                Doctrine.label(),
+                "A paused Free Play session is ready.",
+                "Start a Division. Add three direct Battalions with +.",
+                "Each reports to Division HQ. The fourth column is locked.",
+                3,
+            ),
+            "design-v2-five" => (
+                Doctrine,
+                Doctrine.label(),
+                "A paused Free Play session is ready.",
+                "Use a support slot for Expanded HQ. Fill five combat columns.",
+                "One staff establishment unlocks two more columns.",
+                3,
+            ),
+            "design-v2-limit" => (
+                Doctrine,
+                Doctrine.label(),
+                "A paused Free Play session is ready.",
+                "Combine specialist Battalions and central support in a Division.",
+                "Staff and specialists share the five-slot limit.",
+                3,
+            ),
+            "design-v2-roles" => (
+                Doctrine,
+                Doctrine.label(),
+                "A paused Free Play session is ready.",
+                "Build Country B's Infantry Regiment. Inspect the next slot.",
+                "Infantry remains eligible. Armour belongs in another column.",
+                3,
+            ),
+            "design-v2-standalone" => (
+                Doctrine,
+                Doctrine.label(),
+                "A paused Free Play session is ready.",
+                "Save a direct Battalion. Form a Regiment, then upgrade it.",
+                "Three reviewed versions have distinct HQ costs.",
+                3,
+            ),
+            "design-v2-reinforce" => (
+                Doctrine,
+                Doctrine.label(),
+                "A paused Free Play session is ready.",
+                "Save three Battalions. Duplicate and fund an expanded HQ.",
+                "The reinforced copy has four Battalions. Compare the original.",
+                3,
+            ),
+            "design-v2-nested" => (
+                Doctrine,
+                Doctrine.label(),
+                "A paused Free Play session is ready.",
+                "Expand a Brigade and form two Regiments of two.",
+                "All four headquarters and every Battalion are counted once.",
+                3,
+            ),
+            "design-v2-artillery" => (
+                Doctrine,
+                Doctrine.label(),
+                "A paused Free Play session is ready.",
+                "Expand HQ. Repeat a five-Battalion Brigade four times.",
+                "Five Brigades require 300 light guns. No units are raised.",
+                3,
+            ),
+            "design-v2-mortars" => (
+                Doctrine,
+                Doctrine.label(),
+                "A paused Free Play session is ready.",
+                "Compare sharing one company with buying one platoon per Battalion.",
+                "Changing recipient count changes the platoon bill.",
+                3,
+            ),
+            "design-v2-size" => (
+                Doctrine,
+                Doctrine.label(),
+                "A paused Free Play session is ready.",
+                "Size a medical establishment for Country B.",
+                "The projected total changes. No hospital counter is deployed.",
+                3,
+            ),
+            "design-v2-live" => (
+                Doctrine,
+                Doctrine.label(),
+                "A paused Free Play session is ready.",
+                "Move the editor, run time and give F110 an order outside it.",
+                "The same draft and the Division's march survive.",
+                3,
+            ),
+            "design-v2-legacy" => (
+                Doctrine,
+                Doctrine.label(),
+                "A saved V1 Regiment has five Battalions.",
+                "Inspect the V1 Regiment. Review its Brigade proposal and save V2.",
+                "Version one retains every original slot. Deployed troops are unchanged.",
+                3,
+            ),
             "ux-production" => (
                 ProductionUx,
                 ProductionUx.label(),
@@ -822,7 +988,7 @@ impl Review {
                 ProductionUx,
                 ProductionUx.label(),
                 "Plan a large specialist formation.",
-                "Add five light artillery Battalions in one Regiment, repeat it four times, then save.",
+                "Expand Division HQ and repeat one five-Battalion artillery Brigade four times.",
                 "Five full columns require 300 guns.",
                 2,
             ),
@@ -838,8 +1004,8 @@ impl Review {
                 ProductionUx,
                 ProductionUx.label(),
                 "Start with a Division headquarters.",
-                "Add and expand a Brigade, then create a motorised Regiment inside it.",
-                "Three headquarters belong to a single design.",
+                "Expand a Brigade and create two motorised Regiments inside it.",
+                "Four headquarters belong to a single design.",
                 2,
             ),
             "ux-reload" => (
@@ -959,15 +1125,15 @@ impl Review {
                 Designer.label(),
                 "Start with the current deployed force.",
                 "Put infantry and armour in a Regiment. Return to the Division and add direct artillery.",
-                "One Regiment, one direct support Battalion and two HQs.",
+                "One Regiment, one direct artillery Battalion and two HQs.",
                 2,
             ),
             "design-guns" => (
                 Designer,
                 Designer.label(),
                 "Explore a specialised design.",
-                "Make a five-Battalion artillery Regiment. Repeat it four times and save.",
-                "Five distinct Regiments, 25 Battalions and 300 guns. Read the warnings.",
+                "Expand HQ. Build a Brigade of five light artillery Battalions and repeat it four times.",
+                "Five Brigades, 25 Battalions and 300 guns. Read the warnings.",
                 4,
             ),
             "design-compare" => (
@@ -990,7 +1156,7 @@ impl Review {
                 Designer,
                 Designer.label(),
                 "Build a Brigade inside a Division.",
-                "Give the Brigade a Regiment, then add motorised infantry. Save the design.",
+                "Add two motorised Regiments with two Battalions each. Save the design.",
                 "Three command levels, each with a separate HQ bill.",
                 2,
             ),

@@ -57,6 +57,7 @@ impl Plugin for OobPanelPlugin {
             .add_session_systems(
                 PreUpdate,
                 browser_input
+                    .run_if(crate::designer::browser_available)
                     .in_set(OobBrowserInput)
                     .after(bevy::input::InputSystems)
                     .after(crate::hud::refresh_layout)

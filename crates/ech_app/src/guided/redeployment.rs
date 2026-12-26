@@ -455,6 +455,7 @@ pub(super) fn highlight(world: &mut World, guide: &Guide, stage: Stage) -> Optio
 // Waiting never edits guide progress, camera, time or simulation state.
 #[derive(Resource, Default)]
 struct Driver {
+    drag: Option<Vec2>,
     sample_frames: bool,
     samples: Vec<std::time::Instant>,
     up: Option<(Vec2, MouseButton)>,
@@ -489,6 +490,11 @@ pub(super) fn smoke(world: &mut World, step: u8, directory: &std::path::Path) ->
         );
         world.write_message(bevy::app::AppExit::Success);
         return true;
+    }
+    if let Some(point) = world.resource_mut::<Driver>().drag.take() {
+        probe_point(world, point, Some((MouseButton::Left, Edge::Held)));
+        world.resource_mut::<Driver>().up = Some((point, MouseButton::Left));
+        return false;
     }
     if let Some((point, button)) = world.resource_mut::<Driver>().up.take() {
         if world.resource::<Driver>().ctrl {
@@ -559,10 +565,18 @@ pub(super) fn smoke(world: &mut World, step: u8, directory: &std::path::Path) ->
         crate::hud_probe::save_screenshot(world, directory.join("05-complete.ppm"));
         return true;
     };
-    if matches!(
-        goal,
-        Goal::Journey(Send(_) | Redirect) | Goal::Role(Role::Race(_)) | Goal::Order(..)
-    ) && world.resource::<Driver>().located != Some(index)
+    if goal == Goal::Design(design::Stage::Edit(crate::designer::Action::Collapse, 0))
+        && !super::designer_probe::map_gestures(world)
+    {
+        return false;
+    }
+    let hidden = matches!(goal, Goal::Design(stage @ design::Stage::Edit(..)) if stage.marker(world).is_none());
+    if (hidden
+        || matches!(
+            goal,
+            Goal::Journey(Send(_) | Redirect) | Goal::Role(Role::Race(_)) | Goal::Order(..)
+        ))
+        && world.resource::<Driver>().located != Some(index)
     {
         let point = button_rect(world, Control::Locate)
             .expect("guide Find button")
@@ -574,6 +588,7 @@ pub(super) fn smoke(world: &mut World, step: u8, directory: &std::path::Path) ->
             .settle = 12;
         return false;
     }
+    let guide = world.resource::<Guide>();
     if world.resource::<Driver>().captured != Some(index) {
         eprintln!(
             "Project Echelon guide step {index} {goal:?} tick={tick} admitted={:?}",
@@ -614,8 +629,10 @@ pub(super) fn smoke(world: &mut World, step: u8, directory: &std::path::Path) ->
         // Held observes the next combat exchange after Resume. The normal
         // 45-frame input timeout can expire before that tick on a fast GPU.
         // Keep the outer bounded probe deadline and the actual hold check.
-        if goal == Goal::Design(design::Stage::Held)
-            && !world.resource::<ClockControl>().is_paused()
+        if matches!(
+            goal,
+            Goal::Design(design::Stage::Held | design::Stage::Running)
+        ) && !world.resource::<ClockControl>().is_paused()
         {
             return false;
         }
@@ -738,6 +755,14 @@ pub(super) fn smoke(world: &mut World, step: u8, directory: &std::path::Path) ->
             } else {
                 probe.key = Some(KeyCode::Enter);
             }
+            return false;
+        }
+        Goal::Design(stage @ design::Stage::Edit(crate::designer::Action::Drag, _)) => {
+            let point = stage.marker(world).expect("designer title bar").center();
+            let mut driver = world.resource_mut::<Driver>();
+            driver.drag = Some(point + Vec2::new(86., 22.));
+            driver.issued = Some(index);
+            probe_point(world, point, Some((MouseButton::Left, Edge::Down)));
             return false;
         }
         Goal::Design(stage) => (stage.marker(world), None),
