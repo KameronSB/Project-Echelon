@@ -1,5 +1,16 @@
 # Architecture
 
+## Equipment and Production V1
+
+[Equipment and Production](equipment-production-v1.md) extends country supply production
+with finite steel, line commitments, operating efficiency and national stocks.
+The authoritative [establishment](equipment-establishments-v1.md) belongs to physical
+custodians. Country commands change industrial commitments and standing
+equipment priorities. Each completed hour settles production, publishes supply
+connectivity and allocates to eligible custodians. Planner estimates and
+combat share the resulting equipment limits. The V21 envelope retains V20
+templates and earlier rules without converting historical sessions.
+
 ## Formation Designer V1
 
 [Templates](formation-template-architecture-v1.md) and [company prices](formation-designer-support.md)
