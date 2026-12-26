@@ -141,6 +141,25 @@ ech_mapgen -> ech_core
 - Use `Project Echelon` as the temporary application window title.
 - Keep the public title configurable or isolated so it can be changed later without renaming internal crates.
 
+## Gameplay and UI/UX design reference
+
+Hearts of Iron IV (HOI4) is Project Echelon's primary reference for grand-strategy accessibility, interaction design, interface organisation and established gameplay conventions.
+
+When implementing or redesigning a feature that has a comparable HOI4 mechanic:
+
+- Research and inspect the actual HOI4 feature, interface and player workflow before implementation.
+- Default to familiar HOI4 interaction patterns, shortcuts, navigation, panel placement, visual hierarchy and feedback unless the user explicitly requests a different approach.
+- Use HOI4's gameplay logic as a starting reference where compatible with Echelon's architecture and design objectives.
+- Prefer map-preserving side panels for national management and compact centred popups for detailed editors.
+- Prefer visual controls, recognisable symbols, meaningful progress bars and contextual tooltips over developer-oriented text lists.
+- Make primary features discoverable through visible buttons. Keyboard shortcuts must supplement, not replace, visible navigation.
+- Preserve Project Echelon's deeper Battalion-level simulation, command hierarchy, organic organisation, support companies, geographical mechanics and deterministic authoritative architecture.
+- Use original project-owned visual assets and code. Do not copy proprietary HOI4 textures, artwork, fonts, source code or other protected assets.
+- Document intentional deviations from the HOI4 reference and explain why they improve Echelon.
+- Include rendered before/after evidence, real interaction testing and guided gameplay scenarios for significant UI changes.
+
+A feature is not considered complete merely because its underlying simulation works. Its normal player workflow must also be discoverable, intuitive, visually coherent and usable without developer knowledge.
+
 ## Engineering rules
 
 - Keep authoritative game logic independent from Bevy ECS.
