@@ -68,6 +68,8 @@ mod ui_button;
 mod ui_clipping;
 mod ui_theme;
 mod units;
+#[cfg(test)]
+mod ux_measurements;
 
 use bevy::{
     DefaultPlugins,

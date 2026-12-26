@@ -1,0 +1,331 @@
+{
+  "peak_working_set_bytes": 20242432,
+  "workers_sha256": {
+    "timed": "aed908a7d86eb09849b41e1ed69143d9da961ea557ac1276fcfbf5484a0560f4",
+    "counted": "30cfd423d02f927a4cb7f1716d2d622dde79366ea461b9ae19637e83df3bfde4"
+  },
+  "cases": {
+    "small": {
+      "digest": "52e927c108566a2f28b00eb30a4c90c7b7ab52ff9bef61b609b86878ee3f8293",
+      "phases": {
+        "closed": {
+          "n": 500,
+          "total_ns": 43059900,
+          "p50_ns": 87700,
+          "p95_ns": 124800,
+          "p99_ns": 148700,
+          "max_ns": 196700,
+          "entities": 32,
+          "calls": 9711,
+          "bytes": 1873464,
+          "updates_per_second": 11611.7
+        },
+        "production_close": {
+          "n": 100,
+          "total_ns": 15088500,
+          "p50_ns": 146500,
+          "p95_ns": 202300,
+          "p99_ns": 266000,
+          "max_ns": 268600,
+          "entities": 256,
+          "calls": 2114,
+          "bytes": 439952,
+          "updates_per_second": 6627.6
+        },
+        "production_open": {
+          "n": 101,
+          "total_ns": 19065500,
+          "p50_ns": 178500,
+          "p95_ns": 252400,
+          "p99_ns": 317700,
+          "max_ns": 617200,
+          "entities": 256,
+          "calls": 10992,
+          "bytes": 980983,
+          "updates_per_second": 5297.5
+        },
+        "production_idle": {
+          "n": 500,
+          "total_ns": 43412800,
+          "p50_ns": 88700,
+          "p95_ns": 128800,
+          "p99_ns": 158500,
+          "max_ns": 224200,
+          "entities": 256,
+          "calls": 9193,
+          "bytes": 1809272,
+          "updates_per_second": 11517.3
+        },
+        "factory_edit": {
+          "n": 200,
+          "total_ns": 42309100,
+          "p50_ns": 208700,
+          "p95_ns": 271100,
+          "p99_ns": 314300,
+          "max_ns": 419600,
+          "entities": 512,
+          "calls": 19494,
+          "bytes": 1289232,
+          "updates_per_second": 4727.1
+        },
+        "library_close": {
+          "n": 100,
+          "total_ns": 15238300,
+          "p50_ns": 154800,
+          "p95_ns": 208700,
+          "p99_ns": 232100,
+          "max_ns": 233500,
+          "entities": 512,
+          "calls": 1852,
+          "bytes": 366168,
+          "updates_per_second": 6562.4
+        },
+        "library_open": {
+          "n": 101,
+          "total_ns": 18587400,
+          "p50_ns": 182100,
+          "p95_ns": 255600,
+          "p99_ns": 268700,
+          "max_ns": 504100,
+          "entities": 512,
+          "calls": 14694,
+          "bytes": 986042,
+          "updates_per_second": 5433.8
+        },
+        "library_idle": {
+          "n": 500,
+          "total_ns": 40330300,
+          "p50_ns": 89200,
+          "p95_ns": 123800,
+          "p99_ns": 140300,
+          "max_ns": 175700,
+          "entities": 512,
+          "calls": 9194,
+          "bytes": 1809776,
+          "updates_per_second": 12397.6
+        },
+        "library_page": {
+          "n": 200,
+          "total_ns": 47239300,
+          "p50_ns": 235300,
+          "p95_ns": 314700,
+          "p99_ns": 399500,
+          "max_ns": 497600,
+          "entities": 512,
+          "calls": 27079,
+          "bytes": 1284616,
+          "updates_per_second": 4233.8
+        },
+        "designer_back": {
+          "n": 100,
+          "total_ns": 35833400,
+          "p50_ns": 346800,
+          "p95_ns": 534300,
+          "p99_ns": 578700,
+          "max_ns": 651600,
+          "entities": 1024,
+          "calls": 13587,
+          "bytes": 887560,
+          "updates_per_second": 2790.7
+        },
+        "designer_open": {
+          "n": 101,
+          "total_ns": 40154700,
+          "p50_ns": 402500,
+          "p95_ns": 477600,
+          "p99_ns": 578600,
+          "max_ns": 799300,
+          "entities": 1024,
+          "calls": 34224,
+          "bytes": 2971585,
+          "updates_per_second": 2515.3
+        },
+        "designer_idle": {
+          "n": 500,
+          "total_ns": 47833000,
+          "p50_ns": 96900,
+          "p95_ns": 135100,
+          "p99_ns": 163700,
+          "max_ns": 297100,
+          "entities": 1024,
+          "calls": 9194,
+          "bytes": 1809776,
+          "updates_per_second": 10453.0
+        },
+        "designer_focus": {
+          "n": 200,
+          "total_ns": 114267200,
+          "p50_ns": 571500,
+          "p95_ns": 828800,
+          "p99_ns": 922100,
+          "max_ns": 981300,
+          "entities": 1024,
+          "calls": 75062,
+          "bytes": 3901868,
+          "updates_per_second": 1750.3
+        }
+      }
+    },
+    "large": {
+      "digest": "ff9f4d0b881952bc145d6ce93bbbf9214381820c77a803dcb89eac44a9d4c944",
+      "phases": {
+        "closed": {
+          "n": 500,
+          "total_ns": 44447300,
+          "p50_ns": 91100,
+          "p95_ns": 130800,
+          "p99_ns": 148700,
+          "max_ns": 239800,
+          "entities": 32,
+          "calls": 9712,
+          "bytes": 1873968,
+          "updates_per_second": 11249.3
+        },
+        "production_close": {
+          "n": 100,
+          "total_ns": 121925300,
+          "p50_ns": 1165700,
+          "p95_ns": 1764400,
+          "p99_ns": 2051900,
+          "max_ns": 2333800,
+          "entities": 2048,
+          "calls": 2291,
+          "bytes": 1984384,
+          "updates_per_second": 820.2
+        },
+        "production_open": {
+          "n": 101,
+          "total_ns": 129595000,
+          "p50_ns": 1210300,
+          "p95_ns": 1763300,
+          "p99_ns": 2074700,
+          "max_ns": 3594900,
+          "entities": 2048,
+          "calls": 135031,
+          "bytes": 10954815,
+          "updates_per_second": 779.4
+        },
+        "production_idle": {
+          "n": 500,
+          "total_ns": 49523600,
+          "p50_ns": 104000,
+          "p95_ns": 139300,
+          "p99_ns": 164300,
+          "max_ns": 302900,
+          "entities": 2048,
+          "calls": 9193,
+          "bytes": 1809272,
+          "updates_per_second": 10096.2
+        },
+        "factory_edit": {
+          "n": 200,
+          "total_ns": 409008200,
+          "p50_ns": 2075100,
+          "p95_ns": 2827900,
+          "p99_ns": 3187000,
+          "max_ns": 3470400,
+          "entities": 4096,
+          "calls": 262279,
+          "bytes": 6310416,
+          "updates_per_second": 489.0
+        },
+        "library_close": {
+          "n": 100,
+          "total_ns": 16089000,
+          "p50_ns": 161400,
+          "p95_ns": 219700,
+          "p99_ns": 248300,
+          "max_ns": 285800,
+          "entities": 4096,
+          "calls": 1848,
+          "bytes": 363600,
+          "updates_per_second": 6215.4
+        },
+        "library_open": {
+          "n": 101,
+          "total_ns": 19078500,
+          "p50_ns": 185400,
+          "p95_ns": 256400,
+          "p99_ns": 360000,
+          "max_ns": 367100,
+          "entities": 4096,
+          "calls": 14695,
+          "bytes": 986546,
+          "updates_per_second": 5293.9
+        },
+        "library_idle": {
+          "n": 500,
+          "total_ns": 46468500,
+          "p50_ns": 94000,
+          "p95_ns": 141300,
+          "p99_ns": 208900,
+          "max_ns": 250100,
+          "entities": 4096,
+          "calls": 9193,
+          "bytes": 1809272,
+          "updates_per_second": 10760.0
+        },
+        "library_page": {
+          "n": 200,
+          "total_ns": 55017400,
+          "p50_ns": 262700,
+          "p95_ns": 411700,
+          "p99_ns": 470000,
+          "max_ns": 609800,
+          "entities": 4096,
+          "calls": 27077,
+          "bytes": 1283608,
+          "updates_per_second": 3635.2
+        },
+        "designer_back": {
+          "n": 100,
+          "total_ns": 36746100,
+          "p50_ns": 366200,
+          "p95_ns": 500500,
+          "p99_ns": 575800,
+          "max_ns": 591300,
+          "entities": 4096,
+          "calls": 13539,
+          "bytes": 642056,
+          "updates_per_second": 2721.4
+        },
+        "designer_open": {
+          "n": 101,
+          "total_ns": 41609900,
+          "p50_ns": 397100,
+          "p95_ns": 576600,
+          "p99_ns": 685800,
+          "max_ns": 819300,
+          "entities": 4096,
+          "calls": 33741,
+          "bytes": 2162545,
+          "updates_per_second": 2427.3
+        },
+        "designer_idle": {
+          "n": 500,
+          "total_ns": 46685700,
+          "p50_ns": 95700,
+          "p95_ns": 130000,
+          "p99_ns": 155900,
+          "max_ns": 235500,
+          "entities": 4096,
+          "calls": 9193,
+          "bytes": 1809272,
+          "updates_per_second": 10709.9
+        },
+        "designer_focus": {
+          "n": 200,
+          "total_ns": 116895800,
+          "p50_ns": 599300,
+          "p95_ns": 788100,
+          "p99_ns": 844600,
+          "max_ns": 871700,
+          "entities": 4096,
+          "calls": 75055,
+          "bytes": 3892668,
+          "updates_per_second": 1710.9
+        }
+      }
+    }
+  }
+}

@@ -2833,8 +2833,29 @@ fn review_browser_probe(world: &mut World) {
     capture.frame += 1;
     if capture.frame == 1 {
         std::fs::create_dir_all(&capture.directory).expect("browser capture directory");
-        world.resource_mut::<ReviewBrowserProbe>().guided =
-            std::env::var_os("ECH_GUIDED_CAPTURE").is_some();
+        let guided = std::env::var_os("ECH_GUIDED_CAPTURE").is_some();
+        world.resource_mut::<ReviewBrowserProbe>().guided = guided;
+        if guided {
+            if let Some(width @ (1280 | 1920 | 2560)) = std::env::var("ECH_UX_WIDTH")
+                .ok()
+                .and_then(|s| s.parse::<u32>().ok())
+                && let Ok(mut window) = world
+                    .query_filtered::<&mut Window, With<bevy::window::PrimaryWindow>>()
+                    .single_mut(world)
+            {
+                window.resolution.set_scale_factor_override(Some(1.));
+                window.resolution.set(width as f32, (width * 9 / 16) as f32);
+            }
+            if let Some(scale) = std::env::var("ECH_UX_SCALE")
+                .ok()
+                .and_then(|v| v.parse::<f32>().ok())
+                .filter(|v| v.is_finite())
+            {
+                world
+                    .resource_mut::<crate::ui_theme::OperationalUiTheme>()
+                    .configured_scale = scale.clamp(0.5, 2.);
+            }
+        }
         return;
     }
     if capture.frame < 25 {

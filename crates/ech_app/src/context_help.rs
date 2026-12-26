@@ -5,7 +5,7 @@ use crate::{
     ui_theme::{OperationalUiTheme, UiButtonEnabled, UiInputCapture},
 };
 use bevy::{prelude::*, ui::FocusPolicy, window::PrimaryWindow};
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
 pub(crate) struct HelpPlugin;
 
@@ -31,6 +31,47 @@ pub(crate) enum Help {
 
 pub(crate) const fn tip(effect: &'static str, remedy: &'static str) -> Help {
     Help::Text { effect, remedy }
+}
+
+/// Optional contextual copy prepared when a retained control is bound. For
+/// example, an allocation slot can explain its exact target and idle capacity.
+/// The tooltip never asks the simulation for these values on hover.
+#[derive(Component, Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ControlHint(Arc<(String, String)>);
+
+impl ControlHint {
+    pub(crate) fn new(effect: impl Into<String>, remedy: impl Into<String>) -> Self {
+        Self(Arc::new((effect.into(), remedy.into())))
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum CopySource {
+    Fixed(&'static str, &'static str),
+    Bound(ControlHint),
+}
+
+impl CopySource {
+    fn resolve(target: &EntityRef) -> Option<Self> {
+        // Always-enabled slots may supply only a precise, bound effect. If a
+        // slot becomes disabled, prefer its action's remedy to an empty tip.
+        if let Some(hint) = target.get::<ControlHint>()
+            && (!hint.0.1.is_empty() || target.get::<UiButtonEnabled>().is_none_or(|e| e.0))
+        {
+            return Some(Self::Bound(hint.clone()));
+        }
+        match describe(target)? {
+            Help::Text { effect, remedy } => Some(Self::Fixed(effect, remedy)),
+            Help::Dedicated => None,
+        }
+    }
+
+    fn lines(&self) -> (&str, &str) {
+        match self {
+            Self::Fixed(effect, remedy) => (effect, remedy),
+            Self::Bound(hint) => (&hint.0.0, &hint.0.1),
+        }
+    }
 }
 
 fn describe(target: &EntityRef) -> Option<Help> {
@@ -344,13 +385,26 @@ fn watch(changed: HoverChanges, mut hover: ResMut<Hover>) {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 struct Message {
     owner: Option<Entity>,
     battalion: Option<crate::military::BattalionHint>,
-    text: &'static str,
-    blocked: Option<&'static str>,
+    source: CopySource,
+    disabled: bool,
     keyboard: bool,
+}
+
+impl Message {
+    fn content(&self) -> String {
+        let (effect, remedy) = self.source.lines();
+        if self.disabled {
+            format!("{effect}\nUnavailable · {remedy}")
+        } else if let Some(hint) = self.battalion {
+            format!("{}\n{effect}", hint.text())
+        } else {
+            effect.to_owned()
+        }
+    }
 }
 
 #[derive(Default)]
@@ -375,6 +429,8 @@ fn placement(anchor: Rect, size: Vec2, viewport: Vec2) -> Vec2 {
 }
 
 fn message(world: &World, scale: f32) -> Option<(Rect, Message)> {
+    let industry = crate::industry::is_open(world);
+    let designer = crate::designer::is_open(world);
     let focus = world.resource::<UiInputCapture>().focused_button();
     if let Some(id) = focus.or(world.resource::<Hover>().0) {
         let target = world.get_entity(id).ok()?;
@@ -386,8 +442,38 @@ fn message(world: &World, scale: f32) -> Option<(Rect, Message)> {
         {
             return None;
         }
-        let Help::Text { effect, remedy } = describe(&target)? else {
-            return None;
+        let source = if target.contains::<crate::session::guided::Control>() {
+            CopySource::resolve(&target)?
+        } else if designer {
+            let action = target.get::<crate::designer::Action>()?;
+            (*action != crate::designer::Action::Open).then_some(())?;
+            CopySource::resolve(&target)?
+        } else if industry && !target.contains::<crate::industry::ModalControl>() {
+            if target.contains::<crate::clock::ClockButtonAction>() {
+                CopySource::Fixed(
+                    "Production has paused the clock.",
+                    "Close Production to restore the previous pause and speed settings.",
+                )
+            } else if target.contains::<crate::designer::Action>() {
+                CopySource::Fixed(
+                    "Open the formation template library (F2).",
+                    "Close Production first.",
+                )
+            } else {
+                match target.get::<crate::industry::Action>()? {
+                    crate::industry::Action::Open => CopySource::Fixed(
+                        "Close Production (P or Esc) and restore the previous clock setting.",
+                        "Return to your production lines first.",
+                    ),
+                    crate::industry::Action::Inspect => CopySource::Fixed(
+                        "Inspect equipment for the selected unit or command.",
+                        "Close Production first, or choose Stockpiles for national balances.",
+                    ),
+                    _ => return None,
+                }
+            }
+        } else {
+            CopySource::resolve(&target)?
         };
         let centre = target.get::<UiGlobalTransform>()?.affine().translation / scale;
         let disabled = target.get::<UiButtonEnabled>().is_some_and(|e| !e.0);
@@ -401,11 +487,14 @@ fn message(world: &World, scale: f32) -> Option<(Rect, Message)> {
                         .and_then(|sim| crate::military::BattalionHint::read(sim, *id)),
                     _ => None,
                 },
-                text: effect,
-                blocked: disabled.then_some(remedy),
+                source,
+                disabled,
                 keyboard: focus.is_some(),
             },
         ));
+    }
+    if industry || designer {
+        return None;
     }
     let (rect, text) = world
         .get_resource::<crate::command_tray::CommandTray>()
@@ -420,8 +509,8 @@ fn message(world: &World, scale: f32) -> Option<(Rect, Message)> {
         Message {
             owner: None,
             battalion: None,
-            text,
-            blocked: None,
+            source: CopySource::Fixed(text, ""),
+            disabled: false,
             keyboard: false,
         },
     ))
@@ -466,9 +555,9 @@ fn display(world: &mut World, mut state: Local<DisplayState>, mut window: Local<
             .just_pressed(KeyCode::Escape))
     .then(|| message(world, window.scale_factor() * ui))
     .flatten();
-    let next = target.map(|(_, m)| m);
-    if state.current != next {
-        state.current = next;
+    let next = target.as_ref().map(|(_, m)| m);
+    if state.current.as_ref() != next {
+        state.current = next.cloned();
         state.elapsed = Duration::ZERO;
         hide(world, &mut state);
     }
@@ -479,7 +568,7 @@ fn display(world: &mut World, mut state: Local<DisplayState>, mut window: Local<
         return;
     }
     let bg = theme.tooltip_background;
-    let ink = if info.blocked.is_some() {
+    let ink = if info.disabled {
         theme.warning
     } else {
         theme.text
@@ -516,13 +605,7 @@ fn display(world: &mut World, mut state: Local<DisplayState>, mut window: Local<
         id
     };
     if !state.visible {
-        let content = match info.blocked {
-            Some(remedy) => format!("{}\nUnavailable · {remedy}", info.text),
-            None => info.battalion.map_or_else(
-                || info.text.to_owned(),
-                |hint| format!("{}\n{}", hint.text(), info.text),
-            ),
-        };
+        let content = info.content();
         world.get_mut::<Text>(label).unwrap().0 = content;
         world.get_mut::<TextColor>(label).unwrap().0 = ink;
         *world.get_mut::<Visibility>(label).unwrap() = Visibility::Visible;
@@ -562,18 +645,19 @@ fn audit(
         {
             continue;
         }
-        let Some(help) = describe(&entity) else {
+        if let Some(source) = CopySource::resolve(&entity) {
+            let (effect, remedy) = source.lines();
+            assert!(
+                !effect.is_empty()
+                    && (!remedy.is_empty() || entity.get::<UiButtonEnabled>().is_some_and(|e| e.0)),
+                "empty button help {:?}",
+                entity.id()
+            );
+        } else if describe(&entity) != Some(Help::Dedicated) {
             panic!(
                 "Unregistered button {:?} {:?}",
                 entity.id(),
                 entity.get::<Name>()
-            );
-        };
-        if let Help::Text { effect, remedy } = help {
-            assert!(
-                !effect.is_empty() && !remedy.is_empty(),
-                "empty button help {:?}",
-                entity.id()
             );
         }
         if seen.insert(entity.id()) && seen.len().is_power_of_two() {
@@ -588,6 +672,40 @@ fn audit(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recycled_control_hint_follows_quantity_and_disabled_state_without_stale_copy() {
+        let mut world = World::new();
+        world.init_resource::<UiInputCapture>();
+        let id = world
+            .spawn((
+                UiButton,
+                UiInteraction::Hovered,
+                InheritedVisibility::VISIBLE,
+                ComputedNode {
+                    size: Vec2::splat(32.),
+                    ..default()
+                },
+                UiGlobalTransform::from_xy(110., 100.),
+                crate::industry::Action::Supply(true),
+                UiButtonEnabled(false),
+                ControlHint::new("Assign three factories.", "Release two factories first."),
+            ))
+            .id();
+        world.insert_resource(Hover(Some(id)));
+        let (_, disabled) = message(&world, 1.).unwrap();
+        assert_eq!(
+            disabled.content(),
+            "Assign three factories.\nUnavailable · Release two factories first."
+        );
+        world.entity_mut(id).insert((
+            UiButtonEnabled(true),
+            ControlHint::new("Assign one factory.", "Release one factory first."),
+        ));
+        let (_, ready) = message(&world, 1.).unwrap();
+        assert_eq!(ready.content(), "Assign one factory.");
+        assert_ne!(disabled, ready);
+    }
 
     #[test]
     fn help_stays_inside_viewport_at_all_edges() {

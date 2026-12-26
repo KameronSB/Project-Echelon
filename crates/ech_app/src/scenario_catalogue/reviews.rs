@@ -66,6 +66,7 @@ impl Review {
     pub fn human(self) -> FactionId {
         match self.opening {
             Opening::Observe(side) | Opening::Adaptive(side) => side,
+            Opening::Industry(_) if self.key == "ux-country-b" => FactionId::SideB,
             _ => FactionId::SideA,
         }
     }
@@ -96,6 +97,66 @@ use FrontageDemo::{
 use Opening::{Adaptive, Counterattack, Manual, Observe};
 
 pub(crate) const REVIEWS: &[Review] = &[
+    Review::industry(
+        "ux-production",
+        "Open Production from the top bar",
+        ech_sim::EquipmentReview::Line,
+    ),
+    Review::industry(
+        "ux-factories",
+        "Visually allocate factories",
+        ech_sim::EquipmentReview::Factories,
+    ),
+    Review::industry(
+        "ux-switch",
+        "Switch equipment",
+        ech_sim::EquipmentReview::Switch,
+    ),
+    Review::industry(
+        "ux-shortage",
+        "Inspect shortages",
+        ech_sim::EquipmentReview::Steel,
+    ),
+    Review::industry(
+        "ux-library",
+        "Open the template library without F2",
+        ech_sim::EquipmentReview::Line,
+    ),
+    Review::industry(
+        "ux-infantry",
+        "Create an infantry Division",
+        ech_sim::EquipmentReview::Line,
+    ),
+    Review::industry(
+        "ux-guns",
+        "Create a 25-Battalion artillery Division",
+        ech_sim::EquipmentReview::Line,
+    ),
+    Review::industry(
+        "ux-support",
+        "Configure support companies",
+        ech_sim::EquipmentReview::Line,
+    ),
+    Review::industry(
+        "ux-brigade",
+        "Expand a Brigade hierarchy",
+        ech_sim::EquipmentReview::Line,
+    ),
+    Review::industry(
+        "ux-reload",
+        "Save, duplicate and reload",
+        ech_sim::EquipmentReview::Line,
+    ),
+    Review::industry(
+        "ux-orders",
+        "Return to the map and issue orders",
+        ech_sim::EquipmentReview::Line,
+    ),
+    Review::industry(
+        "ux-country-b",
+        "Run production for Country B",
+        ech_sim::EquipmentReview::Line,
+    ),
     Review::industry(
         "industry-line",
         "Create production line",
@@ -633,6 +694,7 @@ pub(crate) const REVIEWS: &[Review] = &[
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Category {
     Essential,
+    ProductionUx,
     Industry,
     Designer,
     Support,
@@ -651,8 +713,9 @@ pub(crate) enum Category {
 }
 
 impl Category {
-    pub(crate) const ALL: [Self; 16] = [
+    pub(crate) const ALL: [Self; 17] = [
         Self::Essential,
+        Self::ProductionUx,
         Self::Industry,
         Self::Designer,
         Self::Support,
@@ -673,6 +736,7 @@ impl Category {
     pub(crate) const fn label(self) -> &'static str {
         match self {
             Self::Essential => "Essential tests",
+            Self::ProductionUx => "Production and Formation UX V1.1",
             Self::Industry => "Equipment and Production V1",
             Self::Designer => "Formation Designer V1",
             Self::Support => "Combat Support V2",
@@ -706,6 +770,102 @@ impl Review {
     pub(crate) fn guide(self) -> Guide {
         use Category::*;
         let (category, milestone, start, controls, expected, minutes) = match self.key {
+            "ux-production" => (
+                ProductionUx,
+                ProductionUx.label(),
+                "Four factories make supplies.",
+                "Click Production, then create an infantry equipment line.",
+                "The line starts with zero factories.",
+                2,
+            ),
+            "ux-factories" => (
+                ProductionUx,
+                ProductionUx.label(),
+                "One idle line waits for factories.",
+                "Click the third supply icon and first infantry icon. Run two hours.",
+                "One factory produces kits while three keep making supplies.",
+                2,
+            ),
+            "ux-switch" => (
+                ProductionUx,
+                ProductionUx.label(),
+                "The infantry line is about to complete a kit.",
+                "Run two hours, view Switch and choose Light artillery.",
+                "The factory stays assigned and completed kits stay in stock.",
+                2,
+            ),
+            "ux-shortage" => (
+                ProductionUx,
+                ProductionUx.label(),
+                "Two artillery factories need steel.",
+                "Run one hour and inspect Production.",
+                "Both factories report a steel shortage and no output.",
+                2,
+            ),
+            "ux-library" => (
+                ProductionUx,
+                ProductionUx.label(),
+                "Your country has an empty library.",
+                "Click Templates on the strategic strip.",
+                "Regiment, Brigade and Division are available.",
+                2,
+            ),
+            "ux-infantry" => (
+                ProductionUx,
+                ProductionUx.label(),
+                "A blank library is ready.",
+                "Add a Regiment under a Division, add three Infantry Battalions and save.",
+                "The quote covers three Battalions and both headquarters.",
+                2,
+            ),
+            "ux-guns" => (
+                ProductionUx,
+                ProductionUx.label(),
+                "Plan a large specialist formation.",
+                "Add five light artillery Battalions in one Regiment, repeat it four times, then save.",
+                "Five full columns require 300 guns.",
+                2,
+            ),
+            "ux-support" => (
+                ProductionUx,
+                ProductionUx.label(),
+                "Build a Regiment with three Infantry Battalions.",
+                "Add an anti-tank company, distribute its equipment and save.",
+                "One 120-person company serves the three Battalions.",
+                2,
+            ),
+            "ux-brigade" => (
+                ProductionUx,
+                ProductionUx.label(),
+                "Start with a Division headquarters.",
+                "Add and expand a Brigade, then create a motorised Regiment inside it.",
+                "Three headquarters belong to a single design.",
+                2,
+            ),
+            "ux-reload" => (
+                ProductionUx,
+                ProductionUx.label(),
+                "The template library is empty.",
+                "Create and duplicate a Regiment, then save and reload the game.",
+                "Both designs survive with matching costs.",
+                2,
+            ),
+            "ux-orders" => (
+                ProductionUx,
+                ProductionUx.label(),
+                "F110 is selected and the clock is paused.",
+                "Open and close Production. Right-click the marked destination.",
+                "The selected Division receives a movement order.",
+                2,
+            ),
+            "ux-country-b" => (
+                ProductionUx,
+                ProductionUx.label(),
+                "Country B has four supply factories.",
+                "Create an infantry line, release one supply factory and assign it.",
+                "B has three supply factories and one infantry factory. A stays unchanged.",
+                2,
+            ),
             "industry-line" => (
                 Industry,
                 Industry.label(),
@@ -1991,6 +2151,7 @@ mod tests {
                         && !review.key.starts_with("fire-")
                         && !review.key.starts_with("design-")
                         && !review.key.starts_with("industry-")
+                        && !review.key.starts_with("ux-")
                         && !review.key.starts_with("support-")
                 })
                 .copied()

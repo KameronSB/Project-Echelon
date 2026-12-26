@@ -1,5 +1,7 @@
 # Project Echelon · Equipment and Production V1
 
+For the dock and factory icons see the [five-minute V1.1 guide](production-formation-ux-v1-1.md). The images below show the V1 layout.
+
 ## First production order
 
 Start a fresh **Northern Italy — Free Play** session. Press **P** or click **Production**. The country begins with four military factories making supply, 96 steel and no spare equipment. Click **Release 1** beside supply, choose **+ New line**, pick **Infantry equipment**, then click **+** on that line. Close the panel with **P** or **Esc** and resume time. In two game hours the first kit is complete.
@@ -22,7 +24,7 @@ Open **Production → + New line → Infantry equipment**. The line starts with 
 
 ### 2. Allocate factories
 
-Open **Production**. Click **Release 1** beside supply, then **+** on the existing infantry line. Check the three remaining supply factories and one equipment factory. Close, resume for two hours, then open **Production → Stockpiles**. The first kit cost 50 work points. Two shifts earned 25 and 26, leaving one point on the line.
+Open **Production**. Click the **third factory** beside supply, then the **first factory** on the existing infantry line. Check the three remaining supply factories and one equipment factory. Close, resume for two hours, then open **Production → Stockpiles**. The first kit cost 50 work points. Two shifts earned 25 and 26, leaving one point on the line.
 
 ![Assigning the released factory to the infantry line](evidence/equipment-production-v1/factories.png)
 

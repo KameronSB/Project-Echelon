@@ -378,7 +378,7 @@ pub(crate) fn saved(world: &mut World, name: &str, tick: u64) {
     if state.clock().elapsed().value() == tick
         && (if world.resource::<Guide>().key == "industry-reload" {
             industry::reload_ready(state)
-        } else if world.resource::<Guide>().key == "design-reload" {
+        } else if workflow(world.resource::<Guide>().key) == "design-reload" {
             design::reload_ready(state)
         } else if specialist_reload(state) {
             support::first_duty(state)
@@ -453,7 +453,7 @@ pub(super) fn persistence_input(
     use crate::save_load as files;
     let name = if world.resource::<Guide>().key == "industry-reload" {
         "Equipment continuation"
-    } else if world.resource::<Guide>().key == "design-reload" {
+    } else if workflow(world.resource::<Guide>().key) == "design-reload" {
         "Formation library"
     } else if specialist_reload(world.resource::<SimulationResource>().state()) {
         "Specialist continuation"

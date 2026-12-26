@@ -3,13 +3,21 @@ use bevy::ecs::system::RunSystemOnce;
 
 #[test]
 fn strip_and_tooltips_stay_inside_the_view_at_supported_scales() {
-    for (w, h) in [(1920., 1080.), (1280., 720.), (1024., 720.), (800., 600.)] {
-        for scale in [1., 1.5, 2.] {
+    for (w, h) in [
+        (2560., 1440.),
+        (1920., 1080.),
+        (1280., 720.),
+        (1024., 720.),
+        (800., 600.),
+    ] {
+        for scale in [1., 1.25, 1.5, 1.75, 2.] {
             let size = Vec2::new(w, h) / scale;
             let mut strip = StripGeometry::default();
             strip.resize(size.x);
             let screen = Rect::from_corners(Vec2::ZERO, size);
+            let clock = Rect::new((size.x - 388.).max(96.), 4., size.x - 8., 64.);
             for (index, (_, rect)) in strip.slots.iter().enumerate() {
+                assert!(rect.intersect(clock).is_empty());
                 assert!(screen.contains(rect.min) && screen.contains(rect.max));
                 assert!(
                     strip.slots[..index]
@@ -22,6 +30,107 @@ fn strip_and_tooltips_stay_inside_the_view_at_supported_scales() {
             }
         }
     }
+}
+
+#[test]
+fn templates_and_production_remain_neighbours_across_density_changes() {
+    let mut strip = StripGeometry::default();
+    for width in 640..=2560 {
+        strip.resize(width as f32);
+        let templates = strip.rect(TopControl::Designer).unwrap();
+        let production = strip
+            .rect(TopControl::Strategic(StrategicControl::Resource(
+                ResourceKind::Military,
+            )))
+            .unwrap();
+        assert_eq!(templates.min.y, production.min.y);
+        assert_eq!(templates.min.x, production.max.x + 3.);
+        assert_eq!(templates.height(), production.height());
+        assert!(templates.height() >= 46. && templates.width() >= 76.);
+        let clock = Rect::new(width as f32 - 388., 4., width as f32 - 8., 64.);
+        for (index, (_, rect)) in strip.slots.iter().enumerate() {
+            assert!(rect.intersect(clock).is_empty(), "clock at {width}");
+            assert!(
+                strip.slots[..index]
+                    .iter()
+                    .all(|(_, other)| rect.intersect(*other).is_empty()),
+                "strip at {width}"
+            );
+        }
+    }
+}
+
+#[test]
+fn production_keeps_its_own_toggle_and_excludes_other_map_actions_from_tab() {
+    use crate::industry::{self, Action};
+    let mut world = World::new();
+    let mut state = ech_sim::build_national_resources_demo(
+        ech_core::generate_synthetic_map(ech_core::SyntheticMapConfig::demonstration()).unwrap(),
+    )
+    .unwrap();
+    state
+        .enable_equipment(&ech_sim::EquipmentSetup::default())
+        .unwrap();
+    let simulation = SimulationResource::for_player(state.clone(), ech_sim::FactionId::SideA);
+    let owner = simulation.strategic_country().unwrap();
+    let mut resources = NationalToolbar::default();
+    resources.refresh(&simulation);
+    world.insert_resource(resources);
+    world.insert_resource(simulation);
+    world.init_resource::<HudLayout>();
+    world.init_resource::<OperationalUiTheme>();
+    world.init_resource::<UiInputCapture>();
+    world.init_resource::<ButtonInput<MouseButton>>();
+    world.init_resource::<ButtonInput<KeyCode>>();
+    world.init_resource::<industry::Industry>();
+    let mut make = |role, y| {
+        world
+            .spawn((
+                Button,
+                role,
+                UiButtonEnabled(true),
+                BackgroundColor::default(),
+                ComputedNode {
+                    size: Vec2::new(100., 30.),
+                    ..default()
+                },
+                UiGlobalTransform::from_xy(100., y),
+                InheritedVisibility::VISIBLE,
+            ))
+            .id()
+    };
+    let map = make(TopControl::View, 10.);
+    let templates = make(TopControl::Designer, 40.);
+    let production = make(
+        TopControl::Strategic(StrategicControl::Resource(ResourceKind::Military)),
+        70.,
+    );
+    world
+        .entity_mut(templates)
+        .insert(crate::designer::Action::Open);
+    world.entity_mut(production).insert(Action::Open);
+    industry::open_stockpiles(&mut world, owner);
+    world.run_system_once(workspace_buttons).unwrap();
+    assert!(!world.get::<UiButtonEnabled>(templates).unwrap().0);
+    assert!(world.get::<UiButtonEnabled>(production).unwrap().0);
+    world
+        .resource_mut::<ButtonInput<KeyCode>>()
+        .press(KeyCode::Tab);
+    world
+        .run_system_once(crate::ui_theme::route_ui_input)
+        .unwrap();
+    assert_eq!(
+        world.resource::<UiInputCapture>().focused_button(),
+        Some(production)
+    );
+    assert_eq!(world.get::<Interaction>(map), Some(&Interaction::None));
+    industry::reset(&mut world);
+    world.run_system_once(workspace_buttons).unwrap();
+    assert_eq!(
+        crate::designer::button(&mut world, crate::designer::Action::Open),
+        Some(templates)
+    );
+    assert_eq!(world.resource::<SimulationResource>().state(), &state);
 }
 
 #[test]

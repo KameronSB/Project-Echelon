@@ -144,6 +144,10 @@ pub(super) fn update(
     mut label: Query<&mut Text, With<TooltipText>>,
     session: Option<Res<crate::session::Session>>,
     saves: Option<Res<crate::save_load::SaveLoad>>,
+    workspaces: (
+        Option<Res<crate::industry::Industry>>,
+        Option<Res<crate::designer::Designer>>,
+    ),
 ) {
     let Ok((mut node, mut visibility, over_tip, computed, mut position)) = root.single_mut() else {
         return;
@@ -156,8 +160,13 @@ pub(super) fn update(
         *state = TooltipState { owner, ..default() };
         text.0.clear();
     }
-    let active =
-        crate::session::playing(session, saves) && hud.visible(HudPanel::Strip) && !hud.menu_open;
+    // Workspace controls supply their own contextual help. Retire any prior
+    // strategic popover immediately so it cannot intercept a panel gesture.
+    let active = crate::session::playing(session, saves)
+        && hud.visible(HudPanel::Strip)
+        && !hud.menu_open
+        && crate::industry::inactive(workspaces.0)
+        && crate::designer::inactive(workspaces.1);
     let pointer = buttons
         .iter()
         .find(|(_, _, i, e)| **i != Interaction::None && e.0);

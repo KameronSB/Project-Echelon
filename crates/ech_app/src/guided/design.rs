@@ -38,8 +38,8 @@ const fn edit(action: Action, count: usize, title: &'static str, body: &'static 
 const OPEN: Step = edit(
     Action::Open,
     0,
-    "Open Designer",
-    "Choose Designer on the top strip or press F2. This library belongs to your country in this game.",
+    "Open Templates",
+    "Choose Templates on the top strip or press F2. This library belongs to your country in this game.",
 );
 const DIV: Step = edit(
     Action::New(FormationKind::Division),
@@ -103,6 +103,50 @@ pub(super) fn lesson(key: &str) -> &'static [Step] {
     use Goal::{Design, Fire, Select as Pick};
     use Stage::*;
     match key {
+        "ux-library" => {
+            const {
+                &[edit(
+                    Open,
+                    0,
+                    "Find Templates",
+                    "Click Templates on the strategic strip. If the library is already open, close it first.",
+                )]
+            }
+        }
+        "ux-infantry" => const { &[OPEN, DIV, GROUP, ONE, TWO, THREE, SAVE] },
+        "ux-brigade" => {
+            const {
+                &[
+                    OPEN,
+                    DIV,
+                    edit(
+                        Group(Brigade),
+                        2,
+                        "Add a Brigade",
+                        "Choose Brigade under the Division.",
+                    ),
+                    edit(
+                        Expand(ech_sim::TemplateSlotId(2)),
+                        0,
+                        "Open the Brigade",
+                        "Click the expansion control on the Brigade column.",
+                    ),
+                    edit(
+                        Group(Regiment),
+                        3,
+                        "Nest a Regiment",
+                        "Choose Regiment inside the expanded Brigade.",
+                    ),
+                    edit(
+                        Add(MotorisedInfantry),
+                        1,
+                        "Equip the Regiment",
+                        "Add Motorised infantry and check the cost of three headquarters.",
+                    ),
+                    SAVE,
+                ]
+            }
+        }
         "design-regiment" => {
             const {
                 &[
@@ -393,11 +437,16 @@ pub(super) fn reload_ready(state: &GameState) -> bool {
 
 /// Show only figures read at the successful observation boundary.
 pub(super) fn result(world: &World, guide: &Guide) -> Option<String> {
-    if !guide.key.starts_with("design-") {
+    if !workflow(guide.key).starts_with("design-")
+        && !matches!(guide.key, "ux-infantry" | "ux-library" | "ux-brigade")
+    {
         return None;
     }
     let state = world.resource::<SimulationResource>().state();
-    match guide.key {
+    match workflow(guide.key) {
+        "ux-library" => Some(
+            "Choose a Regiment, Brigade or Division. You can also use F2 to return here.".into(),
+        ),
         "design-fire" => {
             let report = state.fire_support_report(guide.fire.battle?)?;
             let gun = state.artillery_status(GUN)?;
@@ -418,7 +467,7 @@ pub(super) fn result(world: &World, guide: &Guide) -> Option<String> {
             let item = state.templates().get(designer::selected(world)?)?;
             let quote = &item.summary;
             let people = quote.personnel.total();
-            Some(match guide.key {
+            Some(match workflow(guide.key) {
                 "design-guns" => format!(
                     "Saved {} Battalions with {} guns and {} personnel. Review supply and command warnings.",
                     quote.battalions, quote.artillery_guns, people
@@ -489,13 +538,14 @@ impl Stage {
                     && state.templates().get(key).is_some_and(|v|{
                         let q=&v.summary;
                         let groups=&v.draft.groups;
-                        match guide.key {
+                        match workflow(guide.key) {
                             "design-guns"=>q.battalions==25 && q.artillery_guns==300 && groups.len()==6,
                             "design-allocation"=>q.battalions==3 && q.companies==1 && q.organic_anti_tank==2 && q.company_personnel.total()==120,
                             "design-compare" if key==UPDATED=>q.battalions==3 && q.companies==1 && q.company_personnel.total()==128,
-                            "design-brigade"=>matches!(groups.as_slice(),[division,brigade,regiment] if division.kind==FormationKind::Division && brigade.kind==FormationKind::Brigade && regiment.parent==Some(brigade.id)),
+                            "design-brigade"|"ux-brigade"=>matches!(groups.as_slice(),[division,brigade,regiment] if division.kind==FormationKind::Division && brigade.kind==FormationKind::Brigade && regiment.parent==Some(brigade.id)),
                             "design-division"=>q.battalions==3 && groups.first().is_some_and(|g|g.battalions.iter().any(|b|b.kind==BattalionType::LightArtillery)),
                             "design-reload"=>q.battalions==1,
+                            "ux-infantry"=>matches!(groups.as_slice(),[div,reg] if div.kind==FormationKind::Division && reg.kind==FormationKind::Regiment && reg.parent==Some(div.id) && reg.battalions.len()==3 && reg.battalions.iter().all(|b|b.kind==BattalionType::Infantry)),
                             _=>q.battalions==3 && q.companies==0 && groups.iter().flat_map(|g|&g.battalions).all(|b|b.kind==BattalionType::Infantry),
                         }
                     })
@@ -530,6 +580,7 @@ impl Stage {
                     Group(kind) => {
                         draft.groups.len() == count && group.kind == kind && group.parent.is_some()
                     }
+                    Expand(id) => designer::expanded(world,id),
                     Root => group.parent.is_none(),
                     RepeatGroup => {
                         draft.groups.len() == count

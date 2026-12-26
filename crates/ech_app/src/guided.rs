@@ -78,9 +78,23 @@ struct Step(Goal, &'static str, &'static str);
 
 /// Add an opening key and declarative steps here. Targets are tied to the
 /// existing review roster and terrain, never screen coordinates.
+fn workflow(key: &str) -> &str {
+    match key {
+        "ux-support" => "design-allocation",
+        "ux-guns" => "design-guns",
+        "ux-reload" => "design-reload",
+        "ux-shortage" => "industry-steel",
+        "ux-switch" => "industry-switch",
+        _ => key,
+    }
+}
+
 fn lesson(key: &str) -> &'static [Step] {
     use Goal::*;
+    let key = workflow(key);
     match key {
+        "ux-production" | "ux-factories" | "ux-orders" | "ux-country-b" => industry::lesson(key),
+        "ux-library" | "ux-infantry" | "ux-brigade" => design::lesson(key),
         "march-direct" => &[
             Step(
                 Select(HQ),
@@ -260,6 +274,7 @@ pub(crate) struct Guide {
     steps: &'static [Step],
     index: usize,
     observed: Vec<bool>,
+    activated: bool,
     paused: bool,
     shown: Option<(usize, bool)>,
     box_revision: u64,
@@ -331,6 +346,21 @@ impl Guide {
                         && world
                             .get_resource::<ButtonInput<MouseButton>>()
                             .is_some_and(|mouse| mouse.just_released(MouseButton::Left))
+                }
+                Goal::Design(design::Stage::Edit(crate::designer::Action::Open, _))
+                    if self.key == "ux-library" =>
+                {
+                    self.activated
+                }
+                Goal::Industry(industry::Stage::Open)
+                    if matches!(self.key, "ux-production" | "ux-country-b") =>
+                {
+                    self.activated
+                }
+                Goal::Industry(industry::Stage::Release | industry::Stage::Assign)
+                    if self.key.starts_with("ux-") =>
+                {
+                    self.activated
                 }
                 Goal::Parent => world
                     .query::<(&ToolbarAction, &Interaction)>()
@@ -537,7 +567,50 @@ fn broad_progress(state: &GameState, check_occupancy: bool) -> bool {
                 .any(|&cell| cell != BROAD && held(cell))
 }
 
+// Capture the actual enabled action before the accepted command can disable
+// that very slot in Update. The authoritative after-state is checked in Last.
+fn activation(
+    mut guide: ResMut<Guide>,
+    industry: Query<
+        (&crate::industry::Action, &Interaction, &UiButtonEnabled),
+        Changed<Interaction>,
+    >,
+    designs: Query<
+        (&crate::designer::Action, &Interaction, &UiButtonEnabled),
+        Changed<Interaction>,
+    >,
+) {
+    use crate::industry::Action as A;
+    use industry::Stage as S;
+    if !guide.key.starts_with("ux-") {
+        return;
+    }
+    guide.activated = match guide.current() {
+        Some(Goal::Design(design::Stage::Edit(crate::designer::Action::Open, _))) => {
+            designs.iter().any(|(a, i, e)| {
+                *a == crate::designer::Action::Open && e.0 && *i == Interaction::Pressed
+            })
+        }
+        Some(Goal::Industry(stage)) => industry.iter().any(|(a, i, e)| {
+            e.0 && *i == Interaction::Pressed
+                && matches!(
+                    (stage, *a),
+                    (S::Open, A::Open)
+                        | (S::Release, A::Allocate(None, 3))
+                        | (S::Assign, A::Allocate(Some(_), 1))
+                )
+        }),
+        _ => false,
+    };
+}
+
 pub(super) fn install(app: &mut App) {
+    app.add_systems(
+        PreUpdate,
+        activation
+            .after(crate::ui_theme::route_ui_input)
+            .run_if(resource_exists::<Guide>),
+    );
     app.add_systems(
         Last,
         update
@@ -648,6 +721,7 @@ pub(super) fn start(world: &mut World, review: Review) {
         steps,
         index: 0,
         observed: vec![false; steps.len()],
+        activated: false,
         paused: false,
         shown: None,
         owner: world.resource::<FormationSelection>().selected(),
@@ -667,6 +741,14 @@ pub(super) fn start(world: &mut World, review: Review) {
         pause_label,
         marker,
     });
+}
+
+fn lesson_side(key: &str) -> FactionId {
+    if key == "ux-country-b" {
+        FactionId::SideB
+    } else {
+        FactionId::SideA
+    }
 }
 
 fn update(world: &mut World) {
@@ -691,7 +773,7 @@ fn update(world: &mut World) {
     let guide = world.resource::<Guide>();
     let (root, marker) = (guide.root, guide.marker);
     if visible && action == Some(Control::Exit)
-        || world.resource::<SimulationResource>().player_faction() != Some(FactionId::SideA)
+        || world.resource::<SimulationResource>().player_faction() != Some(lesson_side(guide.key))
     {
         world.despawn(root);
         world.despawn(marker);
@@ -791,7 +873,7 @@ fn refresh(world: &mut World, guide: &mut Guide, action: Option<Control>) {
         && let Some(panel) = world.get::<ComputedNode>(guide.root)
     {
         let size = panel.size() * panel.inverse_scale_factor();
-        let position = if crate::designer::is_open(world) || crate::industry::is_open(world) {
+        let position = if crate::designer::is_open(world) {
             (px(8.), px(8.))
         } else {
             guide_position(strip, size, rect)
@@ -1240,7 +1322,8 @@ pub(super) fn smoke(world: &mut World, step: u8, directory: &std::path::Path) ->
     use super::{Action, ReviewBrowserProbe, review_probe_click};
     use crate::clock::SpeedLevel;
     let key = std::env::var("ECH_GUIDED_LESSON").unwrap_or_else(|_| "v12-defended".into());
-    if (key.starts_with("redeploy-")
+    if (key.starts_with("ux-")
+        || key.starts_with("redeploy-")
         || key.starts_with("roles-")
         || key.starts_with("fire-")
         || key.starts_with("design-")
@@ -1255,7 +1338,8 @@ pub(super) fn smoke(world: &mut World, step: u8, directory: &std::path::Path) ->
         "v12-loan" => (SECOND, Cell::new(-5, -1)),
         "v12-defended" => (FIRST, DEFENDED),
         "v12-piacenza" => (THIRD, ASSIGNED),
-        key if key.starts_with("redeploy-")
+        key if key.starts_with("ux-")
+            || key.starts_with("redeploy-")
             || key.starts_with("roles-")
             || key.starts_with("fire-")
             || key.starts_with("design-")
@@ -1267,7 +1351,7 @@ pub(super) fn smoke(world: &mut World, step: u8, directory: &std::path::Path) ->
         _ => panic!("Unsupported guided smoke lesson {key}"),
     };
     let march = key == "march-direct";
-    let review = Review::from_launch(&key, FactionId::SideA, key == "fire-ai").unwrap();
+    let review = Review::from_launch(&key, lesson_side(&key), key == "fire-ai").unwrap();
     let shot = |world: &mut World, stage: &str| {
         crate::hud_probe::save_screenshot(world, directory.join(format!("{stage}.ppm")))
     };
@@ -1302,7 +1386,8 @@ pub(super) fn smoke(world: &mut World, step: u8, directory: &std::path::Path) ->
                 return stack_input(world, step, directory);
             }
             let guide = world.resource::<Guide>();
-            if key.starts_with("redeploy-")
+            if key.starts_with("ux-")
+                || key.starts_with("redeploy-")
                 || key.starts_with("roles-")
                 || key.starts_with("fire-")
                 || key.starts_with("design-")
