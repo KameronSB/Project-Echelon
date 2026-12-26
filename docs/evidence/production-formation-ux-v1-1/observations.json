@@ -1,0 +1,1359 @@
+{
+  "executable_sha256": {
+    "base-app": "4848426ad50051febbb6c06dff4816ac17dd16b92145e70a5ad9cbe084b8bb87",
+    "review-client": "035a4343e21f5d32bfb9166a7235962371504f0601f24c789677a4075fd35ac1",
+    "accepted": "eed1453a2503bf4240d2fb122f8dc436008096c8370c980a034ba012dad50d0b",
+    "zoom-client": "56bf5d675fc3180a38b0ab43bf5a78ac53dd2378ccc2b80442e76341fd1c790a"
+  },
+  "tests": {
+    "ship-tests": {
+      "passed": 2152,
+      "failed": 0,
+      "ignored": 194
+    },
+    "accepted-macro": {
+      "passed": 42,
+      "failed": 0,
+      "ignored": 0
+    },
+    "accepted-overview": {
+      "passed": 33,
+      "failed": 0,
+      "ignored": 1
+    },
+    "accepted-app-opt": {
+      "passed": 36,
+      "failed": 0,
+      "ignored": 0
+    },
+    "final-replay": {
+      "passed": 12,
+      "failed": 0,
+      "ignored": 0
+    },
+    "v21-opt": {
+      "passed": 139,
+      "failed": 0,
+      "ignored": 0
+    },
+    "v21-transport": {
+      "passed": 14,
+      "failed": 0,
+      "ignored": 0
+    },
+    "v21-corridor": {
+      "passed": 1,
+      "failed": 0,
+      "ignored": 0
+    }
+  },
+  "replay": {
+    "trace_sha256": {
+      "uncommanded": "e8bb9202e8d1ebacc73ed397489bfc090980cacb3206bc821a7cb5dfb3973e42",
+      "hold": "c2b10dd6c879474bf4f6539ecf293e98ff6ddf2e0478c135e6ee6e029a26d708",
+      "capture-and-hold": "345806415df6e56434a4e51eadba8991dceec1b6c7346996db8e642302fcdf42"
+    },
+    "restart": {
+      "authority_trace": [],
+      "checkpoint_authority_bytes": 1665391,
+      "checkpoint_read_from_existing_file": true,
+      "checkpoint_save_bytes": 1665665,
+      "exact_continuation_ticks": 256,
+      "final_authority_digest": "de5e470fb15af00b1ef6bd2d332c21909a817f7e4946b56deffba9df96e6496d",
+      "friendly_adjacent_movement_and_capacity_checked": true,
+      "tick": 24
+    },
+    "workers": {
+      "mixed": {
+        "deployment_digest": "b2256974481a24d683e1df1ec43fd21dc5f719197def59c9270f2be2eb81e1a8",
+        "final_digest": "63ce264e07879887eadb53654c11835cf8eb0b138e525f6a3de2684887ecaab0",
+        "timings": [
+          {
+            "active_tick_ns": {
+              "maximum": 61252100,
+              "median": 13027800.0,
+              "p95": 43075000,
+              "p99": 52738400,
+              "samples": 209
+            },
+            "active_ticks_per_second": 61.33652643268259,
+            "admission_ns": {
+              "maximum": 17278500,
+              "median": 4360750.0,
+              "p95": 9669100,
+              "p99": 12380600,
+              "samples": 2000
+            },
+            "all_tick_ns": {
+              "maximum": 61252100,
+              "median": 8459650.0,
+              "p95": 37803400,
+              "p99": 52738400,
+              "samples": 280
+            },
+            "control_loss_ns": null,
+            "supply_ns": 235257700
+          }
+        ]
+      },
+      "combat": {
+        "deployment_digest": "2736e9f0d59038d3aca1b46fb535188c72d2919369b1074e0afbbd2473e49227",
+        "final_digest": "179652dc5f8b040da757e3ba427970905dc1a6fc75021550ea3114502aed5bcd",
+        "timings": [
+          {
+            "active_tick_ns": {
+              "maximum": 60613000,
+              "median": 1116800.0,
+              "p95": 36812900,
+              "p99": 43960700,
+              "samples": 128
+            },
+            "active_ticks_per_second": 105.43741576847854,
+            "admission_ns": {
+              "maximum": 70800,
+              "median": 4600.0,
+              "p95": 6500,
+              "p99": 9700,
+              "samples": 1000
+            },
+            "all_tick_ns": {
+              "maximum": 60613000,
+              "median": 58950.0,
+              "p95": 33986100,
+              "p99": 40177200,
+              "samples": 280
+            },
+            "expiry_tick_ns": {
+              "maximum": null,
+              "median": null,
+              "p95": null,
+              "p99": null,
+              "samples": 0
+            },
+            "issue_tick_ns": {
+              "maximum": null,
+              "median": null,
+              "p95": null,
+              "p99": null,
+              "samples": 0
+            },
+            "supply_ns": 326064500
+          }
+        ]
+      },
+      "shortage": {
+        "deployment_digest": "a1a57113826d23e605d64b4bddfd331492aaa29994a6b1a354a16e7dba020b3b",
+        "final_digest": "7a7d876493d3fdbef5b0391726f91099bc2b16f3d3312c0f3e8dfb4ccb8fa45e",
+        "timings": [
+          {
+            "active_tick_ns": {
+              "maximum": 15718700,
+              "median": 9698650.0,
+              "p95": 12589500,
+              "p99": 15718700,
+              "samples": 70
+            },
+            "active_ticks_per_second": 110.53583350650614,
+            "admission_ns": {
+              "maximum": null,
+              "median": null,
+              "p95": null,
+              "p99": null,
+              "samples": 0
+            },
+            "all_tick_ns": {
+              "maximum": 99917100,
+              "median": 3550.0,
+              "p95": 10991900,
+              "p99": 14248400,
+              "samples": 280
+            },
+            "expiry_tick_ns": {
+              "maximum": null,
+              "median": null,
+              "p95": null,
+              "p99": null,
+              "samples": 0
+            },
+            "issue_tick_ns": {
+              "maximum": 15718700,
+              "median": 10240750.0,
+              "p95": 13203400,
+              "p99": 15718700,
+              "samples": 48
+            },
+            "supply_ns": 455719200
+          }
+        ]
+      },
+      "burst": {
+        "deployment_digest": "f022cdebab3bc2c0bfc2297a924cc045992c4184c4e7e981aee558b5423a6f08",
+        "final_digest": "b010cc8b1e7e8d24cff800081da786fce7f3cce748ea85f611d313759bc07c45",
+        "timings": [
+          {
+            "active_tick_ns": {
+              "maximum": 33940500,
+              "median": 4515850.0,
+              "p95": 5652200,
+              "p99": 33940500,
+              "samples": 70
+            },
+            "active_ticks_per_second": 198.516345552298,
+            "admission_ns": {
+              "maximum": null,
+              "median": null,
+              "p95": null,
+              "p99": null,
+              "samples": 0
+            },
+            "all_tick_ns": {
+              "maximum": 106115200,
+              "median": 1000.0,
+              "p95": 4851500,
+              "p99": 6281100,
+              "samples": 280
+            },
+            "expiry_tick_ns": {
+              "maximum": null,
+              "median": null,
+              "p95": null,
+              "p99": null,
+              "samples": 0
+            },
+            "issue_tick_ns": {
+              "maximum": 33940500,
+              "median": 33940500.0,
+              "p95": 33940500,
+              "p99": 33940500,
+              "samples": 1
+            },
+            "supply_ns": 396212800
+          }
+        ]
+      }
+    }
+  },
+  "clients": {
+    "native-guide-ux-production": [
+      "observed Infantry equipment line created with 0 factories.",
+      "observed all 3 stages at tick 0 for []",
+      "guided ux-production smoke PASS"
+    ],
+    "native-guide-ux-factories": [
+      "observed Infantry kits produced 1. In stock 1.",
+      "observed all 7 stages at tick 8 for []",
+      "guided ux-factories smoke PASS"
+    ],
+    "native-guide-ux-switch": [
+      "observed Light artillery at 25% efficiency. Finished kits retained 1.",
+      "observed all 4 stages at tick 8 for []",
+      "guided ux-switch smoke PASS"
+    ],
+    "native-guide-ux-shortage": [
+      "observed 2 factories short of steel. 0 guns completed.",
+      "observed all 2 stages at tick 4 for []",
+      "guided ux-shortage smoke PASS"
+    ],
+    "native-guide-ux-library": [
+      "observed Choose a Regiment, Brigade or Division. You can also use F2 to return here.",
+      "observed all 1 stages at tick 0 for []",
+      "guided ux-library smoke PASS"
+    ],
+    "native-guide-ux-infantry": [
+      "observed Saved #1 at v1. Total personnel required is 2950, including 250 for command staff. Nothing was deployed.",
+      "observed all 7 stages at tick 0 for []",
+      "guided ux-infantry smoke PASS"
+    ],
+    "native-guide-ux-guns": [
+      "observed Saved 25 Battalions with 300 guns and 16700 personnel. Review supply and command warnings.",
+      "observed all 13 stages at tick 0 for []",
+      "guided ux-guns smoke PASS"
+    ],
+    "native-guide-ux-support": [
+      "observed Saved one company of 120 people. Select Support and Shares to inspect the split.",
+      "observed all 9 stages at tick 0 for []",
+      "guided ux-support smoke PASS"
+    ],
+    "native-guide-ux-brigade": [
+      "observed Saved #1 at v1. Total personnel required is 1170, including 350 for command staff. Nothing was deployed.",
+      "observed all 7 stages at tick 0 for []",
+      "guided ux-brigade smoke PASS"
+    ],
+    "native-guide-ux-reload": [
+      "saved: name=\"Formation library\", tick=0, bytes=121238, encode_ms=0.933, write_ms=7.326",
+      "loaded: name=\"Formation library\", tick=0, load_ms=79.983",
+      "observed Both IDs restored. The copy has the same slots and all 950 required personnel.",
+      "observed all 10 stages at tick 0 for []",
+      "guided ux-reload smoke PASS"
+    ],
+    "native-guide-ux-orders": [
+      "observed F110 received a march. 19 units have destinations.",
+      "observed all 3 stages at tick 0 for []",
+      "guided ux-orders smoke PASS"
+    ],
+    "native-guide-ux-country-b": [
+      "observed B has one infantry factory and three on supply. All four A factories still make supplies.",
+      "observed all 5 stages at tick 0 for []",
+      "guided ux-country-b smoke PASS"
+    ],
+    "native-guide-industry-line": [
+      "observed Infantry equipment line created with 0 factories.",
+      "observed all 3 stages at tick 0 for []",
+      "guided industry-line smoke PASS"
+    ],
+    "native-guide-industry-factories": [
+      "observed Infantry kits produced 1. In stock 1.",
+      "observed all 7 stages at tick 9 for []",
+      "guided industry-factories smoke PASS"
+    ],
+    "native-guide-industry-switch": [
+      "observed Light artillery at 25% efficiency. Finished kits retained 1.",
+      "observed all 4 stages at tick 9 for []",
+      "guided industry-switch smoke PASS"
+    ],
+    "native-guide-industry-steel": [
+      "observed 2 factories short of steel. 0 guns completed.",
+      "observed all 2 stages at tick 5 for []",
+      "guided industry-steel smoke PASS"
+    ],
+    "native-guide-industry-guns": [
+      "observed 12 guns held, 11 operational. One still needs repair.",
+      "observed all 2 stages at tick 16 for []",
+      "guided industry-guns smoke PASS"
+    ],
+    "native-guide-industry-infantry": [
+      "observed 800 kits held in the Battalion. 0 kits still needed.",
+      "observed all 2 stages at tick 16 for []",
+      "guided industry-infantry smoke PASS"
+    ],
+    "native-guide-industry-army": [
+      "observed Priority Battalion needs 4 more kits. The other still needs 12.",
+      "observed all 3 stages at tick 4 for []",
+      "guided industry-army smoke PASS"
+    ],
+    "native-guide-industry-company": [
+      "observed 12 distributed guns operational and 16 radios held at HQ.",
+      "observed all 2 stages at tick 4 for []",
+      "guided industry-company smoke PASS"
+    ],
+    "native-guide-industry-ai": [
+      "observed AI line retained. Kits made 1. Still needed 79.",
+      "observed all 5 stages at tick 37 for []",
+      "guided industry-ai smoke PASS"
+    ],
+    "native-guide-industry-reload": [
+      "saved: name=\"Equipment continuation\", tick=4, bytes=121133, encode_ms=0.774, write_ms=6.006",
+      "loaded: name=\"Equipment continuation\", tick=4, load_ms=65.182",
+      "observed Infantry kits produced 1. In stock 1.",
+      "observed all 7 stages at tick 8 for []",
+      "guided industry-reload smoke PASS"
+    ],
+    "native-guide-design-regiment": [
+      "observed Saved #1 at v1. Total personnel required is 2750, including 50 for command staff. Nothing was deployed.",
+      "observed all 8 stages at tick 0 for []",
+      "guided design-regiment smoke PASS"
+    ],
+    "native-guide-design-division": [
+      "observed Saved #1 at v1. Total personnel required is 2300, including 250 for command staff. Nothing was deployed.",
+      "observed all 8 stages at tick 0 for []",
+      "guided design-division smoke PASS"
+    ],
+    "native-guide-design-guns": [
+      "observed Saved 25 Battalions with 300 guns and 16700 personnel. Review supply and command warnings.",
+      "observed all 13 stages at tick 0 for []",
+      "guided design-guns smoke PASS"
+    ],
+    "native-guide-design-compare": [
+      "observed Copy v2 needs 128 more people than the original. See Equipment for the additional mortars.",
+      "observed all 10 stages at tick 0 for []",
+      "guided design-compare smoke PASS"
+    ],
+    "native-guide-design-allocation": [
+      "observed Saved one company of 120 people. Select Support and Shares to inspect the split.",
+      "observed all 9 stages at tick 0 for []",
+      "guided design-allocation smoke PASS"
+    ],
+    "native-guide-design-brigade": [
+      "observed Saved #1 at v1. Total personnel required is 1170, including 350 for command staff. Nothing was deployed.",
+      "observed all 6 stages at tick 0 for []",
+      "guided design-brigade smoke PASS"
+    ],
+    "native-guide-design-reload": [
+      "saved: name=\"Formation library\", tick=0, bytes=98529, encode_ms=0.598, write_ms=6.052",
+      "loaded: name=\"Formation library\", tick=0, load_ms=70.481",
+      "observed Both IDs restored. The copy has the same slots and all 950 required personnel.",
+      "observed all 10 stages at tick 0 for []",
+      "guided design-reload smoke PASS"
+    ],
+    "native-guide-design-fire": [
+      "observed At tick 168 the attack received 6 fire support. U1061 has 19 ammunition remaining.",
+      "observed all 4 stages at tick 168 for []",
+      "guided design-fire smoke PASS"
+    ],
+    "native-guide-design-marker": [
+      "observed Battle 1 opened at (1, 2). Switch sides in the inspector to see each roster.",
+      "observed all 1 stages at tick 164 for []",
+      "guided design-marker smoke PASS"
+    ],
+    "native-guide-roles-transfer": [
+      "observed all 1 stages at tick 0 for []",
+      "guided roles-transfer smoke PASS"
+    ],
+    "native-guide-v12-loan": [
+      "guided Auto, stack and Parent smoke PASS"
+    ],
+    "native-guide-march-direct": [
+      "guided smoke PASS"
+    ],
+    "native-guide-redeploy-division": [
+      "observed all 4 stages at tick 55 for [(UnitId(1001), MicroHexCoord { q: -7, r: 3 }), (UnitId(1002), MicroHexCoord { q: -7, r: 4 }), (UnitId(1003), MicroHexCoord { q: -6, r: 3 }), (UnitId(1004), MicroHexCoord { q: -7, r: 8 }), (UnitId(1005), MicroHexCoord { q: -7, r: 7 }), (UnitId(1006), MicroHexCoord { q: -8, r: 8 }), (UnitId(1007), MicroHexCoord { q: -5, r: 6 }), (UnitId(1008), MicroHexCoord { q: -5, r: 4 }), (UnitId(1009), MicroHexCoord { q: -4, r: 5 }), (UnitId(1090), MicroHexCoord { q: -7, r: 6 })]",
+      "guided redeploy-division smoke PASS"
+    ],
+    "accept-guide-ux-production": [
+      "observed Infantry equipment line created with 0 factories.",
+      "observed all 3 stages at tick 0 for []",
+      "guided ux-production smoke PASS"
+    ],
+    "accept-guide-ux-factories": [
+      "observed Infantry kits produced 1. In stock 1.",
+      "observed all 7 stages at tick 8 for []",
+      "guided ux-factories smoke PASS"
+    ],
+    "accept-guide-ux-switch": [
+      "observed Light artillery at 25% efficiency. Finished kits retained 1.",
+      "observed all 4 stages at tick 8 for []",
+      "guided ux-switch smoke PASS"
+    ],
+    "accept-guide-ux-shortage": [
+      "observed 2 factories short of steel. 0 guns completed.",
+      "observed all 2 stages at tick 4 for []",
+      "guided ux-shortage smoke PASS"
+    ],
+    "accept-guide-ux-library": [
+      "observed Choose a Regiment, Brigade or Division. You can also use F2 to return here.",
+      "observed all 1 stages at tick 0 for []",
+      "guided ux-library smoke PASS"
+    ],
+    "accept-guide-ux-infantry": [
+      "observed Saved #1 at v1. Total personnel required is 2950, including 250 for command staff. Nothing was deployed.",
+      "observed all 7 stages at tick 0 for []",
+      "guided ux-infantry smoke PASS"
+    ],
+    "accept-guide-ux-guns": [
+      "observed Saved 25 Battalions with 300 guns and 16700 personnel. Review supply and command warnings.",
+      "observed all 13 stages at tick 0 for []",
+      "guided ux-guns smoke PASS"
+    ],
+    "accept-guide-ux-support": [
+      "observed Saved one company of 120 people. Select Support and Shares to inspect the split.",
+      "observed all 9 stages at tick 0 for []",
+      "guided ux-support smoke PASS"
+    ],
+    "accept-guide-ux-brigade": [
+      "observed Saved #1 at v1. Total personnel required is 1170, including 350 for command staff. Nothing was deployed.",
+      "observed all 7 stages at tick 0 for []",
+      "guided ux-brigade smoke PASS"
+    ],
+    "accept-guide-ux-reload": [
+      "saved: name=\"Formation library\", tick=0, bytes=121238, encode_ms=1.077, write_ms=7.367",
+      "loaded: name=\"Formation library\", tick=0, load_ms=55.007",
+      "observed Both IDs restored. The copy has the same slots and all 950 required personnel.",
+      "observed all 10 stages at tick 0 for []",
+      "guided ux-reload smoke PASS"
+    ],
+    "accept-guide-ux-orders": [
+      "observed F110 received a march. 19 units have destinations.",
+      "observed all 3 stages at tick 0 for []",
+      "guided ux-orders smoke PASS"
+    ],
+    "accept-guide-ux-country-b": [
+      "observed B has one infantry factory and three on supply. All four A factories still make supplies.",
+      "observed all 5 stages at tick 0 for []",
+      "guided ux-country-b smoke PASS"
+    ],
+    "accept-guide-design-halt": [
+      "observed At tick 168 U1001 is still at (0, 2) under manual control. Use Resume plan to release it.",
+      "observed all 3 stages at tick 168 for []",
+      "guided design-halt smoke PASS"
+    ],
+    "accept-guide-design-fire": [
+      "observed At tick 168 the attack received 6 fire support. U1061 has 19 ammunition remaining.",
+      "observed all 4 stages at tick 168 for []",
+      "guided design-fire smoke PASS"
+    ],
+    "accept-guide-design-marker": [
+      "observed Battle 1 opened at (1, 2). Switch sides in the inspector to see each roster.",
+      "observed all 1 stages at tick 164 for []",
+      "guided design-marker smoke PASS"
+    ],
+    "w1280-1-guide-ux-guns": [
+      "observed Saved 25 Battalions with 300 guns and 16700 personnel. Review supply and command warnings.",
+      "observed all 13 stages at tick 0 for []",
+      "guided ux-guns smoke PASS"
+    ],
+    "w1280-1-guide-ux-factories": [
+      "observed Infantry kits produced 1. In stock 1.",
+      "observed all 7 stages at tick 8 for []",
+      "guided ux-factories smoke PASS"
+    ],
+    "w1280-1-guide-ux-reload": [
+      "saved: name=\"Formation library\", tick=0, bytes=121238, encode_ms=0.787, write_ms=5.888",
+      "loaded: name=\"Formation library\", tick=0, load_ms=61.835",
+      "observed Both IDs restored. The copy has the same slots and all 950 required personnel.",
+      "observed all 10 stages at tick 0 for []",
+      "guided ux-reload smoke PASS"
+    ],
+    "confirm1280-1-guide-ux-guns": [
+      "observed Saved 25 Battalions with 300 guns and 16700 personnel. Review supply and command warnings.",
+      "observed all 13 stages at tick 0 for []",
+      "guided ux-guns smoke PASS"
+    ],
+    "confirm1280-1-guide-ux-factories": [
+      "observed Infantry kits produced 1. In stock 1.",
+      "observed all 7 stages at tick 9 for []",
+      "guided ux-factories smoke PASS"
+    ],
+    "confirm1280-1-guide-ux-reload": [
+      "saved: name=\"Formation library\", tick=0, bytes=121238, encode_ms=0.851, write_ms=7.343",
+      "loaded: name=\"Formation library\", tick=0, load_ms=57.459",
+      "observed Both IDs restored. The copy has the same slots and all 950 required personnel.",
+      "observed all 10 stages at tick 0 for []",
+      "guided ux-reload smoke PASS"
+    ],
+    "w1280-1.25-guide-ux-guns": [
+      "observed Saved 25 Battalions with 300 guns and 16700 personnel. Review supply and command warnings.",
+      "observed all 13 stages at tick 0 for []",
+      "guided ux-guns smoke PASS"
+    ],
+    "w1280-1.25-guide-ux-factories": [
+      "observed Infantry kits produced 1. In stock 1.",
+      "observed all 7 stages at tick 8 for []",
+      "guided ux-factories smoke PASS"
+    ],
+    "w1280-1.25-guide-ux-reload": [
+      "saved: name=\"Formation library\", tick=0, bytes=121238, encode_ms=0.983, write_ms=7.097",
+      "loaded: name=\"Formation library\", tick=0, load_ms=59.324",
+      "observed Both IDs restored. The copy has the same slots and all 950 required personnel.",
+      "observed all 10 stages at tick 0 for []",
+      "guided ux-reload smoke PASS"
+    ],
+    "confirm1280-1.25-guide-ux-guns": [
+      "observed Saved 25 Battalions with 300 guns and 16700 personnel. Review supply and command warnings.",
+      "observed all 13 stages at tick 0 for []",
+      "guided ux-guns smoke PASS"
+    ],
+    "confirm1280-1.25-guide-ux-factories": [
+      "observed Infantry kits produced 1. In stock 1.",
+      "observed all 7 stages at tick 8 for []",
+      "guided ux-factories smoke PASS"
+    ],
+    "confirm1280-1.25-guide-ux-reload": [
+      "saved: name=\"Formation library\", tick=0, bytes=121238, encode_ms=1.039, write_ms=6.039",
+      "loaded: name=\"Formation library\", tick=0, load_ms=60.070",
+      "observed Both IDs restored. The copy has the same slots and all 950 required personnel.",
+      "observed all 10 stages at tick 0 for []",
+      "guided ux-reload smoke PASS"
+    ],
+    "w1920-1.25-guide-ux-guns": [
+      "observed Saved 25 Battalions with 300 guns and 16700 personnel. Review supply and command warnings.",
+      "observed all 13 stages at tick 0 for []",
+      "guided ux-guns smoke PASS"
+    ],
+    "w1920-1.25-guide-ux-factories": [
+      "observed Infantry kits produced 1. In stock 1.",
+      "observed all 7 stages at tick 9 for []",
+      "guided ux-factories smoke PASS"
+    ],
+    "w1920-1.25-guide-ux-reload": [
+      "saved: name=\"Formation library\", tick=0, bytes=121238, encode_ms=0.751, write_ms=5.778",
+      "loaded: name=\"Formation library\", tick=0, load_ms=83.036",
+      "observed Both IDs restored. The copy has the same slots and all 950 required personnel.",
+      "observed all 10 stages at tick 0 for []",
+      "guided ux-reload smoke PASS"
+    ],
+    "confirm1920-1.25-guide-ux-guns": [
+      "observed Saved 25 Battalions with 300 guns and 16700 personnel. Review supply and command warnings.",
+      "observed all 13 stages at tick 0 for []",
+      "guided ux-guns smoke PASS"
+    ],
+    "confirm1920-1.25-guide-ux-factories": [
+      "observed Infantry kits produced 1. In stock 1.",
+      "observed all 7 stages at tick 9 for []",
+      "guided ux-factories smoke PASS"
+    ],
+    "confirm1920-1.25-guide-ux-reload": [
+      "saved: name=\"Formation library\", tick=0, bytes=121238, encode_ms=0.814, write_ms=5.344",
+      "loaded: name=\"Formation library\", tick=0, load_ms=51.833",
+      "observed Both IDs restored. The copy has the same slots and all 950 required personnel.",
+      "observed all 10 stages at tick 0 for []",
+      "guided ux-reload smoke PASS"
+    ],
+    "w2560-1-guide-ux-guns": [
+      "observed Saved 25 Battalions with 300 guns and 16700 personnel. Review supply and command warnings.",
+      "observed all 13 stages at tick 0 for []",
+      "guided ux-guns smoke PASS"
+    ],
+    "w2560-1-guide-ux-factories": [
+      "observed Infantry kits produced 1. In stock 1.",
+      "observed all 7 stages at tick 9 for []",
+      "guided ux-factories smoke PASS"
+    ],
+    "w2560-1-guide-ux-reload": [
+      "saved: name=\"Formation library\", tick=0, bytes=121238, encode_ms=1.348, write_ms=7.161",
+      "loaded: name=\"Formation library\", tick=0, load_ms=76.623",
+      "observed Both IDs restored. The copy has the same slots and all 950 required personnel.",
+      "observed all 10 stages at tick 0 for []",
+      "guided ux-reload smoke PASS"
+    ],
+    "confirm2560-1-guide-ux-guns": [
+      "observed Saved 25 Battalions with 300 guns and 16700 personnel. Review supply and command warnings.",
+      "observed all 13 stages at tick 0 for []",
+      "guided ux-guns smoke PASS"
+    ],
+    "confirm2560-1-guide-ux-factories": [
+      "observed Infantry kits produced 1. In stock 1.",
+      "observed all 7 stages at tick 9 for []",
+      "guided ux-factories smoke PASS"
+    ],
+    "confirm2560-1-guide-ux-reload": [
+      "saved: name=\"Formation library\", tick=0, bytes=121238, encode_ms=0.647, write_ms=5.601",
+      "loaded: name=\"Formation library\", tick=0, load_ms=49.624",
+      "observed Both IDs restored. The copy has the same slots and all 950 required personnel.",
+      "observed all 10 stages at tick 0 for []",
+      "guided ux-reload smoke PASS"
+    ],
+    "w2560-1.25-guide-ux-guns": [
+      "observed Saved 25 Battalions with 300 guns and 16700 personnel. Review supply and command warnings.",
+      "observed all 13 stages at tick 0 for []",
+      "guided ux-guns smoke PASS"
+    ],
+    "w2560-1.25-guide-ux-factories": [
+      "observed Infantry kits produced 1. In stock 1.",
+      "observed all 7 stages at tick 9 for []",
+      "guided ux-factories smoke PASS"
+    ],
+    "w2560-1.25-guide-ux-reload": [
+      "saved: name=\"Formation library\", tick=0, bytes=121238, encode_ms=0.821, write_ms=7.300",
+      "loaded: name=\"Formation library\", tick=0, load_ms=57.773",
+      "observed Both IDs restored. The copy has the same slots and all 950 required personnel.",
+      "observed all 10 stages at tick 0 for []",
+      "guided ux-reload smoke PASS"
+    ],
+    "confirm2560-1.25-guide-ux-guns": [
+      "observed Saved 25 Battalions with 300 guns and 16700 personnel. Review supply and command warnings.",
+      "observed all 13 stages at tick 0 for []",
+      "guided ux-guns smoke PASS"
+    ],
+    "confirm2560-1.25-guide-ux-factories": [
+      "observed Infantry kits produced 1. In stock 1.",
+      "observed all 7 stages at tick 9 for []",
+      "guided ux-factories smoke PASS"
+    ],
+    "confirm2560-1.25-guide-ux-reload": [
+      "saved: name=\"Formation library\", tick=0, bytes=121238, encode_ms=0.762, write_ms=3.963",
+      "loaded: name=\"Formation library\", tick=0, load_ms=49.876",
+      "observed Both IDs restored. The copy has the same slots and all 950 required personnel.",
+      "observed all 10 stages at tick 0 for []",
+      "guided ux-reload smoke PASS"
+    ],
+    "zoom-wheelA": [
+      "Project Echelon wheel levels=[\"Auto - Tactical\", \"Auto - Regiment\", \"Auto - Division\", \"Auto - Corps\", \"Auto - Regional\", \"Auto - Corps\", \"Auto - Division\", \"Auto - Regiment\", \"Auto - Tactical\"] authority and selection preserved"
+    ],
+    "zoom-wheelB": [
+      "Project Echelon wheel levels=[\"Auto - Tactical\", \"Auto - Regiment\", \"Auto - Division\", \"Auto - Corps\", \"Auto - Regional\", \"Auto - Corps\", \"Auto - Division\", \"Auto - Regiment\", \"Auto - Tactical\"] authority and selection preserved"
+    ]
+  },
+  "frames": {
+    "closed": {
+      "n": 200,
+      "fps": 159.77,
+      "session_peak_MiB": 657.0,
+      "frame_ms": {
+        "p50": 6.2128,
+        "p95": 7.339,
+        "p99": 7.7424,
+        "max": 8.6332
+      }
+    },
+    "production": {
+      "n": 200,
+      "fps": 160.24,
+      "session_peak_MiB": 657.0,
+      "frame_ms": {
+        "p50": 6.2177,
+        "p95": 7.4537,
+        "p99": 7.8431,
+        "max": 8.5421
+      }
+    },
+    "closed_again": {
+      "n": 200,
+      "fps": 160.0,
+      "session_peak_MiB": 672.5,
+      "frame_ms": {
+        "p50": 6.2167,
+        "p95": 7.1283,
+        "p99": 7.8513,
+        "max": 10.1664
+      }
+    },
+    "library": {
+      "n": 200,
+      "fps": 159.96,
+      "session_peak_MiB": 672.5,
+      "frame_ms": {
+        "p50": 6.1953,
+        "p95": 7.4688,
+        "p99": 8.3831,
+        "max": 9.6464
+      }
+    },
+    "designer": {
+      "n": 200,
+      "fps": 160.09,
+      "session_peak_MiB": 672.5,
+      "frame_ms": {
+        "p50": 6.1548,
+        "p95": 7.605,
+        "p99": 8.0821,
+        "max": 9.6627
+      }
+    }
+  },
+  "movement": {
+    "before": {
+      "units": 20000,
+      "side": "baseline",
+      "repeat": 1,
+      "executable_sha256": "4848426AD50051FEBBB6C06DFF4816AC17DD16B92145E70A5AD9CBE084B8BB87",
+      "authority": [
+        "5c04ae61653e8d19148f8f95f6526fe02094a1a5f8a5c18cf8e3b06cf5097616",
+        "5277a0ecec30c6a5b1f2983b87439bc1bd42c516bd560f78571421f72ee09134"
+      ],
+      "movement_admission_ms": 354.5135,
+      "stack_check_and_attack_admission_ms": 0.8426,
+      "four_unit_stacks": 4800,
+      "ticks": 368,
+      "started_unix_ms": 1798289827055,
+      "map": "7809AA2E5873BD0432475B4ADD175408D37ADEEC7EFEEEFD61242AACE0883F12",
+      "work": {
+        "command_summary_children": 159300,
+        "command_summary_units": 110975,
+        "movement_searches": 19300,
+        "movement_nodes_visited": 171645
+      },
+      "phases": {
+        "strategic": {
+          "samples": 149,
+          "frame_ms": {
+            "p50": 6.2882,
+            "p95": 8.5064,
+            "p99": 34.5892,
+            "max": 37.2534
+          },
+          "fps": 143.481,
+          "views": {
+            "Auto - Regional": 150
+          },
+          "main_ms": {
+            "p50": 5.641,
+            "p95": 7.1395,
+            "p99": 33.4873,
+            "max": 36.6469
+          },
+          "update_ms": {
+            "p50": 0.4063,
+            "p95": 0.6979,
+            "p99": 5.0343,
+            "max": 27.748
+          },
+          "post_ms": {
+            "p50": 4.7359,
+            "p95": 5.5778,
+            "p99": 6.0957,
+            "max": 6.4691
+          },
+          "tick_ms": {
+            "p50": 0.0095,
+            "p95": 0.0161,
+            "p99": 27.266,
+            "max": 27.266
+          },
+          "render_ms": {},
+          "rss_MiB": 978.8,
+          "private_MiB": 1365.8,
+          "entity_slots_max": 87922,
+          "faces_max": 154,
+          "live_entities_max": 46093,
+          "roots_added": 0,
+          "roots_created_total": 743,
+          "image_writes": 0,
+          "image_bytes": 0,
+          "image_clone_bytes": 0,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "ticks": 60,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "wheel": {
+          "samples": 71,
+          "frame_ms": {
+            "p50": 18.6143,
+            "p95": 41.0171,
+            "p99": 52.0974,
+            "max": 52.0974
+          },
+          "fps": 46.448,
+          "views": {
+            "Auto - Tactical": 21,
+            "Auto - Regiment": 9,
+            "Auto - Division": 14,
+            "Auto - Corps": 14,
+            "Auto - Regional": 14
+          },
+          "main_ms": {
+            "p50": 16.0487,
+            "p95": 33.3989,
+            "p99": 46.3362,
+            "max": 46.3362
+          },
+          "update_ms": {
+            "p50": 0.9355,
+            "p95": 1.3328,
+            "p99": 1.4589,
+            "max": 1.4589
+          },
+          "post_ms": {
+            "p50": 13.6337,
+            "p95": 30.9778,
+            "p99": 44.0373,
+            "max": 44.0373
+          },
+          "tick_ms": {},
+          "render_ms": {},
+          "rss_MiB": 1111.3,
+          "private_MiB": 1508.0,
+          "entity_slots_max": 87922,
+          "faces_max": 1541,
+          "live_entities_max": 57986,
+          "roots_added": 2468,
+          "roots_created_total": 3886,
+          "image_writes": 82,
+          "image_bytes": 13655808,
+          "image_clone_bytes": 13655808,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "ticks": 0,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "movement": {
+          "samples": 63,
+          "frame_ms": {
+            "p50": 17.3901,
+            "p95": 110.5598,
+            "p99": 145.2618,
+            "max": 145.2618
+          },
+          "fps": 25.88,
+          "views": {
+            "Auto - Division": 64
+          },
+          "main_ms": {
+            "p50": 16.0229,
+            "p95": 106.8626,
+            "p99": 142.7826,
+            "max": 142.7826
+          },
+          "update_ms": {
+            "p50": 1.9683,
+            "p95": 61.6725,
+            "p99": 84.9911,
+            "max": 84.9911
+          },
+          "post_ms": {
+            "p50": 11.4479,
+            "p95": 56.0359,
+            "p99": 60.2403,
+            "max": 60.2403
+          },
+          "tick_ms": {
+            "p50": 0.8014,
+            "p95": 28.6876,
+            "p99": 41.8221,
+            "max": 41.8221
+          },
+          "render_ms": {},
+          "rss_MiB": 1138.0,
+          "private_MiB": 1534.6,
+          "entity_slots_max": 87922,
+          "faces_max": 297,
+          "live_entities_max": 55742,
+          "roots_added": 0,
+          "roots_created_total": 3886,
+          "image_writes": 16,
+          "image_bytes": 3170304,
+          "image_clone_bytes": 3170304,
+          "micro_visits": 321200,
+          "macro_visits": 178375,
+          "ticks": 64,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "moving_peak": 19300,
+          "battles_peak": 0,
+          "active_movement_frames": 23,
+          "active_battle_frames": 0
+        },
+        "combat": {
+          "samples": 63,
+          "frame_ms": {
+            "p50": 9.9878,
+            "p95": 70.3208,
+            "p99": 91.5025,
+            "max": 91.5025
+          },
+          "fps": 40.744,
+          "views": {
+            "Auto - Tactical": 64
+          },
+          "main_ms": {
+            "p50": 9.1461,
+            "p95": 69.1627,
+            "p99": 89.9616,
+            "max": 89.9616
+          },
+          "update_ms": {
+            "p50": 1.1918,
+            "p95": 8.0266,
+            "p99": 8.5546,
+            "max": 8.5546
+          },
+          "post_ms": {
+            "p50": 6.7884,
+            "p95": 62.2225,
+            "p99": 81.2635,
+            "max": 81.2635
+          },
+          "tick_ms": {
+            "p50": 0.1506,
+            "p95": 6.5936,
+            "p99": 6.9588,
+            "max": 6.9588
+          },
+          "render_ms": {},
+          "rss_MiB": 1148.1,
+          "private_MiB": 1545.2,
+          "entity_slots_max": 87922,
+          "faces_max": 79,
+          "live_entities_max": 48163,
+          "roots_added": 0,
+          "roots_created_total": 3886,
+          "image_writes": 156,
+          "image_bytes": 19808256,
+          "image_clone_bytes": 10031104,
+          "micro_visits": 153625,
+          "macro_visits": 0,
+          "ticks": 64,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "moving_peak": 0,
+          "battles_peak": 100,
+          "active_movement_frames": 0,
+          "active_battle_frames": 64
+        },
+        "movement.active": {
+          "samples": 24,
+          "frame_ms": {
+            "p50": 67.2783,
+            "p95": 143.4018,
+            "p99": 145.2618,
+            "max": 145.2618
+          },
+          "fps": 14.682,
+          "views": {
+            "Auto - Division": 24
+          },
+          "main_ms": {
+            "p50": 65.6533,
+            "p95": 140.1607,
+            "p99": 142.7826,
+            "max": 142.7826
+          },
+          "update_ms": {
+            "p50": 27.3143,
+            "p95": 78.7751,
+            "p99": 84.9911,
+            "max": 84.9911
+          },
+          "post_ms": {
+            "p50": 29.5753,
+            "p95": 60.1475,
+            "p99": 60.2403,
+            "max": 60.2403
+          },
+          "tick_ms": {
+            "p50": 12.9191,
+            "p95": 33.7956,
+            "p99": 41.8221,
+            "max": 41.8221
+          },
+          "render_ms": {},
+          "rss_MiB": 1137.7,
+          "private_MiB": 1534.3,
+          "entity_slots_max": 87922,
+          "faces_max": 297,
+          "live_entities_max": 55742,
+          "roots_added": 0,
+          "roots_created_total": 3886,
+          "image_writes": 16,
+          "image_bytes": 3170304,
+          "image_clone_bytes": 3170304,
+          "micro_visits": 234625,
+          "macro_visits": 178375,
+          "ticks": 24,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "moving_peak": 19300,
+          "battles_peak": 0,
+          "active_movement_frames": 23,
+          "active_battle_frames": 0
+        }
+      },
+      "active_mean_ms": {
+        "batch_ns": 15.8532,
+        "update_ns": 32.6579,
+        "post_update_ns": 31.4509,
+        "micro_update_us": 13.2254,
+        "macro_update_us": 15.432,
+        "formation_projection_us": 0.3363
+      },
+      "peak_MiB": 1165.6
+    },
+    "after": {
+      "units": 20000,
+      "side": "baseline",
+      "repeat": 1,
+      "executable_sha256": "EED1453A2503BF4240D2FB122F8DC436008096C8370C980A034BA012DAD50D0B",
+      "authority": [
+        "5c04ae61653e8d19148f8f95f6526fe02094a1a5f8a5c18cf8e3b06cf5097616",
+        "5277a0ecec30c6a5b1f2983b87439bc1bd42c516bd560f78571421f72ee09134"
+      ],
+      "movement_admission_ms": 392.0321,
+      "stack_check_and_attack_admission_ms": 0.8227,
+      "four_unit_stacks": 4800,
+      "ticks": 368,
+      "started_unix_ms": 1798289845708,
+      "map": "7809AA2E5873BD0432475B4ADD175408D37ADEEC7EFEEEFD61242AACE0883F12",
+      "work": {
+        "command_summary_children": 159300,
+        "command_summary_units": 110975,
+        "movement_searches": 19300,
+        "movement_nodes_visited": 171645
+      },
+      "phases": {
+        "strategic": {
+          "samples": 149,
+          "frame_ms": {
+            "p50": 6.6957,
+            "p95": 9.4501,
+            "p99": 12.6901,
+            "max": 36.762
+          },
+          "fps": 137.349,
+          "views": {
+            "Auto - Regional": 150
+          },
+          "main_ms": {
+            "p50": 5.9634,
+            "p95": 8.7642,
+            "p99": 11.657,
+            "max": 35.6105
+          },
+          "update_ms": {
+            "p50": 0.435,
+            "p95": 0.8696,
+            "p99": 5.5412,
+            "max": 29.3944
+          },
+          "post_ms": {
+            "p50": 4.9712,
+            "p95": 6.7779,
+            "p99": 7.7361,
+            "max": 7.858
+          },
+          "tick_ms": {
+            "p50": 0.0119,
+            "p95": 0.0175,
+            "p99": 28.8742,
+            "max": 28.8742
+          },
+          "render_ms": {},
+          "rss_MiB": 949.9,
+          "private_MiB": 1343.2,
+          "entity_slots_max": 87946,
+          "faces_max": 154,
+          "live_entities_max": 46105,
+          "roots_added": 0,
+          "roots_created_total": 743,
+          "image_writes": 0,
+          "image_bytes": 0,
+          "image_clone_bytes": 0,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "ticks": 60,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "wheel": {
+          "samples": 71,
+          "frame_ms": {
+            "p50": 18.2131,
+            "p95": 37.8227,
+            "p99": 49.8973,
+            "max": 49.8973
+          },
+          "fps": 48.534,
+          "views": {
+            "Auto - Tactical": 21,
+            "Auto - Regiment": 9,
+            "Auto - Division": 14,
+            "Auto - Corps": 14,
+            "Auto - Regional": 14
+          },
+          "main_ms": {
+            "p50": 16.1075,
+            "p95": 30.7433,
+            "p99": 44.4226,
+            "max": 44.4226
+          },
+          "update_ms": {
+            "p50": 0.9153,
+            "p95": 1.1268,
+            "p99": 1.4235,
+            "max": 1.4235
+          },
+          "post_ms": {
+            "p50": 13.7644,
+            "p95": 28.856,
+            "p99": 42.4183,
+            "max": 42.4183
+          },
+          "tick_ms": {},
+          "render_ms": {},
+          "rss_MiB": 1082.8,
+          "private_MiB": 1488.7,
+          "entity_slots_max": 87946,
+          "faces_max": 1541,
+          "live_entities_max": 57998,
+          "roots_added": 2468,
+          "roots_created_total": 3886,
+          "image_writes": 82,
+          "image_bytes": 13655808,
+          "image_clone_bytes": 13655808,
+          "micro_visits": 0,
+          "macro_visits": 0,
+          "ticks": 0,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "moving_peak": 0,
+          "battles_peak": 0,
+          "active_movement_frames": 0,
+          "active_battle_frames": 0
+        },
+        "movement": {
+          "samples": 63,
+          "frame_ms": {
+            "p50": 12.9379,
+            "p95": 107.5245,
+            "p99": 136.6506,
+            "max": 136.6506
+          },
+          "fps": 28.816,
+          "views": {
+            "Auto - Division": 64
+          },
+          "main_ms": {
+            "p50": 10.9128,
+            "p95": 103.8026,
+            "p99": 133.6185,
+            "max": 133.6185
+          },
+          "update_ms": {
+            "p50": 1.7248,
+            "p95": 66.3488,
+            "p99": 75.6246,
+            "max": 75.6246
+          },
+          "post_ms": {
+            "p50": 8.1528,
+            "p95": 50.2431,
+            "p99": 56.7854,
+            "max": 56.7854
+          },
+          "tick_ms": {
+            "p50": 0.7265,
+            "p95": 28.6478,
+            "p99": 38.3986,
+            "max": 38.3986
+          },
+          "render_ms": {},
+          "rss_MiB": 1108.2,
+          "private_MiB": 1513.7,
+          "entity_slots_max": 87946,
+          "faces_max": 297,
+          "live_entities_max": 55754,
+          "roots_added": 0,
+          "roots_created_total": 3886,
+          "image_writes": 16,
+          "image_bytes": 3170304,
+          "image_clone_bytes": 3170304,
+          "micro_visits": 321200,
+          "macro_visits": 178375,
+          "ticks": 64,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "moving_peak": 19300,
+          "battles_peak": 0,
+          "active_movement_frames": 23,
+          "active_battle_frames": 0
+        },
+        "combat": {
+          "samples": 63,
+          "frame_ms": {
+            "p50": 9.2671,
+            "p95": 74.038,
+            "p99": 94.3671,
+            "max": 94.3671
+          },
+          "fps": 41.478,
+          "views": {
+            "Auto - Tactical": 64
+          },
+          "main_ms": {
+            "p50": 8.4715,
+            "p95": 73.0754,
+            "p99": 91.1198,
+            "max": 91.1198
+          },
+          "update_ms": {
+            "p50": 1.2111,
+            "p95": 7.5608,
+            "p99": 10.712,
+            "max": 10.712
+          },
+          "post_ms": {
+            "p50": 6.3646,
+            "p95": 64.9715,
+            "p99": 78.7369,
+            "max": 78.7369
+          },
+          "tick_ms": {
+            "p50": 0.2018,
+            "p95": 6.2286,
+            "p99": 8.4873,
+            "max": 8.4873
+          },
+          "render_ms": {},
+          "rss_MiB": 1117.8,
+          "private_MiB": 1524.0,
+          "entity_slots_max": 87946,
+          "faces_max": 79,
+          "live_entities_max": 48175,
+          "roots_added": 0,
+          "roots_created_total": 3886,
+          "image_writes": 156,
+          "image_bytes": 19808256,
+          "image_clone_bytes": 10031104,
+          "micro_visits": 153625,
+          "macro_visits": 0,
+          "ticks": 64,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "moving_peak": 0,
+          "battles_peak": 100,
+          "active_movement_frames": 0,
+          "active_battle_frames": 64
+        },
+        "movement.active": {
+          "samples": 24,
+          "frame_ms": {
+            "p50": 59.2381,
+            "p95": 128.7825,
+            "p99": 136.6506,
+            "max": 136.6506
+          },
+          "fps": 15.943,
+          "views": {
+            "Auto - Division": 24
+          },
+          "main_ms": {
+            "p50": 57.7539,
+            "p95": 125.4872,
+            "p99": 133.6185,
+            "max": 133.6185
+          },
+          "update_ms": {
+            "p50": 24.7714,
+            "p95": 73.2092,
+            "p99": 75.6246,
+            "max": 75.6246
+          },
+          "post_ms": {
+            "p50": 25.9224,
+            "p95": 55.9511,
+            "p99": 56.7854,
+            "max": 56.7854
+          },
+          "tick_ms": {
+            "p50": 11.7984,
+            "p95": 35.3949,
+            "p99": 38.3986,
+            "max": 38.3986
+          },
+          "render_ms": {},
+          "rss_MiB": 1107.9,
+          "private_MiB": 1513.4,
+          "entity_slots_max": 87946,
+          "faces_max": 297,
+          "live_entities_max": 55754,
+          "roots_added": 0,
+          "roots_created_total": 3886,
+          "image_writes": 16,
+          "image_bytes": 3170304,
+          "image_clone_bytes": 3170304,
+          "micro_visits": 234625,
+          "macro_visits": 178375,
+          "ticks": 24,
+          "backlog_max": 0,
+          "discarded_ns": 0,
+          "moving_peak": 19300,
+          "battles_peak": 0,
+          "active_movement_frames": 23,
+          "active_battle_frames": 0
+        }
+      },
+      "active_mean_ms": {
+        "batch_ns": 15.1183,
+        "update_ns": 30.6242,
+        "post_update_ns": 28.6912,
+        "micro_update_us": 12.1309,
+        "macro_update_us": 14.2752,
+        "formation_projection_us": 0.3245
+      },
+      "peak_MiB": 1133.8
+    }
+  }
+}

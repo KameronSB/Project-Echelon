@@ -1,5 +1,23 @@
 # Architecture
 
+## Production and Formation UX V1.1
+
+[Production and Templates](production-formation-ux-v1-1.md) share the national
+strip and presentation primitives. The left dock keeps the map visible.
+The library and draft editor use a centred popup. Play systems suspend
+under the existing session guard. The clock indicator reflects this guard
+without overwriting the chosen speed or pause state. The command boundary
+continues to accept explicit production and template transactions.
+
+The production view keeps cumulative factory targets separate from stable
+line identity. It updates allocation slots and quantities on command results
+and rebuilds the visible window on structural changes. The library retains a
+country and revision keyed list of matching template keys. The query and
+draft are local to the session. Each editor pane reads the same draft and
+quoted establishment. A change to the selected group can rebuild its grid
+without pricing the formation or recreating the type palette. See the
+[acceptance record](evidence/production-formation-ux-v1-1/README.md).
+
 ## Equipment and Production V1
 
 [Equipment and Production](equipment-production-v1.md) extends country supply production

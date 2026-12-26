@@ -149,7 +149,7 @@ When implementing or redesigning a feature that has a comparable HOI4 mechanic:
 
 - Research and inspect the actual HOI4 feature, interface and player workflow before implementation.
 - Default to familiar HOI4 interaction patterns, shortcuts, navigation, panel placement, visual hierarchy and feedback unless the user explicitly requests a different approach.
-- Use HOI4's gameplay logic as a starting reference where compatible with Echelon's architecture and design objectives.
+- Default to HOI4 gameplay conventions where compatible with Echelon's architecture and design objectives, unless explicitly instructed otherwise.
 - Prefer map-preserving side panels for national management and compact centred popups for detailed editors.
 - Prefer visual controls, recognisable symbols, meaningful progress bars and contextual tooltips over developer-oriented text lists.
 - Make primary features discoverable through visible buttons. Keyboard shortcuts must supplement, not replace, visible navigation.

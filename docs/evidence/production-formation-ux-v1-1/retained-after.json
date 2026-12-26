@@ -1,0 +1,367 @@
+{
+  "peak_working_set_bytes": 19775488,
+  "workers_sha256": {
+    "timed": "4a02c43a407410b5fc432f5bbf4a7a33e099c842330cdd619b99c7920cdae6b3",
+    "counted": "8a8f854e1e1338ed4f3af07c8ff00b82fe533fa5a9bf13c0f0b0c49500882b5e"
+  },
+  "cases": {
+    "small": {
+      "digest": "52e927c108566a2f28b00eb30a4c90c7b7ab52ff9bef61b609b86878ee3f8293",
+      "phases": {
+        "closed": {
+          "n": 500,
+          "total_ns": 38224800,
+          "p50_ns": 69000,
+          "p95_ns": 141000,
+          "p99_ns": 168900,
+          "max_ns": 185200,
+          "entities": 32,
+          "calls": 10227,
+          "bytes": 1937528,
+          "updates_per_second": 13080.5
+        },
+        "production_close": {
+          "n": 100,
+          "total_ns": 26477100,
+          "p50_ns": 246000,
+          "p95_ns": 420400,
+          "p99_ns": 446500,
+          "max_ns": 479700,
+          "entities": 512,
+          "calls": 2283,
+          "bytes": 581616,
+          "updates_per_second": 3776.8
+        },
+        "production_open": {
+          "n": 101,
+          "total_ns": 35480900,
+          "p50_ns": 333200,
+          "p95_ns": 497900,
+          "p99_ns": 543700,
+          "max_ns": 1318200,
+          "entities": 512,
+          "calls": 28146,
+          "bytes": 2492513,
+          "updates_per_second": 2846.6
+        },
+        "production_idle": {
+          "n": 500,
+          "total_ns": 36610700,
+          "p50_ns": 71800,
+          "p95_ns": 126000,
+          "p99_ns": 144200,
+          "max_ns": 171000,
+          "entities": 512,
+          "calls": 9710,
+          "bytes": 1873840,
+          "updates_per_second": 13657.2
+        },
+        "factory_edit": {
+          "n": 200,
+          "total_ns": 25539900,
+          "p50_ns": 124800,
+          "p95_ns": 170900,
+          "p99_ns": 230000,
+          "max_ns": 298800,
+          "entities": 512,
+          "calls": 13390,
+          "bytes": 1271769,
+          "updates_per_second": 7830.9
+        },
+        "library_close": {
+          "n": 100,
+          "total_ns": 20185000,
+          "p50_ns": 202600,
+          "p95_ns": 307200,
+          "p99_ns": 328300,
+          "max_ns": 462700,
+          "entities": 512,
+          "calls": 1948,
+          "bytes": 375856,
+          "updates_per_second": 4954.2
+        },
+        "library_open": {
+          "n": 101,
+          "total_ns": 24413200,
+          "p50_ns": 239700,
+          "p95_ns": 339100,
+          "p99_ns": 372000,
+          "max_ns": 667800,
+          "entities": 512,
+          "calls": 20105,
+          "bytes": 1097874,
+          "updates_per_second": 4137.1
+        },
+        "library_idle": {
+          "n": 500,
+          "total_ns": 47130700,
+          "p50_ns": 92400,
+          "p95_ns": 143900,
+          "p99_ns": 190800,
+          "max_ns": 401800,
+          "entities": 512,
+          "calls": 9709,
+          "bytes": 1873336,
+          "updates_per_second": 10608.8
+        },
+        "library_page": {
+          "n": 200,
+          "total_ns": 65312100,
+          "p50_ns": 311500,
+          "p95_ns": 475500,
+          "p99_ns": 535600,
+          "max_ns": 716000,
+          "entities": 512,
+          "calls": 36886,
+          "bytes": 1455544,
+          "updates_per_second": 3062.2
+        },
+        "designer_back": {
+          "n": 100,
+          "total_ns": 71701500,
+          "p50_ns": 671100,
+          "p95_ns": 1175700,
+          "p99_ns": 1289900,
+          "max_ns": 1333200,
+          "entities": 1024,
+          "calls": 18506,
+          "bytes": 1220012,
+          "updates_per_second": 1394.7
+        },
+        "designer_open": {
+          "n": 101,
+          "total_ns": 85152400,
+          "p50_ns": 817300,
+          "p95_ns": 1212200,
+          "p99_ns": 1305200,
+          "max_ns": 1872900,
+          "entities": 1024,
+          "calls": 83910,
+          "bytes": 7778765,
+          "updates_per_second": 1186.1
+        },
+        "designer_idle": {
+          "n": 500,
+          "total_ns": 46780400,
+          "p50_ns": 94600,
+          "p95_ns": 140800,
+          "p99_ns": 165800,
+          "max_ns": 278800,
+          "entities": 1024,
+          "calls": 9709,
+          "bytes": 1873336,
+          "updates_per_second": 10688.2
+        },
+        "designer_focus": {
+          "n": 200,
+          "total_ns": 164433200,
+          "p50_ns": 776600,
+          "p95_ns": 1238700,
+          "p99_ns": 1327800,
+          "max_ns": 1389900,
+          "entities": 2048,
+          "calls": 109294,
+          "bytes": 7671352,
+          "updates_per_second": 1216.3
+        }
+      }
+    },
+    "large": {
+      "digest": "ff9f4d0b881952bc145d6ce93bbbf9214381820c77a803dcb89eac44a9d4c944",
+      "phases": {
+        "closed": {
+          "n": 500,
+          "total_ns": 45720400,
+          "p50_ns": 90600,
+          "p95_ns": 138000,
+          "p99_ns": 191100,
+          "max_ns": 333600,
+          "entities": 32,
+          "calls": 10228,
+          "bytes": 1938032,
+          "updates_per_second": 10936.0
+        },
+        "production_close": {
+          "n": 100,
+          "total_ns": 86156200,
+          "p50_ns": 826200,
+          "p95_ns": 1426300,
+          "p99_ns": 1575100,
+          "max_ns": 1725500,
+          "entities": 2048,
+          "calls": 2367,
+          "bytes": 1141984,
+          "updates_per_second": 1160.7
+        },
+        "production_open": {
+          "n": 101,
+          "total_ns": 113544900,
+          "p50_ns": 1111800,
+          "p95_ns": 1696900,
+          "p99_ns": 1831800,
+          "max_ns": 2463400,
+          "entities": 2048,
+          "calls": 130074,
+          "bytes": 9962371,
+          "updates_per_second": 889.5
+        },
+        "production_idle": {
+          "n": 500,
+          "total_ns": 45155800,
+          "p50_ns": 89200,
+          "p95_ns": 134000,
+          "p99_ns": 166100,
+          "max_ns": 264400,
+          "entities": 2048,
+          "calls": 9709,
+          "bytes": 1873336,
+          "updates_per_second": 11072.8
+        },
+        "factory_edit": {
+          "n": 200,
+          "total_ns": 30478300,
+          "p50_ns": 148000,
+          "p95_ns": 203500,
+          "p99_ns": 230900,
+          "max_ns": 294600,
+          "entities": 2048,
+          "calls": 25889,
+          "bytes": 2105365,
+          "updates_per_second": 6562.0
+        },
+        "grouped_allocation": {
+          "n": 200,
+          "total_ns": 29142700,
+          "p50_ns": 141200,
+          "p95_ns": 209300,
+          "p99_ns": 252200,
+          "max_ns": 337900,
+          "entities": 2048,
+          "calls": 26885,
+          "bytes": 2167840,
+          "updates_per_second": 6862.8
+        },
+        "library_close": {
+          "n": 100,
+          "total_ns": 20976700,
+          "p50_ns": 202100,
+          "p95_ns": 296900,
+          "p99_ns": 395200,
+          "max_ns": 400900,
+          "entities": 2048,
+          "calls": 1948,
+          "bytes": 375856,
+          "updates_per_second": 4767.2
+        },
+        "library_open": {
+          "n": 101,
+          "total_ns": 26936000,
+          "p50_ns": 256500,
+          "p95_ns": 365300,
+          "p99_ns": 515800,
+          "max_ns": 544100,
+          "entities": 2048,
+          "calls": 20711,
+          "bytes": 2726802,
+          "updates_per_second": 3749.6
+        },
+        "library_idle": {
+          "n": 500,
+          "total_ns": 47905700,
+          "p50_ns": 93700,
+          "p95_ns": 144500,
+          "p99_ns": 184400,
+          "max_ns": 467000,
+          "entities": 2048,
+          "calls": 9709,
+          "bytes": 1873336,
+          "updates_per_second": 10437.2
+        },
+        "library_page": {
+          "n": 200,
+          "total_ns": 62642800,
+          "p50_ns": 312100,
+          "p95_ns": 445800,
+          "p99_ns": 499700,
+          "max_ns": 531800,
+          "entities": 2048,
+          "calls": 36885,
+          "bytes": 1455040,
+          "updates_per_second": 3192.7
+        },
+        "library_search": {
+          "n": 100,
+          "total_ns": 81919000,
+          "p50_ns": 764800,
+          "p95_ns": 1199200,
+          "p99_ns": 1325700,
+          "max_ns": 1518100,
+          "entities": 2048,
+          "calls": 7145,
+          "bytes": 477396,
+          "updates_per_second": 1220.7
+        },
+        "library_clear": {
+          "n": 100,
+          "total_ns": 33442400,
+          "p50_ns": 328800,
+          "p95_ns": 463100,
+          "p99_ns": 519000,
+          "max_ns": 542400,
+          "entities": 2048,
+          "calls": 18589,
+          "bytes": 771428,
+          "updates_per_second": 2990.2
+        },
+        "designer_back": {
+          "n": 100,
+          "total_ns": 76751000,
+          "p50_ns": 728900,
+          "p95_ns": 1175200,
+          "p99_ns": 1258300,
+          "max_ns": 1399700,
+          "entities": 2048,
+          "calls": 18445,
+          "bytes": 730028,
+          "updates_per_second": 1302.9
+        },
+        "designer_open": {
+          "n": 101,
+          "total_ns": 87792200,
+          "p50_ns": 864600,
+          "p95_ns": 1211200,
+          "p99_ns": 1355200,
+          "max_ns": 1935500,
+          "entities": 2048,
+          "calls": 83654,
+          "bytes": 6678077,
+          "updates_per_second": 1150.4
+        },
+        "designer_idle": {
+          "n": 500,
+          "total_ns": 50498500,
+          "p50_ns": 98200,
+          "p95_ns": 159000,
+          "p99_ns": 189200,
+          "max_ns": 307800,
+          "entities": 2048,
+          "calls": 9709,
+          "bytes": 1873336,
+          "updates_per_second": 9901.3
+        },
+        "designer_focus": {
+          "n": 200,
+          "total_ns": 160194800,
+          "p50_ns": 792300,
+          "p95_ns": 1216600,
+          "p99_ns": 1311800,
+          "max_ns": 1374900,
+          "entities": 2048,
+          "calls": 109292,
+          "bytes": 7621696,
+          "updates_per_second": 1248.5
+        }
+      }
+    }
+  }
+}
