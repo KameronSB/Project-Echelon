@@ -50,6 +50,7 @@ fn search_and_card_copy_preserve_history_and_cancel_keeps_the_draft() {
     for a in [
         Action::Open,
         Action::New(Regiment),
+        Action::Slot(ROOT, false, 0),
         Action::Add(Infantry),
         Action::Save,
         Action::Library,
@@ -80,7 +81,8 @@ fn search_and_card_copy_preserve_history_and_cancel_keeps_the_draft() {
     let copy = selected(app.world()).unwrap();
     assert_eq!(comparison(app.world()), Some(original));
     assert_ne!(original.id, copy.id);
-    press(&mut app, Action::Add(LightArtillery));
+    press(&mut app, Action::Slot(ROOT, false, 1));
+    press(&mut app, Action::Add(Infantry));
     let before = draft(app.world()).cloned();
     press(&mut app, Action::Close);
     app.world_mut()
@@ -109,7 +111,9 @@ fn retained_controls_publish_duplicate_and_edit_both_countries() {
         for action in [
             Action::Open,
             Action::New(Regiment),
+            Action::Slot(ROOT, false, 0),
             Action::Add(Infantry),
+            Action::Slot(ROOT, false, 1),
             Action::Add(Infantry),
         ] {
             press(&mut app, action);
@@ -133,8 +137,9 @@ fn retained_controls_publish_duplicate_and_edit_both_countries() {
         assert_eq!(focused(app.world()), Some(TemplateSlotId(1)));
         for action in [
             Action::Support,
+            Action::Slot(ROOT, true, 0),
             Action::Company(CompanyKind::AntiTank),
-            Action::Allocate(0),
+            Action::Establish(ech_sim::CompanyAllocation::Distributed),
             Action::Save,
         ] {
             press(&mut app, action);
@@ -170,6 +175,7 @@ fn keyboard_rename_and_discard_keep_the_library_intact() {
         .reset_all();
     assert!(is_open(app.world()));
     press(&mut app, Action::New(Regiment));
+    press(&mut app, Action::Slot(ROOT, false, 0));
     assert!(button(app.world_mut(), Action::Save).is_none());
     assert!(button(app.world_mut(), Action::Add(BattalionType::LightAntiTank)).is_none());
     press(&mut app, Action::Add(BattalionType::HeavyAntiTank));
@@ -189,6 +195,7 @@ fn keyboard_rename_and_discard_keep_the_library_intact() {
     assert!(!renaming(app.world()));
     let key = selected(app.world()).unwrap();
     assert_eq!(draft(app.world()).unwrap().name, name);
+    press(&mut app, Action::Slot(ROOT, false, 0));
     press(&mut app, Action::Remove(0));
     press(&mut app, Action::Close);
     press(&mut app, Action::Keep);
@@ -206,118 +213,106 @@ fn keyboard_rename_and_discard_keep_the_library_intact() {
     assert!(button(app.world_mut(), Action::Load(key)).is_none());
 }
 
-#[test]
-fn repeated_regiment_keeps_display_order_and_remainder_recipients() {
-    let mut editor = Editor::default();
-    editor.start(Division);
-    editor.edit(Action::Group(Regiment)).unwrap();
-    editor.edit(Action::Add(Infantry)).unwrap();
-    for i in 0..12 {
-        editor.edit(Action::Add(LightArtillery)).unwrap();
-        editor.edit(Action::Move(i, true)).unwrap();
-    }
-    editor.edit(Action::Company(CompanyKind::AntiTank)).unwrap();
-    editor.edit(Action::Allocate(0)).unwrap();
-    editor.edit(Action::RepeatGroup).unwrap();
-    let draft = editor.draft.as_ref().unwrap();
-    assert_eq!(draft.summary().unwrap().battalions, 26);
-    for group in draft.groups.iter().skip(1) {
-        let infantry = group.battalions.last().unwrap();
-        assert_eq!(infantry.kind, Infantry);
-        let shares = group.company_shares(group.companies[0]);
-        assert!(
-            shares
-                .iter()
-                .any(|s| s.recipient == Some(infantry.id) && s.equipment == 1)
-        );
+const ROOT: TemplateSlotId = TemplateSlotId(1);
+
+fn steps(app: &mut App, actions: impl IntoIterator<Item = Action>) {
+    for action in actions {
+        press(app, action);
     }
 }
 
 #[test]
-fn five_by_five_artillery_is_editable_with_exact_ids() {
-    let mut ed = Editor::default();
-    ed.start(Division);
-    assert!(ed.invalid.is_some());
-    ed.edit(Action::Group(Regiment)).unwrap();
-    for _ in 0..5 {
-        ed.edit(Action::Add(LightArtillery)).unwrap();
+fn direct_columns_form_real_regiments_then_upgrade_with_replacement_staff() {
+    use Action::*;
+    let mut app = app(FactionId::SideB);
+    steps(&mut app, [Open, New(Division), Column(ROOT), Add(Infantry)]);
+    let before = draft(app.world()).unwrap().clone();
+    let first = before.groups[0].battalions[0].id;
+    assert_eq!(before.summary().unwrap().hq_personnel.total(), 200);
+    assert!(button(app.world_mut(), Add(Infantry)).is_none());
+    steps(&mut app, [Slot(ROOT, false, 0), FormRegiment]);
+    let regt = focused(app.world()).unwrap();
+    assert!(button(app.world_mut(), Save).is_none());
+    for i in 1..3 {
+        press(&mut app, Slot(regt, false, i));
+        assert!(button(app.world_mut(), Add(BattalionType::LightArmour)).is_none());
+        press(&mut app, Add(Infantry));
     }
-    for _ in 0..4 {
-        ed.edit(Action::RepeatGroup).unwrap();
-    }
-    let summary = ed.summary.as_ref().unwrap();
-    assert_eq!((summary.battalions, summary.artillery_guns), (25, 300));
-    assert!(ed.invalid.is_none());
-    assert!(!summary.warnings.is_empty());
-    let last = ed.focus.unwrap();
-    ed.edit(Action::MoveGroup(false)).unwrap();
-    assert_eq!(
-        ed.draft.as_ref().unwrap().groups.get(4).map(|g| g.id),
-        Some(last)
+    assert!(button(app.world_mut(), Slot(regt, false, 3)).is_none());
+    steps(
+        &mut app,
+        [
+            Support,
+            Slot(regt, true, 0),
+            Company(CompanyKind::HqStaff),
+            CloseChoices,
+            Slot(regt, false, 3),
+            Add(Infantry),
+            Support,
+            Slot(regt, true, 0),
+        ],
     );
-    ed.edit(Action::RemoveGroup).unwrap();
-    assert_eq!(ed.summary.as_ref().unwrap().battalions, 20);
+    assert!(button(app.world_mut(), Remove(0)).is_none());
+    steps(&mut app, [CloseChoices, Upgrade, Save]);
+    let updated = draft(app.world()).unwrap();
+    assert_eq!(updated.groups[1].kind, Brigade);
+    assert_eq!(updated.groups[1].battalions[0].id, first);
+    assert_eq!(updated.summary().unwrap().hq_personnel.total(), 300);
+    assert_eq!(updated.summary().unwrap().companies, 0);
 }
 
 #[test]
-fn deep_copies_preserve_organic_structure_and_slot_order() {
-    let mut ed = Editor::default();
-    ed.start(Division);
-    ed.edit(Action::Group(Brigade)).unwrap();
-    let brigade = ed.focus.unwrap();
-    ed.edit(Action::Group(Regiment)).unwrap();
-    ed.edit(Action::Add(Infantry)).unwrap();
-    ed.edit(Action::Add(LightArtillery)).unwrap();
-    ed.edit(Action::Move(1, false)).unwrap();
-    assert_eq!(
-        ed.current().unwrap().battalions.first().unwrap().kind,
-        LightArtillery
-    );
-    ed.edit(Action::Company(CompanyKind::Medical)).unwrap();
-    ed.select(brigade);
-    ed.edit(Action::RepeatGroup).unwrap();
-    assert_eq!(ed.summary.as_ref().unwrap().companies, 2);
-    assert_eq!(ed.summary.as_ref().unwrap().battalions, 4);
-    assert_ne!(ed.focus, Some(brigade));
-    ed.edit(Action::RemoveGroup).unwrap();
-    assert_eq!(ed.draft.as_ref().unwrap().groups.len(), 3);
-    ed.select(brigade);
-    let before = ed.draft.clone();
-    assert!(ed.edit(Action::Group(Division)).is_err());
-    assert_eq!(ed.draft, before);
-}
-
-#[test]
-fn grid_shows_the_saved_division_and_changes_one_role_without_renumbering() {
+fn retained_grid_supports_25_guns_battalions_and_rejects_oversized_draft_copy() {
+    use Action::*;
     let mut app = app(FactionId::SideA);
-    let root = TemplateSlotId(1);
-    for action in [Action::Open, Action::New(Division), Action::Column(root)] {
-        press(&mut app, action);
-    }
-    let palette = button(app.world_mut(), Action::Add(LightArtillery)).unwrap();
-    for _ in 0..5 {
-        press(&mut app, Action::Add(LightArtillery));
-        assert_eq!(
-            button(app.world_mut(), Action::Add(LightArtillery)),
-            Some(palette)
-        );
+    steps(
+        &mut app,
+        [
+            Open,
+            New(Division),
+            Slot(ROOT, true, 0),
+            Company(CompanyKind::HqStaff),
+            CloseChoices,
+            Column(ROOT),
+            Group(Brigade),
+        ],
+    );
+    let first = focused(app.world()).unwrap();
+    for i in 0..5 {
+        steps(&mut app, [Slot(first, false, i), Add(LightArtillery)]);
     }
     for _ in 0..4 {
-        press(&mut app, Action::RepeatGroup);
+        press(&mut app, RepeatGroup);
     }
-    press(&mut app, Action::Save);
-    let original = draft(app.world()).unwrap().clone();
-    for group in original.groups.iter().skip(1) {
+    assert!(button(app.world_mut(), RepeatGroup).is_none());
+    let before = draft(app.world()).cloned();
+    assert!(
+        app.world_mut()
+            .resource_mut::<Designer>()
+            .editor
+            .edit(RepeatGroup)
+            .is_err()
+    );
+    assert_eq!(draft(app.world()), before.as_ref());
+    press(&mut app, Save);
+    let mut expected = draft(app.world()).unwrap().clone();
+    let s = expected.summary().unwrap();
+    assert_eq!((s.battalions, s.artillery_guns), (25, 300));
+    assert!(!s.warnings.is_empty());
+    for group in expected.groups.iter().skip(1) {
         for i in 0..5 {
-            assert!(button(app.world_mut(), Action::Slot(group.id, false, i)).is_some());
+            assert!(button(app.world_mut(), Slot(group.id, false, i)).is_some());
         }
     }
-    let group = &original.groups[3];
-    let different = Action::Slot(group.id, false, 2);
-    press(&mut app, different);
-    let before = draft(app.world()).unwrap().clone();
-    assert_eq!(before, original);
-    let quote = button(app.world_mut(), Action::Report(Report::Equipment)).unwrap();
+    let slot = Slot(expected.groups[3].id, false, 2);
+    press(&mut app, slot);
+    assert!(button(app.world_mut(), Add(Infantry)).is_none());
+    let picker = button(app.world_mut(), Add(BattalionType::HeavyArtillery)).unwrap();
+    app.update();
+    assert_eq!(
+        button(app.world_mut(), Add(BattalionType::HeavyArtillery)),
+        Some(picker)
+    );
     app.world_mut()
         .resource_mut::<ButtonInput<KeyCode>>()
         .press(KeyCode::Escape);
@@ -325,89 +320,299 @@ fn grid_shows_the_saved_division_and_changes_one_role_without_renumbering() {
     app.world_mut()
         .resource_mut::<ButtonInput<KeyCode>>()
         .reset_all();
-    assert!(app.world().resource::<Designer>().editor.target.is_none());
-    assert_eq!(
-        button(app.world_mut(), Action::Report(Report::Equipment)),
-        Some(quote)
-    );
-    press(&mut app, different);
-    press(&mut app, Action::Add(Infantry));
-    let mut expected = original;
-    expected.groups[3].battalions[2].kind = Infantry;
+    assert!(button(app.world_mut(), Add(BattalionType::HeavyArtillery)).is_none());
     assert_eq!(draft(app.world()), Some(&expected));
-    assert_eq!(
-        app.world().resource::<Designer>().editor.summary.as_ref(),
-        Some(&expected.summary().unwrap())
-    );
-    press(&mut app, Action::Save);
-    assert_eq!(selected(app.world()).unwrap().version, 2);
-}
-
-#[test]
-fn hierarchy_support_and_direct_slots_keep_separate_owners() {
-    let mut app = app(FactionId::SideB);
-    let root = TemplateSlotId(1);
-    let brigade = TemplateSlotId(2);
-    let regiment = TemplateSlotId(3);
-    for action in [
-        Action::Open,
-        Action::New(Division),
-        Action::Group(Brigade),
-        Action::Expand(brigade),
-        Action::Group(Regiment),
-        Action::Slot(regiment, false, 0),
-        Action::Add(Infantry),
-        Action::Support,
-        Action::Company(CompanyKind::AntiTank),
-        Action::Allocate(0),
-        Action::Slot(regiment, true, 0),
-        Action::Company(CompanyKind::Medical),
-        Action::Expand(brigade),
-    ] {
-        press(&mut app, action);
-    }
-    assert!(button(app.world_mut(), Action::Slot(regiment, false, 0)).is_none());
-    assert!(button(app.world_mut(), Action::Support).is_none());
-    press(&mut app, Action::Slot(root, false, 0));
-    press(&mut app, Action::Add(LightArtillery));
-    press(&mut app, Action::Expand(brigade));
-    assert!(button(app.world_mut(), Action::Slot(regiment, false, 0)).is_some());
-    press(&mut app, Action::Save);
-    let design = draft(app.world()).unwrap();
-    assert_eq!(design.groups[0].battalions[0].kind, LightArtillery);
-    assert_eq!(design.groups[2].parent, Some(brigade));
-    assert_eq!(design.groups[2].companies.len(), 1);
-    let company = design.groups[2].companies[0];
-    assert_eq!(company.kind, CompanyKind::Medical);
-    assert_eq!(company.allocation, ech_sim::CompanyAllocation::Distributed);
-}
-
-#[test]
-fn pages_bound_the_grid_without_losing_late_groups_or_battalions() {
-    let mut app = app(FactionId::SideB);
-    for action in [Action::Open, Action::New(Division), Action::Group(Regiment)] {
-        press(&mut app, action);
-    }
-    for _ in 0..6 {
-        press(&mut app, Action::Add(Infantry));
-    }
-    for _ in 0..5 {
-        press(&mut app, Action::RepeatGroup);
-    }
-    let last = focused(app.world()).unwrap();
-    assert!(button(app.world_mut(), Action::Slot(last, false, 0)).is_some());
-    press(&mut app, Action::SlotPage(true));
-    press(&mut app, Action::Slot(last, false, 5));
-    press(&mut app, Action::Move(5, false));
-    assert!(button(app.world_mut(), Action::Remove(4)).is_some());
-    press(&mut app, Action::GroupPage(false));
-    assert!(button(app.world_mut(), Action::Slot(last, false, 0)).is_none());
-    press(&mut app, Action::GroupPage(true));
-    press(&mut app, Action::Select(last));
-    press(&mut app, Action::RemoveGroup);
+    steps(&mut app, [slot, Add(BattalionType::HeavyArtillery)]);
+    expected.groups[3].battalions[2].kind = BattalionType::HeavyArtillery;
+    assert_eq!(draft(app.world()), Some(&expected));
+    steps(&mut app, [MoveGroup(false), RemoveGroup]);
     assert_eq!(
         draft(app.world()).unwrap().summary().unwrap().battalions,
-        30
+        20
     );
-    assert!(button(app.world_mut(), Action::GroupPage(true)).is_none());
+}
+
+#[test]
+fn nested_brigade_requires_two_regiments_and_copies_support_without_renumbering() {
+    use Action::*;
+    use ech_sim::CompanyAllocation::{Distributed, PerBattalion};
+    let mut app = app(FactionId::SideB);
+    steps(
+        &mut app,
+        [Open, New(Division), Column(ROOT), Group(Brigade)],
+    );
+    let brigade = focused(app.world()).unwrap();
+    steps(
+        &mut app,
+        [Expand(brigade), Column(brigade), Group(Regiment)],
+    );
+    let regiment = focused(app.world()).unwrap();
+    steps(
+        &mut app,
+        [
+            Slot(regiment, false, 0),
+            Add(Infantry),
+            Slot(regiment, false, 1),
+            Add(Infantry),
+            Slot(regiment, false, 1),
+            Move(1, false),
+            CloseChoices,
+            Support,
+            Slot(regiment, true, 0),
+        ],
+    );
+    assert!(button(app.world_mut(), Company(CompanyKind::Medical)).is_none());
+    assert!(button(app.world_mut(), Company(CompanyKind::HqStaff)).is_none());
+    steps(
+        &mut app,
+        [Company(CompanyKind::Mortar), Establish(Distributed)],
+    );
+    let shared = draft(app.world()).unwrap().preview().unwrap();
+    steps(
+        &mut app,
+        [Establish(PerBattalion), CloseChoices, RepeatGroup],
+    );
+    let twice = draft(app.world()).unwrap().summary().unwrap();
+    assert_eq!((twice.companies, twice.battalions), (2, 4));
+    assert!(twice.company_personnel.total() < 2 * shared.company_personnel.total());
+    steps(
+        &mut app,
+        [Expand(brigade), Select(brigade), RepeatGroup, Save],
+    );
+    let d = draft(app.world()).unwrap();
+    assert_eq!(d.summary().unwrap().battalions, 8);
+    for group in d.groups.iter().filter(|g| g.kind == Regiment) {
+        assert!(group.battalions[0].id > group.battalions[1].id);
+        assert_eq!(group.companies[0].allocation, PerBattalion);
+    }
+}
+
+#[test]
+fn physical_support_uses_the_fifth_slot_and_does_not_displace_direct_battalions() {
+    use Action::*;
+    use ech_sim::CompanyAllocation::CentralBattalion;
+    let mut app = app(FactionId::SideA);
+    steps(
+        &mut app,
+        [
+            Open,
+            New(Division),
+            Column(ROOT),
+            Add(Infantry),
+            Column(ROOT),
+            Add(LightArtillery),
+            Slot(ROOT, true, 0),
+            Company(CompanyKind::Medical),
+            Establish(CentralBattalion),
+            CloseChoices,
+        ],
+    );
+    for (i, k) in [
+        CompanyKind::Signals,
+        CompanyKind::Transport,
+        CompanyKind::Supply,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        steps(
+            &mut app,
+            [Slot(ROOT, true, i + 1), Company(k), CloseChoices],
+        );
+    }
+    steps(
+        &mut app,
+        [Slot(ROOT, true, 4), Add(BattalionType::CombatEngineer)],
+    );
+    assert!(button(app.world_mut(), Slot(ROOT, true, 5)).is_none());
+    steps(
+        &mut app,
+        [
+            Slot(ROOT, false, 0),
+            Move(0, true),
+            Inspect,
+            Action::Report(super::Report::Equipment),
+            Collapse,
+        ],
+    );
+    let d = draft(app.world()).cloned().unwrap();
+    assert_eq!(d.groups[0].battalions[0].kind, LightArtillery);
+    assert_eq!(d.capacity(ROOT).unwrap().support, 5);
+    assert_eq!(d.capacity(ROOT).unwrap().combat, 2);
+    assert!(button(app.world_mut(), Slot(ROOT, false, 0)).is_none());
+    steps(&mut app, [Collapse, Save]);
+    assert_eq!(draft(app.world()), Some(&d));
+}
+
+#[test]
+fn scaled_drag_keeps_the_window_on_screen_and_preserves_a_picker() {
+    use Action::*;
+    let mut app = app(FactionId::SideB);
+    app.init_resource::<ButtonInput<MouseButton>>();
+    app.world_mut().resource_mut::<UiScale>().0 = 1.25;
+    steps(&mut app, [Open, New(Regiment), Slot(ROOT, false, 0)]);
+    let handle = button(app.world_mut(), Drag).unwrap();
+    let before = draft(app.world()).cloned();
+    let cursor = |app: &mut App, point| {
+        let world = app.world_mut();
+        world
+            .query_filtered::<&mut Window, With<PrimaryWindow>>()
+            .single_mut(world)
+            .unwrap()
+            .set_cursor_position(Some(point));
+    };
+    cursor(&mut app, Vec2::new(170., 68.));
+    app.world_mut()
+        .resource_mut::<ButtonInput<MouseButton>>()
+        .press(MouseButton::Left);
+    app.world_mut()
+        .entity_mut(handle)
+        .insert(Interaction::Pressed);
+    app.update();
+    app.world_mut()
+        .resource_mut::<ButtonInput<MouseButton>>()
+        .clear();
+    cursor(&mut app, Vec2::new(1., 1.));
+    app.update();
+    assert_eq!(position(app.world()), Some(Vec2::new(0., 6.)));
+    assert!(
+        app.world()
+            .resource::<UiInputCapture>()
+            .blocks_map_pointer()
+    );
+    app.world_mut()
+        .resource_mut::<ButtonInput<MouseButton>>()
+        .release(MouseButton::Left);
+    app.world_mut().entity_mut(handle).insert(Interaction::None);
+    app.update();
+    assert_eq!(button(app.world_mut(), Drag), Some(handle));
+    press(&mut app, Collapse);
+    assert!(collapsed(app.world()));
+    press(&mut app, Collapse);
+    assert_eq!(popup(app.world()), Some((false, false, false)));
+    assert_eq!(draft(app.world()), before.as_ref());
+    assert_eq!(position(app.world()), Some(Vec2::new(0., 6.)));
+    steps(&mut app, [Add(Infantry), Save]);
+    assert_eq!(position(app.world()), Some(Vec2::new(0., 6.)));
+}
+
+#[test]
+fn conversion_review_is_local_until_save_and_preserves_the_legacy_revision() {
+    use Action::*;
+    let side = FactionId::SideA;
+    let mut app = app(side);
+    let mut state = app.world().resource::<SimulationResource>().state().clone();
+    let base = state.seed_legacy_regiment(CountryId::legacy(side)).unwrap();
+    let old = state.templates().get(base).unwrap().draft.clone();
+    app.insert_resource(SimulationResource::for_player(state, side));
+    steps(&mut app, [Open, Load(base)]);
+    assert_eq!(conversion(app.world()), Some((true, false)));
+    assert!(button(app.world_mut(), Rename).is_none());
+    assert!(button(app.world_mut(), Save).is_none());
+    assert!(button(app.world_mut(), Duplicate).is_none());
+    press(&mut app, Convert);
+    assert_eq!(comparison(app.world()), Some(base));
+    assert_eq!(conversion(app.world()), Some((false, true)));
+    assert_eq!(draft(app.world()).unwrap().groups[0].kind, Brigade);
+    assert_eq!(
+        app.world()
+            .resource::<SimulationResource>()
+            .state()
+            .templates()
+            .revision(),
+        1
+    );
+    press(&mut app, Save);
+    assert_eq!(conversion(app.world()), Some((false, false)));
+    let library = app
+        .world()
+        .resource::<SimulationResource>()
+        .state()
+        .templates();
+    assert_eq!(library.get(base).unwrap().draft, old);
+    let key = selected(app.world()).unwrap();
+    assert_eq!((key.id, key.version), (base.id, 2));
+}
+
+#[test]
+fn manual_rebuild_can_split_roles_and_save_the_same_history_from_a_child() {
+    use Action::*;
+    let side = FactionId::SideB;
+    let mut app = app(side);
+    let mut state = app.world().resource::<SimulationResource>().state().clone();
+    let base = state.seed_legacy_regiment(CountryId::legacy(side)).unwrap();
+    let original = state.templates().get(base).unwrap().clone();
+
+    // The fixed opening only seeds a uniform Regiment. Exercise the manual
+    // review path with a mixed local copy, leaving the publication untouched.
+    let mut mixed = original.clone();
+    let regiment = &mut mixed.draft.groups[0];
+    regiment.battalions.truncate(3);
+    regiment.battalions[2].kind = LightArtillery;
+    regiment.companies.push(ech_sim::SupportCompany {
+        kind: CompanyKind::Mortar,
+        allocation: ech_sim::CompanyAllocation::Central,
+    });
+    assert_eq!(
+        mixed.conversion_draft(),
+        Err(ech_sim::TemplateError::ManualConversion)
+    );
+    app.insert_resource(SimulationResource::for_player(state, side));
+    press(&mut app, Open);
+    {
+        let mut ui = app.world_mut().resource_mut::<Designer>();
+        ui.editor.load(&mixed);
+        ui.redraw = true;
+    }
+    app.update();
+    assert!(button(app.world_mut(), Convert).is_none());
+    for kind in [Regiment, Brigade, Division] {
+        assert!(button(app.world_mut(), Rebuild(kind)).is_some());
+    }
+    steps(
+        &mut app,
+        [
+            Rebuild(Division),
+            Column(ROOT),
+            Add(LightArtillery),
+            Column(ROOT),
+            Group(Regiment),
+        ],
+    );
+    let child = focused(app.world()).unwrap();
+    assert_ne!(child, ROOT);
+    steps(
+        &mut app,
+        [
+            Slot(child, false, 0),
+            Add(Infantry),
+            Slot(child, false, 1),
+            Add(Infantry),
+            Support,
+            Slot(child, true, 0),
+            Company(CompanyKind::Mortar),
+            CloseChoices,
+        ],
+    );
+    assert_eq!(focused(app.world()), Some(child));
+    assert_eq!(selected(app.world()), Some(base));
+    assert_eq!(comparison(app.world()), Some(base));
+    assert_eq!(conversion(app.world()), Some((false, true)));
+    press(&mut app, Save);
+    let key = selected(app.world()).unwrap();
+    assert_eq!((key.id, key.version), (base.id, 2));
+    let library = app
+        .world()
+        .resource::<SimulationResource>()
+        .state()
+        .templates();
+    assert_eq!(library.get(base), Some(&original));
+    let revised = library.get(key).unwrap();
+    assert_eq!(revised.rules, ech_sim::TemplateRules::V2);
+    assert_eq!(revised.draft.groups[0].kind, Division);
+    assert_eq!(
+        revised.draft.groups[1].companies,
+        mixed.draft.groups[0].companies
+    );
+    assert_eq!(revised.summary.battalions, 3);
 }

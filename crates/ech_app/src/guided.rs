@@ -22,6 +22,8 @@ use ech_sim::{FactionId, FormationId, GameState, TacticalAdvanceMode, Territoria
 
 #[path = "guided/design.rs"]
 mod design;
+#[path = "guided/designer_probe.rs"]
+mod designer_probe;
 #[path = "guided/fire.rs"]
 pub(crate) mod fire;
 #[path = "guided/industry.rs"]
@@ -582,15 +584,13 @@ fn activation(
 ) {
     use crate::industry::Action as A;
     use industry::Stage as S;
-    if !guide.key.starts_with("ux-") {
+    if !guide.key.starts_with("ux-") && !guide.key.starts_with("design-") {
         return;
     }
     guide.activated = match guide.current() {
-        Some(Goal::Design(design::Stage::Edit(crate::designer::Action::Open, _))) => {
-            designs.iter().any(|(a, i, e)| {
-                *a == crate::designer::Action::Open && e.0 && *i == Interaction::Pressed
-            })
-        }
+        Some(Goal::Design(design::Stage::Edit(action, _))) => designs
+            .iter()
+            .any(|(a, i, e)| *a == action && e.0 && *i == Interaction::Pressed),
         Some(Goal::Industry(stage)) => industry.iter().any(|(a, i, e)| {
             e.0 && *i == Interaction::Pressed
                 && matches!(
@@ -744,7 +744,7 @@ pub(super) fn start(world: &mut World, review: Review) {
 }
 
 fn lesson_side(key: &str) -> FactionId {
-    if key == "ux-country-b" {
+    if matches!(key, "ux-country-b" | "design-v2-roles" | "design-v2-size") {
         FactionId::SideB
     } else {
         FactionId::SideA
@@ -816,6 +816,9 @@ fn guide_position(strip: Rect, size: Vec2, marker: Option<Rect>) -> (Val, Val) {
 fn refresh(world: &mut World, guide: &mut Guide, action: Option<Control>) {
     if action == Some(Control::Locate) {
         if let Some(goal) = guide.current() {
+            if let Goal::Design(design::Stage::Edit(action, _)) = goal {
+                crate::designer::reveal(world, action);
+            }
             let state = world.resource::<SimulationResource>().state();
             let hq = |id| state.oob().formation(id)?.hq_unit();
             let cell = match goal {
@@ -873,7 +876,11 @@ fn refresh(world: &mut World, guide: &mut Guide, action: Option<Control>) {
         && let Some(panel) = world.get::<ComputedNode>(guide.root)
     {
         let size = panel.size() * panel.inverse_scale_factor();
-        let position = if crate::designer::is_open(world) {
+        let position = if crate::designer::is_open(world)
+            && !crate::designer::collapsed(world)
+            && strip.width() < 1170.
+            && rect.is_none_or(|r| r.max.x < strip.width() - size.x - 14. || r.min.y > size.y + 14.)
+        {
             (px(8.), px(8.))
         } else {
             guide_position(strip, size, rect)

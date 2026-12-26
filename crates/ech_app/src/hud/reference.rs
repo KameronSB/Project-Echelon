@@ -135,8 +135,8 @@ const GROUPS: &[(&str, &[(&str, &str)])] = &[
                 "Inspect the selected command or unit and set its replacement priority. With no eligible selection, review national stockpiles.",
             ),
             (
-                "Templates [F2]",
-                "Search your country's library or create a formation. Saving a template leaves deployed units unchanged. Use Save Game to keep it on disk.",
+                "Unit Template [F2]",
+                "Move or roll up the designer while time runs. Click + to add eligible units. Save publishes a template. Save Game keeps it on disk.",
             ),
         ],
     ),

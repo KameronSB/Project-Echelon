@@ -4,6 +4,7 @@ use super::*;
 use crate::designer::{self, Action};
 use ech_sim::{
     BattalionType, CompanyAllocation, CompanyKind, FormationKind, TemplateId, TemplateKey,
+    TemplateSlotId as Id,
 };
 
 const GUN: UnitId = UnitId::new(1061);
@@ -26,6 +27,8 @@ pub(super) enum Stage {
     Edit(Action, usize),
     Publish(TemplateKey),
     Named,
+    Running,
+    Stopped,
     Target,
     Halt,
     Held,
@@ -35,114 +38,162 @@ pub(super) enum Stage {
 const fn edit(action: Action, count: usize, title: &'static str, body: &'static str) -> Step {
     Step(Goal::Design(Stage::Edit(action, count)), title, body)
 }
+const ROOT_ID: Id = Id(1);
+const CHILD: Id = Id(2);
+const SECOND_VERSION: TemplateKey = TemplateKey {
+    id: ORIGINAL.id,
+    version: 2,
+};
+const THIRD_VERSION: TemplateKey = TemplateKey {
+    id: ORIGINAL.id,
+    version: 3,
+};
+
 const OPEN: Step = edit(
     Action::Open,
     0,
-    "Open Templates",
-    "Choose Templates on the top strip or press F2. This library belongs to your country in this game.",
+    "Open Unit Template",
+    "Choose Unit Template on the top strip. Time follows your clock while editing.",
 );
 const DIV: Step = edit(
     Action::New(FormationKind::Division),
     0,
-    "Start a Division",
-    "Choose Division. Its HQ already has a personnel cost.",
-);
-const GROUP: Step = edit(
-    Action::Group(FormationKind::Regiment),
-    2,
-    "Add a Regiment",
-    "Choose + Regiment. New Battalions now belong to this Regiment.",
+    "Create a Division",
+    "Choose + Division. The left lane holds divisional support.",
 );
 const REG: Step = edit(
     Action::New(FormationKind::Regiment),
     0,
-    "Start a Regiment",
-    "Choose Regiment. Check the cost of its HQ before adding troops.",
+    "Create a Regiment",
+    "Choose + Regiment. Its headquarters is included.",
 );
-const ONE: Step = edit(
-    Action::Add(BattalionType::Infantry),
-    1,
-    "Add infantry",
-    "Choose Infantry. The slot adds a full Battalion to the quote.",
+const PLUS: Step = column(ROOT_ID);
+const INF: Step = add(BattalionType::Infantry, 1);
+const GROUP: Step = regiment(2);
+const STAFF: Step = company(CompanyKind::HqStaff, 1);
+const DONE: Step = edit(
+    Action::CloseChoices,
+    0,
+    "Back to the grid",
+    "Close the slot choices. The cost is already in the projected establishment.",
 );
-const TWO: Step = edit(
-    Action::Add(BattalionType::Infantry),
-    2,
-    "Add a second Battalion",
-    "Choose Infantry again. Each slot has its own identity.",
-);
-const THREE: Step = edit(
-    Action::Add(BattalionType::Infantry),
-    3,
-    "Complete the Regiment",
-    "Add a third Infantry Battalion. The HQ is charged once.",
-);
-const SAVE: Step = Step(
-    Goal::Design(Stage::Publish(ORIGINAL)),
-    "Save version one",
-    "Click Save. The country library records this design. No personnel or equipment leave the reserve.",
-);
+const SAVE: Step = publish(ORIGINAL);
 const COPY_IT: Step = edit(
     Action::Duplicate,
     0,
-    "Duplicate the design",
-    "Choose Duplicate. The independent copy keeps the original pinned for comparison.",
+    "Duplicate",
+    "Keep the original as the comparison. Make changes on a separate ID.",
 );
-const SUPPORT: Step = edit(
-    Action::Support,
-    0,
-    "Open support slots",
-    "Choose Support. Each company adds one establishment to this Regiment.",
-);
-const GUNS: Action = Action::Add(BattalionType::LightArtillery);
+const FIRST_GUN: Step = empty(CHILD, 0);
+const fn column(id: Id) -> Step {
+    edit(
+        Action::Column(id),
+        0,
+        "Choose a column",
+        "Click + in the next combat column. A standalone Battalion in a Division needs no Regiment HQ.",
+    )
+}
+const fn regiment(n: usize) -> Step {
+    edit(
+        Action::Group(FormationKind::Regiment),
+        n,
+        "Add a Regiment",
+        "Choose Regiment. Fund its HQ and put at least two Battalions under it.",
+    )
+}
+const fn empty(id: Id, index: usize) -> Step {
+    edit(
+        Action::Slot(id, false, index),
+        0,
+        "Open a Battalion slot",
+        "Click the next + in this command. Its role limits the available Battalions.",
+    )
+}
+const fn support(i: usize) -> Step {
+    edit(
+        Action::Slot(ROOT_ID, true, i),
+        0,
+        "Open a support slot",
+        "Click the next + in the left support lane. Five slots share one hard limit.",
+    )
+}
+const fn add(kind: BattalionType, n: usize) -> Step {
+    let label = match kind {
+        BattalionType::LightArtillery => "Add Light artillery",
+        BattalionType::LightArmour => "Add Light armour",
+        BattalionType::MotorisedInfantry => "Add Motorised infantry",
+        BattalionType::CombatEngineer => "Add Combat engineers",
+        BattalionType::HeavyAntiTank => "Add Heavy anti-tank",
+        _ => "Add Infantry",
+    };
+    edit(
+        Action::Add(kind),
+        n,
+        label,
+        "Select the marked type. Compare personnel and equipment. No field unit changes.",
+    )
+}
+const fn gun(n: usize) -> Step {
+    add(BattalionType::LightArtillery, n)
+}
+const fn repeat(n: usize) -> Step {
+    edit(
+        Action::RepeatGroup,
+        n,
+        "Repeat the Brigade",
+        "Repeat the selected Brigade. Its five Battalions and HQ each carry their full cost.",
+    )
+}
+const fn company(kind: CompanyKind, n: usize) -> Step {
+    let label = match kind {
+        CompanyKind::HqStaff => "Add Expanded HQ",
+        CompanyKind::Mortar => "Add Heavy mortars",
+        CompanyKind::Medical => "Add Medical",
+        CompanyKind::MilitaryPolice => "Add Military police",
+        CompanyKind::Signals => "Add Radio signals",
+        _ => "Add Anti-tank",
+    };
+    edit(
+        Action::Company(kind),
+        n,
+        label,
+        "Choose the marked support. Its central company costs people and equipment, even before distribution.",
+    )
+}
+const fn assign(mode: CompanyAllocation, title: &'static str, body: &'static str) -> Step {
+    edit(Action::Establish(mode), 0, title, body)
+}
+const fn publish(key: TemplateKey) -> Step {
+    Step(
+        Goal::Design(Stage::Publish(key)),
+        "Save the design",
+        "Save this version in the current game. The library records the quote without withdrawing people or stock.",
+    )
+}
 
 pub(super) fn lesson(key: &str) -> &'static [Step] {
     use Action::*;
     use BattalionType::*;
+    use CompanyAllocation as Mode;
+    use CompanyKind as K;
     use FormationKind::*;
     use Goal::{Design, Fire, Select as Pick};
-    use Stage::*;
+    use Stage::{Halt, Held, Inspect, Named, Target};
     match key {
-        "ux-library" => {
-            const {
-                &[edit(
-                    Open,
-                    0,
-                    "Find Templates",
-                    "Click Templates on the strategic strip. If the library is already open, close it first.",
-                )]
-            }
-        }
-        "ux-infantry" => const { &[OPEN, DIV, GROUP, ONE, TWO, THREE, SAVE] },
-        "ux-brigade" => {
+        "ux-library" => const { &[OPEN] },
+        "ux-infantry" => {
             const {
                 &[
                     OPEN,
                     DIV,
-                    edit(
-                        Group(Brigade),
-                        2,
-                        "Add a Brigade",
-                        "Choose Brigade under the Division.",
-                    ),
-                    edit(
-                        Expand(ech_sim::TemplateSlotId(2)),
-                        0,
-                        "Open the Brigade",
-                        "Click the expansion control on the Brigade column.",
-                    ),
-                    edit(
-                        Group(Regiment),
-                        3,
-                        "Nest a Regiment",
-                        "Choose Regiment inside the expanded Brigade.",
-                    ),
-                    edit(
-                        Add(MotorisedInfantry),
-                        1,
-                        "Equip the Regiment",
-                        "Add Motorised infantry and check the cost of three headquarters.",
-                    ),
+                    PLUS,
+                    GROUP,
+                    empty(CHILD, 0),
+                    INF,
+                    empty(CHILD, 1),
+                    add(Infantry, 2),
+                    empty(CHILD, 2),
+                    add(Infantry, 3),
                     SAVE,
                 ]
             }
@@ -152,19 +203,22 @@ pub(super) fn lesson(key: &str) -> &'static [Step] {
                 &[
                     OPEN,
                     REG,
-                    ONE,
-                    TWO,
-                    THREE,
+                    empty(ROOT_ID, 0),
+                    INF,
+                    empty(ROOT_ID, 1),
+                    add(Infantry, 2),
+                    empty(ROOT_ID, 2),
+                    add(Infantry, 3),
                     edit(
                         Rename,
                         0,
-                        "Name the Regiment",
-                        "Select the name field to replace its default title.",
+                        "Name this Regiment",
+                        "Select the name field to replace the default.",
                     ),
                     Step(
                         Design(Named),
-                        "Give it a name",
-                        "Type a new name and press Enter to confirm.",
+                        "Confirm a name",
+                        "Type a different name and press Enter.",
                     ),
                     SAVE,
                 ]
@@ -175,90 +229,14 @@ pub(super) fn lesson(key: &str) -> &'static [Step] {
                 &[
                     OPEN,
                     DIV,
+                    PLUS,
                     GROUP,
-                    ONE,
-                    edit(
-                        Add(LightArmour),
-                        2,
-                        "Mix the Regiment",
-                        "Choose Light armour. Compare the equipment and mobility requirements.",
-                    ),
-                    edit(
-                        Root,
-                        0,
-                        "Return to Division",
-                        "Select the Division at the top of the hierarchy to add direct support.",
-                    ),
-                    edit(
-                        GUNS,
-                        1,
-                        "Add direct artillery",
-                        "Choose Light artillery here. This Battalion reports directly to the Division.",
-                    ),
-                    SAVE,
-                ]
-            }
-        }
-        "design-guns" => {
-            const {
-                &[
-                    OPEN,
-                    DIV,
-                    GROUP,
-                    edit(
-                        GUNS,
-                        1,
-                        "Start a gun Regiment",
-                        "Add Light artillery. Each Battalion requires twelve guns.",
-                    ),
-                    edit(
-                        GUNS,
-                        2,
-                        "Second Battalion",
-                        "Add Light artillery again for 24 guns.",
-                    ),
-                    edit(
-                        GUNS,
-                        3,
-                        "Third Battalion",
-                        "Add Light artillery for 36 guns.",
-                    ),
-                    edit(
-                        GUNS,
-                        4,
-                        "Fourth Battalion",
-                        "Add Light artillery for 48 guns.",
-                    ),
-                    edit(
-                        GUNS,
-                        5,
-                        "Fifth Battalion",
-                        "Add Light artillery for 60 guns. Now repeat the entire Regiment.",
-                    ),
-                    edit(
-                        RepeatGroup,
-                        3,
-                        "Ten Battalions",
-                        "Repeat the Regiment. Its copy includes five new slots and another HQ.",
-                    ),
-                    edit(
-                        RepeatGroup,
-                        4,
-                        "Fifteen Battalions",
-                        "Repeat again. The Division now needs 180 guns.",
-                    ),
-                    edit(
-                        RepeatGroup,
-                        5,
-                        "Twenty Battalions",
-                        "Repeat again for four Regiments and 240 guns.",
-                    ),
-                    edit(
-                        RepeatGroup,
-                        6,
-                        "Twenty-five Battalions",
-                        "Repeat once more. Five Regiments need 300 guns. Review the warnings before saving.",
-                    ),
+                    empty(CHILD, 0),
+                    INF,
+                    empty(CHILD, 1),
+                    add(Infantry, 2),
+                    PLUS,
+                    gun(1),
                     SAVE,
                 ]
             }
@@ -268,23 +246,18 @@ pub(super) fn lesson(key: &str) -> &'static [Step] {
                 &[
                     OPEN,
                     REG,
-                    ONE,
-                    TWO,
-                    THREE,
+                    empty(ROOT_ID, 0),
+                    INF,
+                    empty(ROOT_ID, 1),
+                    add(Infantry, 2),
+                    empty(ROOT_ID, 2),
+                    add(Infantry, 3),
                     SAVE,
                     COPY_IT,
-                    SUPPORT,
-                    edit(
-                        Company(CompanyKind::Mortar),
-                        1,
-                        "Reinforce the copy",
-                        "Add Mortar. Compare the additional 128 people and twelve mortars against the original.",
-                    ),
-                    Step(
-                        Design(Publish(UPDATED)),
-                        "Save the change",
-                        "Save version two of the copy. The original Regiment stays at version one.",
-                    ),
+                    support(0),
+                    company(K::Mortar, 1),
+                    DONE,
+                    publish(UPDATED),
                 ]
             }
         }
@@ -293,48 +266,351 @@ pub(super) fn lesson(key: &str) -> &'static [Step] {
                 &[
                     OPEN,
                     REG,
-                    ONE,
-                    TWO,
-                    THREE,
-                    SUPPORT,
-                    edit(
-                        Company(CompanyKind::AntiTank),
-                        1,
-                        "Retain twelve guns",
-                        "Add Anti-tank. It starts centrally with 120 people and twelve guns.",
+                    empty(ROOT_ID, 0),
+                    INF,
+                    empty(ROOT_ID, 1),
+                    add(Infantry, 2),
+                    empty(ROOT_ID, 2),
+                    add(Infantry, 3),
+                    support(0),
+                    company(K::AntiTank, 1),
+                    assign(
+                        Mode::Distributed,
+                        "Distribute one company",
+                        "Choose the fixed company pool. Each of three recipients gets four guns.",
                     ),
+                    DONE,
+                    SAVE,
+                ]
+            }
+        }
+        "design-v2-three" => {
+            const {
+                &[
+                    OPEN,
+                    DIV,
+                    PLUS,
+                    INF,
+                    PLUS,
+                    add(LightArmour, 2),
+                    PLUS,
+                    gun(3),
+                    SAVE,
+                ]
+            }
+        }
+        "design-v2-five" => {
+            const {
+                &[
+                    OPEN,
+                    DIV,
+                    PLUS,
+                    INF,
+                    PLUS,
+                    add(LightArmour, 2),
+                    PLUS,
+                    gun(3),
+                    support(0),
+                    STAFF,
+                    DONE,
+                    PLUS,
+                    add(HeavyAntiTank, 4),
+                    PLUS,
+                    add(MotorisedInfantry, 5),
+                    SAVE,
+                ]
+            }
+        }
+        "design-v2-limit" => {
+            const {
+                &[
+                    OPEN,
+                    DIV,
+                    PLUS,
+                    INF,
+                    support(0),
+                    STAFF,
+                    DONE,
+                    support(1),
+                    company(K::Medical, 2),
+                    DONE,
+                    support(2),
+                    company(K::MilitaryPolice, 3),
+                    DONE,
+                    support(3),
+                    company(K::Signals, 4),
+                    DONE,
+                    support(4),
+                    add(CombatEngineer, 2),
+                    SAVE,
+                ]
+            }
+        }
+        "design-v2-roles" => {
+            const {
+                &[
+                    OPEN,
+                    REG,
+                    empty(ROOT_ID, 0),
+                    INF,
+                    empty(ROOT_ID, 1),
                     edit(
-                        Allocate(0),
-                        0,
-                        "Share twelve guns",
-                        "Switch Central to Distributed. Each Battalion receives four guns. Total cost stays the same.",
+                        Add(Infantry),
+                        2,
+                        "Check organic roles",
+                        "This is now an Infantry Regiment. Tanks require their own column. Choose Infantry again.",
                     ),
                     SAVE,
                 ]
             }
         }
-        "design-brigade" => {
+        "design-v2-standalone" => {
             const {
                 &[
                     OPEN,
                     DIV,
+                    PLUS,
+                    INF,
+                    SAVE,
+                    edit(
+                        Slot(ROOT_ID, false, 0),
+                        1,
+                        "Check direct reporting",
+                        "Open the direct Battalion. Only the Division employs an HQ so far.",
+                    ),
+                    edit(
+                        FormRegiment,
+                        0,
+                        "Form a Regiment",
+                        "Review the extra 50 HQ staff. Form a Regiment to add a second Battalion to this column.",
+                    ),
+                    empty(Id(3), 1),
+                    add(Infantry, 2),
+                    publish(SECOND_VERSION),
+                    edit(
+                        Select(Id(3)),
+                        0,
+                        "Select your Regiment",
+                        "Choose the Regiment header to see its reorganisation controls.",
+                    ),
+                    edit(
+                        Upgrade,
+                        0,
+                        "Reorganise as a Brigade",
+                        "Replace the draft Regiment HQ with a 100-person Brigade HQ. No officer is promoted.",
+                    ),
+                    publish(THIRD_VERSION),
+                ]
+            }
+        }
+        "design-v2-reinforce" => {
+            const {
+                &[
+                    OPEN,
+                    REG,
+                    empty(ROOT_ID, 0),
+                    INF,
+                    empty(ROOT_ID, 1),
+                    add(Infantry, 2),
+                    empty(ROOT_ID, 2),
+                    add(Infantry, 3),
+                    SAVE,
+                    COPY_IT,
+                    support(0),
+                    STAFF,
+                    DONE,
+                    empty(ROOT_ID, 3),
+                    add(Infantry, 4),
+                    publish(UPDATED),
+                ]
+            }
+        }
+        "design-v2-nested" | "ux-brigade" | "design-brigade" => {
+            const {
+                &[
+                    OPEN,
+                    DIV,
+                    PLUS,
                     edit(
                         Group(Brigade),
                         2,
                         "Create a Brigade",
-                        "Add a Brigade inside the Division. Keep it selected.",
+                        "Add a Brigade under Division HQ.",
                     ),
                     edit(
-                        Group(Regiment),
-                        3,
-                        "Nest a Regiment",
-                        "Add a Regiment inside the Brigade. Check the three HQ costs.",
+                        Expand(CHILD),
+                        0,
+                        "Expand the Brigade",
+                        "Choose Open to see the subordinate columns.",
                     ),
+                    column(CHILD),
+                    regiment(3),
+                    empty(Id(3), 0),
+                    add(MotorisedInfantry, 1),
+                    empty(Id(3), 1),
+                    add(MotorisedInfantry, 2),
+                    column(CHILD),
+                    regiment(4),
+                    empty(Id(6), 0),
+                    add(MotorisedInfantry, 1),
+                    empty(Id(6), 1),
+                    add(MotorisedInfantry, 2),
+                    SAVE,
+                ]
+            }
+        }
+        "design-v2-artillery" | "design-guns" => {
+            const {
+                &[
+                    OPEN,
+                    DIV,
+                    support(0),
+                    STAFF,
+                    DONE,
+                    PLUS,
                     edit(
-                        Add(MotorisedInfantry),
+                        Group(Brigade),
+                        2,
+                        "Choose Brigade",
+                        "Five Battalions require a Brigade. Use its direct slots.",
+                    ),
+                    FIRST_GUN,
+                    gun(1),
+                    empty(CHILD, 1),
+                    gun(2),
+                    empty(CHILD, 2),
+                    gun(3),
+                    empty(CHILD, 3),
+                    gun(4),
+                    empty(CHILD, 4),
+                    gun(5),
+                    repeat(3),
+                    repeat(4),
+                    repeat(5),
+                    repeat(6),
+                    SAVE,
+                ]
+            }
+        }
+        "design-v2-mortars" => {
+            const {
+                &[
+                    OPEN,
+                    REG,
+                    empty(ROOT_ID, 0),
+                    INF,
+                    empty(ROOT_ID, 1),
+                    add(Infantry, 2),
+                    support(0),
+                    company(K::Mortar, 1),
+                    assign(
+                        Mode::Distributed,
+                        "Share a fixed pool",
+                        "Distribute a company. Two Battalions share 12 mortars and 128 personnel.",
+                    ),
+                    DONE,
+                    SAVE,
+                    edit(
+                        Slot(ROOT_ID, true, 0),
                         1,
-                        "Equip the Regiment",
-                        "Add Motorised infantry to the Regiment. Its equipment appears in the Division total.",
+                        "Inspect Heavy mortars",
+                        "Open the saved support slot to change its establishment.",
+                    ),
+                    assign(
+                        Mode::PerBattalion,
+                        "Buy a platoon per Battalion",
+                        "Choose one platoon per Battalion. Two platoons cost six mortars and 64 people.",
+                    ),
+                    DONE,
+                    empty(ROOT_ID, 2),
+                    add(Infantry, 3),
+                    publish(SECOND_VERSION),
+                ]
+            }
+        }
+        "design-v2-size" => {
+            const {
+                &[
+                    OPEN,
+                    DIV,
+                    PLUS,
+                    INF,
+                    support(0),
+                    company(K::Medical, 1),
+                    assign(
+                        Mode::CentralPlatoon,
+                        "Size a platoon",
+                        "Choose the medical platoon. Check its reduced equipment cost.",
+                    ),
+                    assign(
+                        Mode::CentralBattalion,
+                        "Size a small Battalion",
+                        "Choose the small medical Battalion. This is a personnel and equipment allowance only.",
+                    ),
+                    DONE,
+                    SAVE,
+                ]
+            }
+        }
+        "design-v2-legacy" => {
+            const {
+                &[
+                    OPEN,
+                    edit(
+                        Load(ORIGINAL),
+                        0,
+                        "Inspect the old Regiment",
+                        "Choose Review V1. Its five infantry slots and original HQ are preserved.",
+                    ),
+                    edit(
+                        Convert,
+                        0,
+                        "Review the proposal",
+                        "Review V2 conversion. A Brigade can command all five Battalions. Compare HQ costs before saving.",
+                    ),
+                    publish(SECOND_VERSION),
+                ]
+            }
+        }
+        "design-v2-live" => {
+            const {
+                &[
+                    OPEN,
+                    REG,
+                    empty(ROOT_ID, 0),
+                    INF,
+                    edit(
+                        Drag,
+                        0,
+                        "Move the designer",
+                        "Drag the title bar across the map and release it. Your unsaved Battalion stays in place.",
+                    ),
+                    edit(
+                        Collapse,
+                        1,
+                        "Roll up the window",
+                        "Use the title control to reveal the map without losing the draft.",
+                    ),
+                    Step(
+                        Design(Stage::Running),
+                        "Run the clock",
+                        "Resume time using the clock. Keep the designer open for at least one tick.",
+                    ),
+                    Step(
+                        Goal::Order(FIRST, Cell::new(-11, 4)),
+                        "March on the map",
+                        "Use Find and right-click the highlighted hex with F110 still selected.",
+                    ),
+                    Step(
+                        Design(Stage::Stopped),
+                        "Pause the game",
+                        "Pause with the clock. The order and draft should still be present.",
+                    ),
+                    edit(
+                        Collapse,
+                        0,
+                        "Restore the draft",
+                        "Restore the designer from its title bar. Verify your Battalion is still present.",
                     ),
                     SAVE,
                 ]
@@ -345,7 +621,8 @@ pub(super) fn lesson(key: &str) -> &'static [Step] {
                 &[
                     OPEN,
                     REG,
-                    ONE,
+                    empty(ROOT_ID, 0),
+                    INF,
                     SAVE,
                     COPY_IT,
                     edit(
@@ -468,7 +745,7 @@ pub(super) fn result(world: &World, guide: &Guide) -> Option<String> {
             let quote = &item.summary;
             let people = quote.personnel.total();
             Some(match workflow(guide.key) {
-                "design-guns" => format!(
+                "design-v2-artillery" | "design-guns" => format!(
                     "Saved {} Battalions with {} guns and {} personnel. Review supply and command warnings.",
                     quote.battalions, quote.artillery_guns, people
                 ),
@@ -538,11 +815,35 @@ impl Stage {
                     && state.templates().get(key).is_some_and(|v|{
                         let q=&v.summary;
                         let groups=&v.draft.groups;
+                        let capacity=groups.first().and_then(|g|v.draft.capacity(g.id));
                         match workflow(guide.key) {
-                            "design-guns"=>q.battalions==25 && q.artillery_guns==300 && groups.len()==6,
+                            "design-v2-three"=>q.battalions==3 && groups.len()==1 && capacity.is_some_and(|c|c.combat==3 && c.combat_limit==3),
+                            "design-v2-five"=>q.battalions==5 && capacity.is_some_and(|c|c.combat==5 && c.combat_limit==5 && c.support==1) && q.company_personnel.total()==64,
+                            "design-v2-limit"=>capacity.is_some_and(|c|c.support==5 && c.combat==1) && q.companies==4 && q.engineering>0,
+                            "design-v2-roles"=>q.battalions==2 && groups.iter().flat_map(|g|&g.battalions).all(|b|b.kind==BattalionType::Infantry),
+                            "design-v2-standalone"=> match key.version {
+                                1=>groups.len()==1 && q.battalions==1 && q.hq_personnel.total()==200,
+                                2=>q.battalions==2 && q.hq_personnel.total()==250,
+                                3=>q.battalions==2 && q.hq_personnel.total()==300 && state.templates().get(ORIGINAL).is_some_and(|old|old.summary.battalions==1),
+                                _=>false,
+                            },
+                            "design-v2-reinforce"=> if key==ORIGINAL {q.battalions==3 && q.companies==0} else {q.battalions==4 && q.company_personnel.total()==64 && capacity.is_some_and(|c| c.combat_limit==4)},
+                            "design-v2-nested"|"design-brigade"|"ux-brigade"=>matches!(groups.as_slice(), [div,bde,r1,r2] if div.kind==FormationKind::Division && bde.kind==FormationKind::Brigade && r1.parent==Some(bde.id) && r2.parent==Some(bde.id) && r1.battalions.len()==2 && r2.battalions.len()==2 && q.hq_personnel.total()==400),
+                            "design-v2-artillery"|"design-guns"=>q.battalions==25 && q.artillery_guns==300 && groups.len()==6 && groups.iter().skip(1).all(|g|g.kind==FormationKind::Brigade && g.battalions.len()==5) && capacity.is_some_and(|c|c.combat_limit==5),
+                            "design-v2-mortars"=>groups.first().is_some_and(|g| g.companies.first().is_some_and(|c| {
+                                let shares=g.company_shares(*c);
+                                c.kind==CompanyKind::Mortar && if key==ORIGINAL {
+                                    c.allocation==CompanyAllocation::Distributed && q.company_personnel.total()==128 && shares.len()==2 && shares.iter().all(|s|s.equipment==6)
+                                } else {
+                                    c.allocation==CompanyAllocation::PerBattalion && q.company_personnel.total()==96 && shares.len()==3 && shares.iter().all(|s|s.equipment==3)
+                                }
+                            })),
+                            "design-v2-size"=>q.company_personnel.total()==216 && groups.first().is_some_and(|g|g.companies.iter().any(|c|c.kind==CompanyKind::Medical && c.allocation==CompanyAllocation::CentralBattalion)),
+                            "design-v2-live"=>q.battalions==1 && state.clock().elapsed().value()>0 && world.resource::<ClockControl>().is_paused() && !guide.admitted.is_empty() && guide.admitted.iter().any(|(id,_)|state.has_player_order(*id)),
+                            "design-v2-legacy"=>v.rules==ech_sim::TemplateRules::V2 && state.templates().get(ORIGINAL).is_some_and(|a|a.rules==ech_sim::TemplateRules::LegacyV1 && a.draft.groups.first().zip(groups.first()).is_some_and(|(from,to)|from.kind==FormationKind::Regiment && to.kind==FormationKind::Brigade && from.battalions==to.battalions && to.battalions.len()==5)),
                             "design-allocation"=>q.battalions==3 && q.companies==1 && q.organic_anti_tank==2 && q.company_personnel.total()==120,
                             "design-compare" if key==UPDATED=>q.battalions==3 && q.companies==1 && q.company_personnel.total()==128,
-                            "design-brigade"|"ux-brigade"=>matches!(groups.as_slice(),[division,brigade,regiment] if division.kind==FormationKind::Division && brigade.kind==FormationKind::Brigade && regiment.parent==Some(brigade.id)),
+
                             "design-division"=>q.battalions==3 && groups.first().is_some_and(|g|g.battalions.iter().any(|b|b.kind==BattalionType::LightArtillery)),
                             "design-reload"=>q.battalions==1,
                             "ux-infantry"=>matches!(groups.as_slice(),[div,reg] if div.kind==FormationKind::Division && reg.kind==FormationKind::Regiment && reg.parent==Some(div.id) && reg.battalions.len()==3 && reg.battalions.iter().all(|b|b.kind==BattalionType::Infantry)),
@@ -563,7 +864,8 @@ impl Stage {
                     && designer::comparison(world) == Some(ORIGINAL)
                     && reload_ready(state)
             }
-            Self::Edit(Load(key), _) => published(key) && reload_ready(state),
+            Self::Edit(Load(key), _) => published(key) && (if guide.key=="design-v2-legacy" {designer::conversion(world)==Some((true,false))} else {reload_ready(state)}),
+            Self::Running | Self::Stopped => designer::collapsed(world) && state.clock().elapsed().value()>0 && (self==Self::Stopped)==world.resource::<ClockControl>().is_paused(),
             Self::Edit(action, count) => {
                 let Some(draft) = designer::draft(world) else {
                     return false;
@@ -582,6 +884,15 @@ impl Stage {
                     }
                     Expand(id) => designer::expanded(world,id),
                     Root => group.parent.is_none(),
+                    Drag => designer::position(world).is_some() && !world.resource::<ButtonInput<MouseButton>>().pressed(MouseButton::Left),
+                    Collapse => designer::collapsed(world)==(count>0),
+                    Select(id) => group.id==id && guide.activated,
+                    Convert=>designer::conversion(world)==Some((false,true)) && group.kind==FormationKind::Brigade,
+                    FormRegiment=>group.kind==FormationKind::Regiment && group.battalions.len()==1 && group.parent==Some(ROOT_ID),
+                    Upgrade=>group.kind==FormationKind::Brigade && group.battalions.len()==2,
+                    Column(id)=>group.id==id && designer::popup(world).is_some_and(|(col,..)|col),
+                    Slot(id,support,_)=>group.id==id && designer::popup(world)==Some((false,support,count>0)),
+                    CloseChoices => designer::popup(world).is_none(),
                     RepeatGroup => {
                         draft.groups.len() == count
                             && draft.groups.iter().skip(1).all(|g| {
@@ -602,11 +913,7 @@ impl Stage {
                                 c.kind == kind && c.allocation == CompanyAllocation::Central
                             })
                     }
-                    Allocate(i) => group.companies.get(i).is_some_and(|c| {
-                        c.kind == CompanyKind::AntiTank
-                            && c.allocation == CompanyAllocation::Distributed
-                            && group.battalions.len() == 3
-                    }),
+                    Establish(mode)=>group.companies.last().is_some_and(|c|c.allocation==mode),
                     _ => false,
                 }
             }
@@ -628,7 +935,9 @@ impl Stage {
                 return Some(Rect::from_center_size(center, Vec2::new(82., 42.)));
             }
             Self::Halt => return button_rect(world, ToolbarAction::Halt),
-            Self::Held => return button_rect(world, ClockButtonAction::PauseToggle),
+            Self::Running | Self::Stopped | Self::Held => {
+                return button_rect(world, ClockButtonAction::PauseToggle);
+            }
         };
         let id = designer::button(world, action)?;
         entity_rect(world, id)

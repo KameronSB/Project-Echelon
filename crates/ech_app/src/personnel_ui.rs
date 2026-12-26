@@ -372,7 +372,7 @@ impl Plugin for PersonnelCommandUiPlugin {
             .add_systems(
                 PreUpdate,
                 capture_search_keyboard
-                    .run_if(crate::designer::inactive)
+                    .run_if(crate::designer::browser_available)
                     .run_if(crate::industry::inactive)
                     .after(crate::oob_panel::OobBrowserInput)
                     .before(crate::ui_theme::route_ui_input),

@@ -7,11 +7,16 @@ use serde::{
 };
 
 use super::{
-    TemplateChange, TemplateDraft, TemplateError, TemplateId, TemplateKey, TemplateSummary,
+    TemplateChange, TemplateDraft, TemplateError, TemplateId, TemplateKey, TemplateRules,
+    TemplateSummary,
 };
 use crate::CountryId;
 
 const MAX_REVISIONS: usize = 4096;
+// Only the wire tuple uses bit 31 of the revision. A history can contain
+// at most 4096 entries. This preserves both historical bytes and the exact
+// library size budget, including a nearly full mixed V1/V2 library.
+const V2_WIRE_FLAG: u32 = 1 << 31;
 const MAX_LIBRARY_BYTES: u64 = 8 * 1024 * 1024;
 const SEQUENCE_HEADER_BYTES: u64 = 8;
 
@@ -19,6 +24,7 @@ const SEQUENCE_HEADER_BYTES: u64 = 8;
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct FormationTemplate {
     pub key: TemplateKey,
+    pub rules: TemplateRules,
     pub owner: CountryId,
     pub draft: TemplateDraft,
     pub summary: TemplateSummary,
@@ -31,9 +37,15 @@ pub struct TemplateLibrary {
     histories: Vec<Vec<Arc<FormationTemplate>>>,
     revisions: usize,
     entry_bytes: u64,
+    contains_v2: bool,
 }
 
 impl TemplateLibrary {
+    /// Empty libraries, such as an artillery-only envelope, remain V1.
+    pub(crate) fn design_rules_version(&self) -> u32 {
+        if self.contains_v2 { 2 } else { 1 }
+    }
+
     pub fn is_empty(&self) -> bool {
         self.histories.is_empty()
     }
@@ -103,8 +115,24 @@ impl TemplateLibrary {
         let duplicate;
         let (key, draft) = match change {
             TemplateChange::Create(draft) => (fresh, draft),
-            TemplateChange::Edit { base, draft } => {
-                self.owned(owner, *base)?;
+            TemplateChange::Edit { base, draft } | TemplateChange::Convert { base, draft } => {
+                let previous = self.owned(owner, *base)?;
+                if self
+                    .history(base.id)
+                    .and_then(|h| h.last())
+                    .is_none_or(|e| e.key != *base)
+                {
+                    return Err(TemplateError::StaleVersion);
+                }
+                match (previous.rules, change) {
+                    (TemplateRules::LegacyV1, TemplateChange::Edit { .. }) => {
+                        return Err(TemplateError::ConversionRequired);
+                    }
+                    (TemplateRules::V2, TemplateChange::Convert { .. }) => {
+                        return Err(TemplateError::NotLegacy);
+                    }
+                    _ => {}
+                }
                 (
                     TemplateKey {
                         id: base.id,
@@ -115,6 +143,9 @@ impl TemplateLibrary {
             }
             TemplateChange::Duplicate { source, name } => {
                 let original = self.owned(owner, *source)?;
+                if original.rules == TemplateRules::LegacyV1 {
+                    return Err(TemplateError::ConversionRequired);
+                }
                 if name.len() > super::MAX_TEMPLATE_NAME_BYTES {
                     return Err(TemplateError::InvalidName);
                 }
@@ -125,7 +156,25 @@ impl TemplateLibrary {
                 (fresh, &duplicate)
             }
         };
-        self.append(key, owner, draft)?;
+        self.append(key, owner, draft, TemplateRules::V2)?;
+        Ok(key)
+    }
+
+    /// Historical scenario fixtures only. Player commands can never call
+    /// this path or choose a legacy rule version for new authoring.
+    pub(crate) fn import_legacy_opening(
+        &mut self,
+        owner: CountryId,
+        draft: &TemplateDraft,
+    ) -> Result<TemplateKey, TemplateError> {
+        if self.contains_v2 {
+            return Err(TemplateError::InvalidHistory);
+        }
+        let key = TemplateKey {
+            id: TemplateId(self.histories.len() as u32 + 1),
+            version: 1,
+        };
+        self.append(key, owner, draft, TemplateRules::LegacyV1)?;
         Ok(key)
     }
 
@@ -136,6 +185,7 @@ impl TemplateLibrary {
         key: TemplateKey,
         owner: CountryId,
         draft: &TemplateDraft,
+        rules: TemplateRules,
     ) -> Result<(), TemplateError> {
         if self.revisions >= MAX_REVISIONS {
             return Err(TemplateError::LibraryFull);
@@ -148,8 +198,23 @@ impl TemplateLibrary {
         if index > self.histories.len() {
             return Err(TemplateError::InvalidHistory);
         }
+        // New IDs created under V2 cannot be followed by a new V1 ID.
+        // Older V1 IDs may each have acquired V2 successors in any order.
+        if index == self.histories.len()
+            && rules == TemplateRules::LegacyV1
+            && self
+                .histories
+                .last()
+                .and_then(|h| h.first())
+                .is_some_and(|entry| entry.rules == TemplateRules::V2)
+        {
+            return Err(TemplateError::InvalidHistory);
+        }
         let history = self.histories.get_mut(index);
         if let Some(previous) = history.as_ref().and_then(|h| h.last()) {
+            if previous.rules == TemplateRules::V2 && rules == TemplateRules::LegacyV1 {
+                return Err(TemplateError::InvalidHistory);
+            }
             if previous.owner != owner {
                 return Err(TemplateError::WrongOwner);
             }
@@ -159,7 +224,7 @@ impl TemplateLibrary {
         } else if key.version != 1 {
             return Err(TemplateError::InvalidHistory);
         }
-        let summary = draft.summary()?;
+        let summary = draft.evaluate(true, rules)?;
         let size = bincode::serialized_size(&(key, owner, draft))
             .map_err(|_| TemplateError::LibraryFull)?;
         if self.entry_bytes + size + SEQUENCE_HEADER_BYTES > MAX_LIBRARY_BYTES {
@@ -167,6 +232,7 @@ impl TemplateLibrary {
         }
         let entry = Arc::new(FormationTemplate {
             key,
+            rules,
             owner,
             draft: draft.clone(),
             summary,
@@ -176,6 +242,7 @@ impl TemplateLibrary {
         } else {
             self.histories.push(vec![entry]);
         }
+        self.contains_v2 |= rules == TemplateRules::V2;
         self.revisions += 1;
         self.entry_bytes += size;
         Ok(())
@@ -186,7 +253,11 @@ impl Serialize for TemplateLibrary {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut entries = serializer.serialize_seq(Some(self.revisions))?;
         for entry in self.histories.iter().flatten() {
-            entries.serialize_element(&(entry.key, entry.owner, &entry.draft))?;
+            let mut key = entry.key;
+            if entry.rules == TemplateRules::V2 {
+                key.version |= V2_WIRE_FLAG;
+            }
+            entries.serialize_element(&(key, entry.owner, &entry.draft))?;
         }
         entries.end()
     }
@@ -208,14 +279,20 @@ impl<'de> Deserialize<'de> for TemplateLibrary {
                     return Err(A::Error::custom(TemplateError::LibraryFull));
                 }
                 let mut library = TemplateLibrary::default();
-                while let Some((key, owner, draft)) =
+                while let Some((mut key, owner, draft)) =
                     entries.next_element::<(TemplateKey, CountryId, TemplateDraft)>()?
                 {
                     if (key.id.0 as usize) < library.histories.len() {
                         return Err(A::Error::custom(TemplateError::InvalidHistory));
                     }
+                    let rules = if key.version & V2_WIRE_FLAG == 0 {
+                        TemplateRules::LegacyV1
+                    } else {
+                        key.version &= !V2_WIRE_FLAG;
+                        TemplateRules::V2
+                    };
                     library
-                        .append(key, owner, &draft)
+                        .append(key, owner, &draft, rules)
                         .map_err(A::Error::custom)?;
                 }
                 Ok(library)

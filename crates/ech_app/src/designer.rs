@@ -1,4 +1,4 @@
-//! A country-owned design library and a client-only, modal draft editor.
+//! A country-owned design library and a movable, client-only draft editor.
 //! Inspecting a quote never changes an order, roster, reserve or unit.
 use crate::{
     session::SessionAppExt,
@@ -27,7 +27,18 @@ impl Plugin for DesignerPlugin {
         app.init_session_resource::<Designer>()
             .add_systems(
                 PreUpdate,
-                input
+                hit_test
+                    .after(bevy::input::InputSystems)
+                    .after(crate::hud::refresh_layout)
+                    .before(crate::oob_panel::OobBrowserInput)
+                    .before(crate::ui_theme::route_ui_input)
+                    .run_if(crate::session::playing),
+            )
+            .add_systems(
+                PreUpdate,
+                (view::drag, input)
+                    .chain()
+                    .before(crate::hud::handle_actions)
                     .after(crate::ui_theme::route_ui_input)
                     .run_if(crate::industry::inactive)
                     .before(crate::clock::AuthoritativeFrameBoundary)
@@ -43,133 +54,13 @@ impl Plugin for DesignerPlugin {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Component)]
-pub(crate) enum Action {
-    Open,
-    Close,
-    Library,
-    Discard,
-    Keep,
-    New(FormationKind),
-    Load(TemplateKey),
-    Search,
-    Clear,
-    Copy(TemplateKey),
-    Slot(TemplateSlotId, bool, usize),
-    Expand(TemplateSlotId),
-    Column(TemplateSlotId),
-    Compare(TemplateKey),
-    LibraryPage(bool),
-    Save,
-    Duplicate,
-    Rename,
-    Select(TemplateSlotId),
-    Root,
-    GroupPage(bool),
-    Group(FormationKind),
-    RepeatGroup,
-    RemoveGroup,
-    MoveGroup(bool),
-    Battalions,
-    Support,
-    Add(BattalionType),
-    Company(CompanyKind),
-    SlotPage(bool),
-    Allocate(usize),
-    Remove(usize),
-    Move(usize, bool),
-    Report(Report),
-}
+mod actions;
+pub(crate) use actions::Action;
+pub(crate) use view::reveal;
 
-impl Action {
-    pub(crate) fn help(self) -> crate::context_help::Help {
-        use Action::*;
-        let text = match self {
-            Open => {
-                "Browse templates or create a formation (F2). Time stops while you edit. Designs belong to the current country."
-            }
-            Close => "Close the designer and restore the previous clock setting.",
-            Library => "Browse this country's latest saved versions or begin another design.",
-            Discard => "Discard this draft. All saved versions remain in the library.",
-            Keep => "Keep editing this draft.",
-            New(_) => {
-                "Begin an empty design with one headquarters. Add Battalions or subordinate commands."
-            }
-            Search => {
-                "Filter by name, echelon, Battalion or company. Enter finishes typing, Esc stops editing."
-            }
-            Clear => "Show all saved templates in this country.",
-            Copy(_) => "Save a new, independent template. Keep the current version for comparison.",
-            Slot(_, true, _) => "Choose a support company, change its allocation or remove it.",
-            Slot(_, false, _) => {
-                "Choose a Battalion type or change, reorder or remove an occupied slot."
-            }
-            Column(_) => "Add a Regiment under this Division or Brigade and select it.",
-            Expand(_) => "Show or hide subordinate commands in this Brigade.",
-            Load(_) => "Open this version for editing. Save to publish a new version.",
-            Compare(_) => {
-                "Pin this saved version as the baseline for other designs. Select again to clear."
-            }
-            LibraryPage(_) | GroupPage(_) | SlotPage(_) => {
-                "Show another page without changing the design."
-            }
-            Save => {
-                "Save this version in the current game. Save Game also preserves the library on disk. Deployed troops stay unchanged."
-            }
-            Duplicate => "Save an independent copy and pin the original for comparison.",
-            Rename => {
-                "Type a new name. Enter accepts, Escape reverts. Use Ctrl+A to replace the entire name."
-            }
-            Select(_) | Root => {
-                "Inspect and edit this command's own Battalion slots and subordinate groups."
-            }
-            Group(_) => {
-                "Add a subordinate command and open it. Its own HQ is included in the total."
-            }
-            RepeatGroup => {
-                "Copy this command and its entire roster under the same parent, including a new HQ."
-            }
-            RemoveGroup => {
-                "Remove this command, its subordinate commands and all their slots from this draft."
-            }
-            MoveGroup(_) => "Move this command among its siblings. Subordinates stay attached.",
-            Battalions => {
-                "Show the direct Battalion slots. Add heavy anti-tank as a Battalion or distribute a regimental anti-tank company."
-            }
-            Support => {
-                "Regimental support companies can stay central or share a single establishment among direct Battalions."
-            }
-            Add(kind) => kind.definition().purpose,
-            Company(kind) => kind.definition().effect,
-            Allocate(_) => {
-                "Toggle central retention or distribution across direct Battalions. Check Shares for exact allocations."
-            }
-            Remove(_) => "Remove this slot from the draft.",
-            Move(_, _) => {
-                "Move the slot within this command. Its personnel and equipment remain unchanged."
-            }
-            Report(_) => {
-                "Inspect full-strength costs, equipment or company shares. All values are planning estimates."
-            }
-        };
-        crate::context_help::tip(
-            text,
-            match self {
-                Move(_, false) | MoveGroup(false) => "Already first in this list.",
-                Move(_, true) | MoveGroup(true) => "Already last in this list.",
-                LibraryPage(false) | GroupPage(false) | SlotPage(false) => {
-                    "Already on the first page."
-                }
-                LibraryPage(true) | GroupPage(true) | SlotPage(true) => "Already on the last page.",
-                Clear => "The search is already empty.",
-                Duplicate => "Save the current version first.",
-                Save => "Complete all groups, choose a name and make a change first.",
-                Support => "Select a Regiment first.",
-                _ => "Choose an available command or slot.",
-            },
-        )
-    }
-}
+/// Hit boundary shared by the retained editor and the docked library.
+#[derive(Component)]
+pub(super) struct Panel;
 
 #[derive(Resource, Default)]
 pub(crate) struct Designer {
@@ -181,9 +72,17 @@ pub(crate) struct Designer {
     redraw: bool,
     select_name: bool,
     filter: library::Filter,
+    strip_height: f32,
+    pointer_over: bool,
 }
 
 impl Designer {
+    pub(crate) fn over_panel(&self) -> bool {
+        self.open() && self.pointer_over
+    }
+    pub(crate) fn typing(&self) -> bool {
+        self.open() && (self.editor.renaming.is_some() || self.filter.focus)
+    }
     pub(crate) fn open(&self) -> bool {
         self.owner.is_some()
     }
@@ -195,14 +94,84 @@ pub(crate) fn inactive(ui: Option<Res<Designer>>) -> bool {
 
 pub(crate) fn allows_focus(ui: Option<&Designer>, action: Option<&Action>) -> bool {
     ui.is_none_or(|ui| {
-        ui.owner.is_none()
-            || !ui.filter.focus
-                && ui.editor.renaming.is_none()
-                && action.is_some_and(|a| match ui.discard {
-                    Some(_) => matches!(a, Action::Keep | Action::Discard),
-                    None => *a != Action::Open,
-                })
+        !ui.open()
+            || !ui.typing()
+                && match ui.discard {
+                    Some(_) => matches!(action, Some(Action::Keep | Action::Discard)),
+                    None => true,
+                }
     })
+}
+
+/// The OOB and HUD have independent geometric input handlers. Suppress
+/// overlapping gestures before their early hit pass, even on empty panel space.
+pub(crate) fn hit_test(
+    mut ui: ResMut<Designer>,
+    windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
+    hud: Option<Res<crate::hud::HudLayout>>,
+    panels: Query<
+        (
+            &ComputedNode,
+            &UiGlobalTransform,
+            Option<&bevy::ui::CalculatedClip>,
+            &InheritedVisibility,
+        ),
+        With<Panel>,
+    >,
+) {
+    let height = hud
+        .as_deref()
+        .and_then(|h| h.rect(crate::hud::HudPanel::Strip))
+        .map_or(0., |r| r.max.y);
+    if ui.strip_height != height {
+        ui.strip_height = height;
+        if ui.open() {
+            ui.redraw = true;
+        }
+    }
+    let over = ui.open()
+        && windows
+            .single()
+            .ok()
+            .and_then(Window::physical_cursor_position)
+            .is_some_and(|point| {
+                panels.iter().any(|(n, transform, clip, visible)| {
+                    visible.get()
+                        && crate::ui_theme::ui_node_contains_point(n, transform, clip, point)
+                })
+            });
+    if over != ui.pointer_over {
+        ui.pointer_over = over;
+    }
+}
+
+pub(crate) fn pointer_outside(ui: Option<Res<Designer>>) -> bool {
+    ui.is_none_or(|ui| !ui.open() || !ui.pointer_over)
+}
+
+pub(crate) fn browser_available(ui: Option<Res<Designer>>) -> bool {
+    ui.is_none_or(|ui| !ui.open() || (!ui.pointer_over && !ui.typing()))
+}
+
+pub(crate) fn popup(world: &World) -> Option<(bool, bool, bool)> {
+    let ed = &world.get_resource::<Designer>()?.editor;
+    ed.popup
+        .then_some((ed.column, ed.support, ed.target.is_some()))
+}
+
+pub(crate) fn position(world: &World) -> Option<Vec2> {
+    world.get_resource::<Designer>()?.editor.position
+}
+
+pub(crate) fn collapsed(world: &World) -> bool {
+    world
+        .get_resource::<Designer>()
+        .is_some_and(|ui| ui.editor.collapsed)
+}
+
+pub(crate) fn conversion(world: &World) -> Option<(bool, bool)> {
+    let ed = &world.get_resource::<Designer>()?.editor;
+    Some((ed.legacy, ed.converting))
 }
 
 pub(crate) fn reset(world: &mut World) {
@@ -265,7 +234,7 @@ pub(crate) fn button(world: &mut World, action: Action) -> Option<Entity> {
 impl Designer {
     fn act(&mut self, action: Action, sim: &SimulationResource, queue: &mut CommandQueue) {
         use Action::*;
-        if self.pending {
+        if self.pending || action == Drag {
             return;
         }
         let Some(owner) = sim.strategic_country() else {
@@ -275,6 +244,7 @@ impl Designer {
             if self.owner.is_none() {
                 *self = Self {
                     owner: Some(owner),
+                    strip_height: self.strip_height,
                     redraw: true,
                     ..default()
                 };
@@ -321,7 +291,10 @@ impl Designer {
                 ed.library_page = 0;
             }
             Copy(key) if ed.draft.is_none() => {
-                if let Some(item) = library.get(key).filter(|i| i.owner == owner) {
+                if let Some(item) = library
+                    .get(key)
+                    .filter(|i| i.owner == owner && i.rules == ech_sim::TemplateRules::V2)
+                {
                     ed.load(item);
                     self.act(Duplicate, sim, queue);
                 }
@@ -352,16 +325,7 @@ impl Designer {
                     }
                 }
             }
-            Group(_)
-            | Column(_)
-            | RepeatGroup
-            | RemoveGroup
-            | MoveGroup(_)
-            | Add(_)
-            | Company(_)
-            | Allocate(_)
-            | Remove(_)
-            | Move(_, _) => {
+            a if a.mutates() => {
                 if let Err(error) = ed.edit(action) {
                     self.message = error.to_string();
                 }
@@ -400,6 +364,7 @@ fn input(
     theme: Res<OperationalUiTheme>,
     group: Option<Res<crate::battle_groups::BattleGroupUi>>,
     hud: Option<Res<crate::hud::HudLayout>>,
+    mouse: Option<Res<ButtonInput<MouseButton>>>,
 ) {
     let mut pressed = None;
     for (&action, &interaction, enabled, tone, mut color) in &mut controls {
@@ -432,7 +397,16 @@ fn input(
     }
     let escape = keys.just_pressed(KeyCode::Escape);
     if ui.editor.renaming.is_some() || ui.filter.focus {
-        if escape {
+        if !ui.pointer_over
+            && pressed.is_none()
+            && mouse
+                .as_deref()
+                .is_some_and(|b| b.get_just_pressed().next().is_some())
+        {
+            ui.filter.focus = false;
+            ui.editor.commit_name();
+            ui.redraw = true;
+        } else if escape {
             ui.filter.focus = false;
             ui.editor.renaming = None;
         } else if keys.just_pressed(KeyCode::Enter) {
@@ -491,9 +465,15 @@ fn input(
     if let Some(action) = pressed {
         ui.act(action, &sim, &mut queue);
     }
+    if escape {
+        keys.clear_just_pressed(KeyCode::Escape);
+    }
+    if ui.typing() {
+        capture.set_browser_keyboard(true);
+    }
     if ui.owner.is_none() {
         capture.capture_pointer();
-        keys.reset_all();
+        keys.clear_just_pressed(KeyCode::F2);
     }
 }
 
@@ -508,7 +488,7 @@ fn observe(mut ui: ResMut<Designer>, outcome: Res<CommandOutcome>, sim: Res<Simu
     }
     ui.pending = false;
     ui.redraw = true;
-    if let Some(CommandResult::TemplateChanged(key)) = outcome.result.as_ref()
+    if let Some(CommandResult::TemplateChanged(key)) = outcome.template_result.as_ref()
         && let Some(saved) = sim
             .state()
             .templates()
@@ -526,7 +506,7 @@ fn observe(mut ui: ResMut<Designer>, outcome: Res<CommandOutcome>, sim: Res<Simu
             key.id.0, key.version
         );
     } else {
-        ui.message = match outcome.result.as_ref() {
+        ui.message = match outcome.template_result.as_ref() {
             Some(CommandResult::TemplateRejected(reason)) => reason.to_string(),
             _ => "Save rejected. Check country control and reopen the latest version.".into(),
         };

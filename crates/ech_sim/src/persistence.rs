@@ -63,7 +63,6 @@ type EquipmentEnvelope = (
     crate::EquipmentIndustry,
     crate::state::allocation::EquipmentDistribution,
 );
-const DESIGN_RULES_VERSION: u32 = 1;
 
 type DesignEnvelope = (
     u32,
@@ -738,7 +737,7 @@ impl FrozenSimulation {
             codec()
                 .serialize(&(
                     FORMATION_DESIGNER_SAVE_FORMAT_VERSION,
-                    DESIGN_RULES_VERSION,
+                    self.state.templates.design_rules_version(),
                     bytes,
                     &self.state.templates,
                     &self.state.artillery.targets,
@@ -1271,7 +1270,7 @@ pub fn encode_save(
             FORMATION_DESIGNER_SAVE_FORMAT_VERSION,
             codec()
                 .serialize(&(
-                    DESIGN_RULES_VERSION,
+                    snapshot.state.templates.design_rules_version(),
                     version,
                     payload,
                     &snapshot.state.templates,
@@ -1384,7 +1383,7 @@ pub fn decode_save(bytes: &[u8]) -> Result<(SaveMetadata, FrozenSimulation), Sav
         .map_or((version, payload), |e| (e.1, e.2.as_slice()));
     let design = if version == FORMATION_DESIGNER_SAVE_FORMAT_VERSION {
         let envelope: DesignEnvelope = codec().deserialize(payload).map_err(codec_error)?;
-        if envelope.0 != DESIGN_RULES_VERSION
+        if envelope.0 != envelope.3.design_rules_version()
             || !(SAVE_FORMAT_VERSION..=COMBAT_SUPPORT_SAVE_FORMAT_VERSION).contains(&envelope.1)
             || (envelope.3.is_empty() && envelope.4.is_empty())
             || codec().serialize(&envelope).map_err(codec_error)? != payload

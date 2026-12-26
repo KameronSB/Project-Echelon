@@ -10,10 +10,10 @@ use crate::{
 };
 use bevy::{input::keyboard::KeyboardInput, prelude::*, window::PrimaryWindow};
 use ech_sim::{
-    BattalionType, CommandResult, CountryId, CountrySetup, CountryTemplate, EquipmentFamily,
-    FactionId, FormationKind, FrozenSimulation, GameCommand, GameState, ProductionOrder,
-    ProductionResult, ScenarioCountry, TemplateBattalion, TemplateChange, TemplateDraft,
-    TemplateGroup, TemplateSlotId,
+    BattalionType, CommandResult, CompanyAllocation, CompanyKind, CountryId, CountrySetup,
+    CountryTemplate, EquipmentFamily, FactionId, FormationKind, FrozenSimulation, GameCommand,
+    GameState, ProductionOrder, ProductionResult, ScenarioCountry, SupportCompany,
+    TemplateBattalion, TemplateChange, TemplateDraft, TemplateGroup, TemplateSlotId,
 };
 use std::time::Instant;
 
@@ -23,13 +23,16 @@ fn guns(index: usize) -> TemplateDraft {
         parent: None,
         kind: FormationKind::Division,
         battalions: vec![],
-        companies: vec![],
+        companies: vec![SupportCompany {
+            kind: CompanyKind::HqStaff,
+            allocation: CompanyAllocation::Central,
+        }],
     }];
     for column in 0..5 {
         groups.push(TemplateGroup {
             id: TemplateSlotId(column + 2),
             parent: Some(TemplateSlotId(1)),
-            kind: FormationKind::Regiment,
+            kind: FormationKind::Brigade,
             battalions: (0..5)
                 .map(|row| TemplateBattalion {
                     id: TemplateSlotId(7 + column * 5 + row),
@@ -123,6 +126,7 @@ fn fixture(side: FactionId, large: bool) -> App {
         .init_resource::<CommandOutcome>()
         .init_resource::<OperationalUiTheme>()
         .init_resource::<UiScale>()
+        .init_resource::<ButtonInput<MouseButton>>()
         .init_resource::<ButtonInput<KeyCode>>()
         .add_message::<KeyboardInput>()
         .add_plugins((designer::DesignerPlugin, industry::IndustryPlugin))
@@ -376,7 +380,38 @@ fn exercise(side: FactionId, large: bool, pairs: usize, frames: usize) {
     focus.report("designer_focus", &app);
     let draft = designer::draft(app.world()).unwrap();
     assert_eq!(draft.summary().unwrap().artillery_guns, 300);
+    assert_eq!(draft.summary().unwrap().personnel.total(), 15_764);
+
+    // Keep the 25-Battalion design at full capacity. Price changes must
+    // come from replacing one existing occupant, preserving its stable ID.
+    let mut popup = Samples::default();
+    let mut replace = Samples::default();
+    let column = TemplateSlotId(2);
+    for pair in 0..pairs {
+        for kind in [BattalionType::HeavyArtillery, BattalionType::LightArtillery] {
+            popup.design(&mut app, Design::Slot(column, false, 0));
+            assert_eq!(designer::popup(app.world()), Some((false, false, true)));
+            if pair == 0 && kind == BattalionType::HeavyArtillery {
+                retained(&mut app, "designer_popup_idle", frames);
+            }
+            replace.design(&mut app, Design::Add(kind));
+            assert_eq!(designer::popup(app.world()), None);
+            let draft = designer::draft(app.world()).unwrap();
+            let slot = draft.groups[1].battalions[0];
+            assert_eq!((slot.id, slot.kind), (TemplateSlotId(7), kind));
+            assert_eq!(draft.summary().unwrap().artillery_guns, 300);
+        }
+    }
+    popup.report("designer_popup", &app);
+    replace.report("designer_replace", &app);
+    assert_eq!(
+        designer::draft(app.world()),
+        Some(&before.templates().get(key).unwrap().draft)
+    );
     Samples::default().design(&mut app, Design::Close);
+    if designer::is_open(app.world()) {
+        Samples::default().design(&mut app, Design::Discard);
+    }
     assert!(!designer::is_open(app.world()));
     assert!(app.world().resource::<CommandQueue>().is_empty());
     assert_eq!(game(&app), &before);

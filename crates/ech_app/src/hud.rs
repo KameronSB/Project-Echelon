@@ -259,7 +259,7 @@ impl Plugin for PlayerHudPlugin {
             .add_systems(
                 PreUpdate,
                 handle_actions
-                    .run_if(crate::designer::inactive)
+                    .run_if(crate::designer::pointer_outside)
                     .run_if(crate::industry::inactive)
                     .after(crate::ui_theme::route_ui_input)
                     .before(crate::session::interact),
@@ -271,7 +271,7 @@ impl Plugin for PlayerHudPlugin {
                     update_text,
                     scroll_panels
                         .run_if(strategic::scroll_outside_tooltip)
-                        .run_if(crate::designer::inactive)
+                        .run_if(crate::designer::pointer_outside)
                         .run_if(crate::industry::inactive),
                     write_preferences,
                 )

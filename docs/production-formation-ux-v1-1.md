@@ -1,5 +1,9 @@
 # Project Echelon · Production and Formation UX V1.1
 
+The production instructions still apply. The template examples and images
+record the V1.1 layout. See [Formation Designer V2](formation-designer-v2.md)
+for the docked library, current rules and movable editor.
+
 ## Five minutes in Northern Italy
 
 Start **Northern Italy — Free Play** as either country. Leave the game paused. All panels open with the mouse. Typing is optional.

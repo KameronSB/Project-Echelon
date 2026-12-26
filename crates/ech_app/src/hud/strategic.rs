@@ -35,14 +35,12 @@ pub(super) fn install(app: &mut App) {
             (refresh, display)
                 .chain()
                 .run_if(crate::session::playing)
-                .run_if(crate::designer::inactive)
                 .after(HudApplied)
                 .after(crate::personnel_ui::interact),
         )
         .add_systems(
             PreUpdate,
             tooltip::dismiss
-                .run_if(crate::designer::inactive)
                 .run_if(crate::industry::inactive)
                 .after(crate::ui_theme::route_ui_input)
                 .before(super::handle_actions),
@@ -525,7 +523,7 @@ pub(super) fn spawn_controls(
     }
     parent
         .spawn((
-            Name::new("Templates"),
+            Name::new("Unit Template"),
             Button,
             TopControl::Designer,
             crate::designer::Action::Open,
@@ -568,7 +566,7 @@ pub(super) fn spawn_controls(
             p.spawn((widgets::column(1.), FocusPolicy::Pass))
                 .with_children(|p| {
                     for (text, size, color) in [
-                        ("Templates", 14., theme.text),
+                        ("Unit Template", 11., theme.text),
                         ("Library · F2", 11., theme.accent),
                     ] {
                         p.spawn((
@@ -717,7 +715,7 @@ fn fit_icons(hud: Res<HudLayout>, mut icons: Query<&mut Node, With<AccountIcon>>
     let target = if hud
         .strip
         .rect(TopControl::Designer)
-        .is_some_and(|r| r.width() >= 100.)
+        .is_some_and(|r| r.width() >= 106.)
     {
         Display::Flex
     } else {

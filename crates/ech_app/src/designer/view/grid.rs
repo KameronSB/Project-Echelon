@@ -1,81 +1,28 @@
-//! A column represents a real organic command. The left column of a
-//! Division or Brigade holds its direct Battalions, outside its children.
+//! Command columns use the draft's actual organic hierarchy. Direct Division
+//! Battalions occupy one column each and never create a Regiment HQ.
 use super::*;
 use ech_sim::FormationKind::{Brigade, Division, Regiment};
 
-fn compact_company(kind: CompanyKind) -> &'static str {
-    match kind {
-        CompanyKind::ArtilleryObservation => "Artillery obs.",
-        CompanyKind::Reconnaissance => "Recon",
-        CompanyKind::Maintenance => "Maint.",
-        _ => kind.definition().label,
+fn short(k: CompanyKind) -> &'static str {
+    use CompanyKind::*;
+    match k {
+        HeavyMachineGun => "HMG",
+        MilitaryPolice => "MP",
+        Telephone => "Phone",
+        AntiAir => "AA",
+        AntiTank => "AT",
+        Mortar => "Mortars",
+        Signals => "Radio",
+        Supply => "Logistics",
+        Transport => "Trucks",
+        HqStaff => "HQ staff",
+        Medical => "Medical",
+        Maintenance => "Maint.",
+        FieldRepair => "Repair",
+        ArtilleryObservation => "Observer",
+        Engineers => "Eng.",
+        Reconnaissance => "Recon",
     }
-}
-
-fn role_name(kind: BattalionType) -> &'static str {
-    use BattalionType::*;
-    match kind {
-        MotorisedInfantry => "Motorised",
-        CavalryRecon => "Cav. recon",
-        MotorisedRecon => "Mot. recon",
-        ArmouredCarRecon => "Car recon",
-        LightArmour => "Light armour",
-        LightArtillery => "Light artillery",
-        MediumArtillery => "Med. artillery",
-        HeavyArtillery => "Heavy art.",
-        SuperHeavyArtillery => "Super-hvy art.",
-        HeavyAntiTank => "Heavy AT",
-        LightAntiAir => "Light AA",
-        HeavyAntiAir => "Heavy AA",
-        CombatEngineer => "Engineers",
-        _ => kind.definition().label,
-    }
-}
-
-fn tile(
-    p: &mut ChildSpawnerCommands,
-    t: &OperationalUiTheme,
-    action: Action,
-    label_text: &str,
-    mark: Option<BattalionType>,
-    selected: bool,
-    hint: String,
-) {
-    let tone = active(selected);
-    p.spawn((
-        Button,
-        action,
-        tone,
-        UiButtonEnabled(true),
-        ControlHint::new(hint, ""),
-        Node {
-            flex_grow: 1.,
-            flex_basis: px(0.),
-            min_width: px(0.),
-            padding: UiRect::axes(px(3.), px(2.)),
-            column_gap: px(5.),
-            ..tone.button()
-        },
-        BorderColor::all(t.accent),
-        BackgroundColor(tone.color(t, Interaction::None, true)),
-    ))
-    .with_children(|p| {
-        if let Some(kind) = mark {
-            symbol(p, kind);
-        }
-        p.spawn((
-            Text::new(label_text),
-            TextLayout::justify(Justify::Center),
-            label(12., 600),
-            TextColor(tone.ink(t, true)),
-            Node {
-                min_width: px(0.),
-                flex_grow: 1.,
-                ..default()
-            },
-            FocusPolicy::Pass,
-        ));
-    });
 }
 
 fn strip(gap: f32) -> Node {
@@ -86,413 +33,441 @@ fn strip(gap: f32) -> Node {
     }
 }
 
-pub(super) fn catalogue(
+fn lane(
     p: &mut ChildSpawnerCommands,
-    t: &OperationalUiTheme,
-    ed: &Editor,
-    layout: Layout,
-) {
-    let verb = if ed.target.is_some() {
-        "Replace with"
-    } else {
-        "Add"
-    };
-    if ed.support {
-        for kinds in CompanyKind::ALL.chunks(4) {
-            p.spawn(strip(4.)).with_children(|p| {
-                for &kind in kinds {
-                    let def = kind.definition();
-                    let hint = format!(
-                        "{verb} {} company. {} people, {} {}. {}",
-                        def.label,
-                        def.personnel.total(),
-                        def.equipment,
-                        def.equipment_label,
-                        def.effect
-                    );
-                    tile(
-                        p,
-                        t,
-                        Action::Company(kind),
-                        if layout.tight() {
-                            compact_company(kind)
-                        } else {
-                            def.label
-                        },
-                        None,
-                        false,
-                        hint,
-                    );
-                }
-            });
-        }
-    } else {
-        let all = TemplateBattalion::choices().collect::<Vec<_>>();
-        for kinds in all.chunks(5) {
-            p.spawn(strip(4.)).with_children(|p| {
-                for &kind in kinds {
-                    let def = kind.definition();
-                    let hint = format!(
-                        "{verb} {} Battalion. {} people. {}",
-                        def.label,
-                        def.personnel.total(),
-                        def.purpose
-                    );
-                    tile(
-                        p,
-                        t,
-                        Action::Add(kind),
-                        role_name(kind),
-                        Some(kind),
-                        false,
-                        hint,
-                    );
-                }
-            });
-        }
-    }
-}
-
-fn roster_slot(
-    p: &mut ChildSpawnerCommands,
-    t: &OperationalUiTheme,
-    ed: &Editor,
-    group: &TemplateGroup,
+    v: &View<'_>,
+    selected: bool,
     support: bool,
-    i: usize,
-    layout: Layout,
+    draw: impl FnOnce(&mut ChildSpawnerCommands),
 ) {
-    let selected = ed.focus == Some(group.id) && support == ed.support;
-    let target = selected && ed.target == Some(i);
-    let action = Action::Slot(group.id, support, i);
-    let (name, mark, hint) = if support && let Some(item) = group.companies.get(i) {
-        let def = item.kind.definition();
-        let mode = if item.allocation == CompanyAllocation::Central {
-            "Central"
-        } else {
-            "Distributed"
-        };
-        (
-            compact_company(item.kind),
-            None,
-            format!(
-                "{} company · {mode}. Select to change type, allocate, reorder or remove. {}",
-                def.label, def.effect
-            ),
-        )
-    } else if !support && let Some(item) = group.battalions.get(i) {
-        let def = item.kind.definition();
-        let hint = format!(
-            "{} Battalion · {} people. Select to replace, reorder or remove. {}",
-            def.label,
-            def.personnel.total(),
-            def.purpose
-        );
-        let name = if group.parent.is_none() && group.kind == Regiment {
-            def.label
-        } else {
-            def.short_label
-        };
-        (name, Some(item.kind), hint)
-    } else {
-        let unit = if support { "company" } else { "Battalion" };
-        let count = if support {
-            group.companies.len()
-        } else {
-            group.battalions.len()
-        };
-        let next = selected && ed.target.is_none() && i == count;
-        let hint = format!(
-            "Choose a type below to add the next {unit} to {} {}.",
-            group.kind.technical_label(),
-            group.id.0
-        );
-        let tone = active(next);
-        let id = control(
-            p,
-            t,
-            action,
-            if next { "+ Add" } else { "+" },
-            tone,
-            true,
-            Node {
-                min_height: px(if layout.tight() { 30. } else { 36. }),
-                padding: UiRect::all(px(2.)),
-                ..tone.button()
-            },
-        );
-        p.commands().entity(id).insert(ControlHint::new(hint, ""));
-        return;
-    };
-    p.spawn(Node {
-        min_height: px(if layout.tight() { 30. } else { 36. }),
-        ..strip(0.)
-    })
-    .with_children(|p| {
-        tile(p, t, action, name, mark, target, hint);
-    });
-}
-
-fn roster(
-    p: &mut ChildSpawnerCommands,
-    t: &OperationalUiTheme,
-    ed: &Editor,
-    group: &TemplateGroup,
-    support: bool,
-    layout: Layout,
-    draft: &TemplateDraft,
-) {
-    let focused = Some(group.id) == ed.focus;
-    let single = group.kind == Regiment && group.parent.is_none();
-    let active_column = focused && (support == ed.support || !single);
-    let page = if active_column { ed.slot_page } else { 0 };
-    let gap = if layout.tight() { 3. } else { 5. };
     p.spawn((
         Node {
             flex_grow: 1.,
             flex_basis: px(0.),
             padding: UiRect::all(px(3.)),
-            border: UiRect::top(px(2.)),
-            ..column(gap)
+            border: UiRect::top(px(3.)),
+            ..column(if v.layout.tight() { 2. } else { 4. })
         },
-        BackgroundColor(if active_column {
-            t.panel_background
+        BackgroundColor(if support {
+            Color::srgb_u8(37, 65, 67)
         } else {
             NAVY
         }),
-        BorderColor::all(if active_column { BRASS } else { t.border }),
+        BorderColor::all(if selected {
+            BRASS
+        } else if support {
+            v.t.ready
+        } else {
+            v.t.border
+        }),
+    ))
+    .with_children(draw);
+}
+
+fn head(
+    p: &mut ChildSpawnerCommands,
+    v: &View<'_>,
+    a: Action,
+    name: impl Into<String>,
+    selected: bool,
+) {
+    let tone = active(selected);
+    control(
+        p,
+        v.t,
+        a,
+        name,
+        tone,
+        true,
+        Node {
+            min_height: px(if v.layout.tight() { 25. } else { 28. }),
+            padding: UiRect::all(px(1.)),
+            overflow: Overflow::clip(),
+            ..tone.button()
+        },
+    );
+}
+
+fn cell(
+    p: &mut ChildSpawnerCommands,
+    v: &View<'_>,
+    a: Action,
+    mark: &str,
+    hint: String,
+    selected: bool,
+) {
+    let t = v.t;
+    let tone = active(selected);
+    let compact = v.layout.tight();
+    let size = if compact { 24. } else { 31. };
+    let full = !mark.starts_with('+');
+    let height = if compact { 30. } else { 51. };
+    p.spawn((
+        Button,
+        a,
+        tone,
+        UiButtonEnabled(true),
+        ControlHint::new(hint, ""),
+        Node {
+            height: px(height),
+            padding: UiRect::all(px(0.)),
+            flex_direction: if compact {
+                FlexDirection::Row
+            } else {
+                FlexDirection::Column
+            },
+            column_gap: px(3.),
+            overflow: Overflow::clip(),
+            ..tone.button()
+        },
+        BackgroundColor(tone.color(t, Interaction::None, true)),
+        BorderColor::all(t.accent),
     ))
     .with_children(|p| {
-        let (action, heading) = if single {
-            if support {
-                (
-                    Action::Support,
-                    format!("Support companies   ·   {}", group.companies.len()),
-                )
-            } else {
-                (
-                    Action::Battalions,
-                    format!("Battalions   ·   {}", group.battalions.len()),
-                )
-            }
-        } else if group.parent.is_none() {
-            (Action::Root, "Direct".into())
-        } else if ed.expanded == Some(group.id) {
-            (Action::Select(group.id), "Direct".into())
-        } else {
-            let kind = if group.kind == Brigade { "Bde" } else { "Regt" };
-            (Action::Select(group.id), format!("{kind} {}", group.id.0))
-        };
-        let tone = active(active_column);
-        let id = control(
+        if full {
+            v.marks.draw(p, a, &v.ui.editor, size, BRASS);
+        }
+        text(
             p,
-            t,
-            action,
-            heading,
-            tone,
-            true,
-            Node {
-                padding: UiRect::all(px(2.)),
-                ..tone.button()
-            },
-        );
-        if !single {
-            let hint = format!(
-                "Select {} {}. {} direct Battalions and {} HQ personnel.",
-                group.kind.technical_label(),
-                group.id.0,
-                group.battalions.len(),
-                group.hq_personnel().total()
-            );
-            p.commands().entity(id).insert(ControlHint::new(hint, ""));
-        }
-        for i in page * SLOTS..(page + 1) * SLOTS {
-            roster_slot(p, t, ed, group, support, i, layout);
-        }
-        if single {
-            return;
-        }
-        let (action, title) = if group.kind == Regiment {
-            if support {
-                (Action::Battalions, format!("{} Bn", group.battalions.len()))
-            } else {
-                let action = if focused {
-                    Action::Support
-                } else {
-                    Action::Slot(group.id, true, group.companies.len())
-                };
-                (action, format!("Support {}", group.companies.len()))
-            }
-        } else if group.kind == Brigade && group.parent.is_some() {
-            let n = draft
-                .groups
-                .iter()
-                .filter(|g| g.parent == Some(group.id))
-                .count();
-            (
-                Action::Expand(group.id),
-                if ed.expanded.is_some() {
-                    "Collapse".to_owned()
-                } else {
-                    format!("Open · {n}")
-                },
-            )
-        } else {
-            text(
-                p,
-                format!("{} Bn", group.battalions.len()),
-                12.,
-                560,
-                t.secondary,
-            );
-            return;
-        };
-        control(
-            p,
-            t,
-            action,
-            title,
-            Tone::Normal,
-            true,
-            Node {
-                padding: UiRect::all(px(2.)),
-                ..Tone::Normal.button()
-            },
+            mark,
+            if full { 12. } else { 20. },
+            620,
+            if full { IVORY } else { t.ready },
         );
     });
 }
 
-fn vacant(
-    p: &mut ChildSpawnerCommands,
-    t: &OperationalUiTheme,
-    parent: TemplateSlotId,
-    layout: Layout,
-) {
-    let gap = if layout.tight() { 3. } else { 5. };
+fn slot(p: &mut ChildSpawnerCommands, v: &View<'_>, g: &TemplateGroup, support: bool, i: usize) {
+    let ed = &v.ui.editor;
+    let action = Action::Slot(g.id, support, i);
+    let (name, hint) = match model::target_at(g, support, i) {
+        Some(Target::Company(j)) => {
+            let Some(c) = g.companies.get(j) else { return };
+            let d = c.definition();
+            (
+                short(c.kind),
+                format!(
+                    "{} · {}. {} Choose to resize, reassign or replace.",
+                    d.label,
+                    c.allocation.label(),
+                    d.effect
+                ),
+            )
+        }
+        Some(Target::Battalion(j)) => {
+            let Some(b) = g.battalions.get(j) else { return };
+            let d = b.kind.definition();
+            (
+                d.short_label,
+                format!(
+                    "{} Battalion · {} personnel before support. {} Inspect, replace, move or remove.",
+                    d.label,
+                    d.personnel.total(),
+                    d.purpose
+                ),
+            )
+        }
+        None => (
+            "+",
+            format!(
+                "Add {} to {} {}.",
+                if support { "support" } else { "a Battalion" },
+                g.kind.technical_label(),
+                g.id.0
+            ),
+        ),
+    };
+    cell(
+        p,
+        v,
+        action,
+        name,
+        hint,
+        ed.focus == Some(g.id)
+            && ed.support == support
+            && (ed.target == Some(i)
+                || ed.popup && !ed.column && ed.target.is_none() && name == "+"),
+    );
+}
+
+fn vacancy(p: &mut ChildSpawnerCommands, v: &View<'_>, locked: bool, caption: &str) {
     p.spawn((
         Node {
-            flex_grow: 1.,
-            flex_basis: px(0.),
-            padding: UiRect::all(px(3.)),
-            border: UiRect::top(px(2.)),
-            ..column(gap)
+            height: px(if v.layout.tight() { 30. } else { 51. }),
+            flex_direction: if v.layout.tight() {
+                FlexDirection::Row
+            } else {
+                FlexDirection::Column
+            },
+            column_gap: px(3.),
+            border: UiRect::all(px(1.)),
+            align_items: AlignItems::Center,
+            justify_content: JustifyContent::Center,
+            ..column(1.)
         },
-        BackgroundColor(NAVY),
-        BorderColor::all(t.border),
+        BorderColor::all(v.t.border),
+        BackgroundColor(GRAPHITE),
+        FocusPolicy::Pass,
     ))
     .with_children(|p| {
-        control(
-            p,
-            t,
-            Action::Column(parent),
-            "+ Regt",
-            Tone::Normal,
-            true,
-            Node {
-                padding: UiRect::all(px(2.)),
-                ..Tone::Normal.button()
-            },
-        );
-        for _ in 0..SLOTS {
-            p.spawn((
-                Node {
-                    height: px(if layout.tight() { 30. } else { 36. }),
-                    border: UiRect::all(px(1.)),
-                    align_items: AlignItems::Center,
-                    justify_content: JustifyContent::Center,
-                    ..default()
-                },
-                BorderColor::all(t.border),
-                BackgroundColor(GRAPHITE),
-                FocusPolicy::Pass,
-            ));
+        if locked {
+            v.marks.draw(
+                p,
+                Action::CloseChoices,
+                &v.ui.editor,
+                if v.layout.tight() { 15. } else { 20. },
+                v.t.warning,
+            );
+        }
+        if !caption.is_empty() {
+            text(
+                p,
+                caption,
+                12.,
+                550,
+                if locked { v.t.warning } else { v.t.muted },
+            );
         }
     });
 }
 
-pub(super) fn composition(
+fn support_lane(
     p: &mut ChildSpawnerCommands,
-    t: &OperationalUiTheme,
-    ed: &Editor,
-    layout: Layout,
+    v: &View<'_>,
+    draft: &TemplateDraft,
+    g: &TemplateGroup,
 ) {
-    let (Some(draft), Some(scope), Some(group)) = (&ed.draft, ed.scope(), ed.current()) else {
+    let Some(c) = draft.capacity(g.id) else {
         return;
     };
+    lane(p, v, v.ui.editor.support, true, |p| {
+        let name = match g.kind {
+            Division => "Div",
+            Brigade => "Bde",
+            _ => "Regt",
+        };
+        head(
+            p,
+            v,
+            Action::Select(g.id),
+            format!("{name} sup."),
+            v.ui.editor.support,
+        );
+        for i in 0..c.support_limit {
+            if i <= c.support {
+                slot(p, v, g, true, i);
+            } else {
+                vacancy(p, v, false, "");
+            }
+        }
+        text(
+            p,
+            format!("{} / {}", c.support, c.support_limit),
+            13.,
+            600,
+            v.t.ready,
+        );
+    });
+}
+
+fn combat_lane(
+    p: &mut ChildSpawnerCommands,
+    v: &View<'_>,
+    draft: &TemplateDraft,
+    g: &TemplateGroup,
+) {
+    let ed = &v.ui.editor;
+    let Some(c) = draft.capacity(g.id) else {
+        return;
+    };
+    let selected = ed.focus == Some(g.id);
+    let nested = draft
+        .groups
+        .iter()
+        .filter(|child| child.parent == Some(g.id))
+        .count();
+    lane(p, v, selected, false, |p| {
+        let kind = if g.kind == Brigade { "Bde" } else { "Regt" };
+        head(
+            p,
+            v,
+            Action::Select(g.id),
+            format!("{kind} {}", g.id.0),
+            selected,
+        );
+        if g.kind == Brigade && g.parent.is_some() {
+            head(
+                p,
+                v,
+                Action::Expand(g.id),
+                if ed.expanded.is_some() {
+                    "Back"
+                } else {
+                    "Open"
+                },
+                false,
+            );
+        }
+        if nested > 0 {
+            text(
+                p,
+                format!("{nested} Regt\n{} Bn", c.combat),
+                14.,
+                590,
+                IVORY,
+            );
+        } else {
+            let max = if g.kind == Regiment
+                && !g.parent.is_some_and(|id| {
+                    draft
+                        .groups
+                        .iter()
+                        .any(|parent| parent.id == id && parent.kind == Brigade)
+                }) {
+                4
+            } else {
+                c.combat_limit
+            };
+            for i in 0..max {
+                if i >= c.combat_limit {
+                    vacancy(p, v, true, "HQ staff");
+                } else if i <= c.combat {
+                    slot(p, v, g, false, i);
+                } else {
+                    vacancy(p, v, false, "");
+                }
+            }
+        }
+        text(
+            p,
+            format!("{} / {} Bn", c.combat, c.combat_limit),
+            12.,
+            570,
+            v.t.secondary,
+        );
+    });
+}
+
+fn new_column(
+    p: &mut ChildSpawnerCommands,
+    v: &View<'_>,
+    scope: &TemplateGroup,
+    num: usize,
+    next: usize,
+    limit: usize,
+) {
+    lane(p, v, false, false, |p| {
+        text(p, format!("Slot {}", num + 1), 13., 540, v.t.muted);
+        if num == next && num < limit {
+            cell(
+                p,
+                v,
+                Action::Column(scope.id),
+                "+",
+                "Choose an organic combat column.".into(),
+                v.ui.editor.column,
+            );
+        } else {
+            vacancy(
+                p,
+                v,
+                num >= limit,
+                if num >= limit { "HQ staff" } else { "Next" },
+            );
+        }
+    });
+}
+
+fn tools(p: &mut ChildSpawnerCommands, v: &View<'_>, scope: &TemplateGroup, g: &TemplateGroup) {
+    let t = v.t;
+    let ed = &v.ui.editor;
+    let Some(draft) = &ed.draft else { return };
     let Some(root) = draft.groups.first() else {
         return;
     };
-    let children = draft.groups.iter().filter(|g| g.parent == Some(scope.id));
     p.spawn(row(4.)).with_children(|p| {
         button(
             p,
             t,
             Action::Root,
             root.kind.technical_label(),
-            active(group.id == root.id),
+            active(root.id == g.id && !ed.headquarters),
             true,
         );
         if ed.expanded.is_some() {
             button(
                 p,
                 t,
-                Action::Select(scope.id),
-                format!("› Brigade {}", scope.id.0),
-                active(group.id == scope.id),
-                true,
-            );
-        }
-        if group.kind != Regiment {
-            button(
-                p,
-                t,
-                Action::Group(Regiment),
-                "+ Regiment",
+                Action::Expand(scope.id),
+                format!("‹  Bde {}", scope.id.0),
                 Tone::Normal,
                 true,
             );
-            if group.kind == Division {
-                button(
-                    p,
-                    t,
-                    Action::Group(Brigade),
-                    "+ Brigade",
-                    Tone::Normal,
-                    true,
-                );
-            }
         }
-        space(p);
-        if group.parent.is_some() {
-            let siblings = draft.groups.iter().filter(|g| g.parent == group.parent);
-            let index = siblings
-                .clone()
-                .position(|g| g.id == group.id)
-                .unwrap_or_default();
+        button(
+            p,
+            t,
+            Action::Headquarters,
+            "HQ",
+            active(ed.headquarters),
+            true,
+        );
+        button(
+            p,
+            t,
+            if ed.support {
+                Action::Battalions
+            } else {
+                Action::Support
+            },
+            if ed.support {
+                "Combat".into()
+            } else {
+                format!(
+                    "{} {} support",
+                    match g.kind {
+                        Division => "Div",
+                        Brigade => "Bde",
+                        _ => "Regt",
+                    },
+                    g.id.0
+                )
+            },
+            active(ed.support),
+            true,
+        );
+        if g.kind == Regiment
+            && let Ok(cost) = ed.preview(Action::Upgrade)
+        {
+            let old = ed.summary.as_ref().map_or(0, |s| s.personnel.total());
+            let replaces_staff = g.companies.iter().any(|c| c.kind == CompanyKind::HqStaff);
+            let delta = i128::from(cost.personnel.total()) - i128::from(old);
+            button(
+                p,
+                t,
+                Action::Upgrade,
+                if replaces_staff {
+                    format!("Replace HQ + staff with Brigade HQ   {delta:+} people")
+                } else {
+                    format!("To Brigade  {delta:+} HQ")
+                },
+                Tone::Normal,
+                true,
+            );
+        }
+        if g.parent.is_some() {
             button(
                 p,
                 t,
                 Action::RepeatGroup,
-                "Repeat group",
+                "Repeat",
                 Tone::Normal,
-                true,
+                ed.preview(Action::RepeatGroup).is_ok(),
             );
-            button(
-                p,
-                t,
-                Action::MoveGroup(false),
-                "Earlier",
-                Tone::Normal,
-                index > 0,
-            );
-            button(
-                p,
-                t,
-                Action::MoveGroup(true),
-                "Later",
-                Tone::Normal,
-                index + 1 < siblings.count(),
-            );
+            for (later, label) in [(false, "Earlier"), (true, "Later")] {
+                let a = Action::MoveGroup(later);
+                button(p, t, a, label, Tone::Normal, ed.preview(a).is_ok());
+            }
             button(
                 p,
                 t,
@@ -501,129 +476,164 @@ pub(super) fn composition(
                 Tone::Danger,
                 true,
             );
-        } else if layout.grid_width() > 670. {
-            text(p, "Select a slot to change its type", 13., 480, t.secondary);
         }
     });
-    pages(
-        p,
-        t,
-        ed.group_page,
-        children.clone().count(),
-        GROUPS,
-        Action::GroupPage,
-    );
-    p.spawn(strip(4.)).with_children(|p| {
-        roster(p, t, ed, scope, false, layout, draft);
-        if scope.kind == Regiment {
-            roster(p, t, ed, scope, true, layout, draft);
+    if let Some(c) = draft.capacity(scope.id) {
+        let label = match scope.kind {
+            Division => "combat columns",
+            Brigade => "Bn · 5 recommended",
+            _ => "Battalions",
+        };
+        let role = draft
+            .role(g.id)
+            .map_or_else(String::new, |r| format!("    ·    {}", r.label()));
+        let staff = if (scope.kind == Division && c.combat_limit < 5)
+            || (scope.kind == Regiment && c.combat_limit < 4)
+        {
+            "    ·    Expand HQ via support"
         } else {
-            let mut visible = children.skip(ed.group_page * GROUPS);
-            for _ in 0..GROUPS {
-                if let Some(child) = visible.next() {
-                    roster(
-                        p,
-                        t,
-                        ed,
-                        child,
-                        ed.focus == Some(child.id) && ed.support,
-                        layout,
-                        draft,
-                    );
-                } else {
-                    vacant(p, t, scope.id, layout);
-                }
-            }
-        }
-    });
+            ""
+        };
+        text(
+            p,
+            format!("{} / {} {label}{role}{staff}", c.combat, c.combat_limit),
+            13.,
+            570,
+            t.accent,
+        );
+    }
 }
 
-pub(super) fn tools(
-    p: &mut ChildSpawnerCommands,
-    t: &OperationalUiTheme,
-    ed: &Editor,
-    layout: Layout,
-) {
-    let Some(g) = ed.current() else { return };
-    let count = ed.slot_count();
-    let command = format!("{} {}", g.kind.technical_label(), g.id.0);
-    let role = if ed.support { "company" } else { "Battalion" };
-    p.spawn(row(4.)).with_children(|p| {
-        if let Some(i) = ed.target {
-            let label = if ed.support {
-                g.companies.get(i).map(|c| compact_company(c.kind))
-            } else {
-                g.battalions.get(i).map(|b| role_name(b.kind))
-            }
-            .unwrap_or(role);
-            text(
-                p,
-                format!("Replace {label}   ·   {command}"),
-                13.,
-                630,
-                BRASS,
-            );
-            button(
-                p,
-                t,
-                if ed.support {
-                    Action::Support
-                } else {
-                    Action::Battalions
-                },
-                "Cancel",
-                Tone::Normal,
-                true,
-            );
-        } else {
-            text(p, format!("+ Add {role}   ·   {command}"), 13., 630, BRASS);
-            if layout.grid_width() >= 670. && (!ed.support || count == 0) {
-                text(
-                    p,
-                    format!("HQ   {}", g.hq_personnel().total()),
-                    12.,
-                    500,
-                    t.secondary,
-                );
-            }
-        }
-        space(p);
-        if let Some(i) = ed.target.or_else(|| count.checked_sub(1)) {
-            if ed.support
-                && let Some(company) = g.companies.get(i)
-            {
-                let central = company.allocation == CompanyAllocation::Central;
+pub(super) fn composition(p: &mut ChildSpawnerCommands, v: &View<'_>) {
+    let ed = &v.ui.editor;
+    let (Some(draft), Some(scope), Some(g)) = (&ed.draft, ed.scope(), ed.current()) else {
+        return;
+    };
+    if ed.legacy {
+        text(p, "Legacy organisation", 18., 640, IVORY);
+        match &ed.conversion {
+            Some(Ok(_)) => {
+                if let Ok(preview) = ed.preview(Action::Convert) {
+                    text(
+                        p,
+                        format!(
+                            "V2 proposal   ·   {} personnel   /   {} in headquarters",
+                            preview.personnel.total(),
+                            preview.hq_personnel.total()
+                        ),
+                        14.,
+                        560,
+                        v.t.accent,
+                    );
+                }
                 button(
                     p,
-                    t,
-                    Action::Allocate(i),
-                    if central { "Central" } else { "Distributed" },
-                    active(!central),
+                    v.t,
+                    Action::Convert,
+                    "Review V2 conversion",
+                    Tone::Primary,
                     true,
                 );
             }
-            button(p, t, Action::Move(i, false), "Up", Tone::Normal, i > 0);
-            button(
+            Some(Err(e)) => {
+                text(
+                    p,
+                    format!(
+                        "{e} Choose a blank draft below. A Division can keep different roles in separate columns. The original stays available for comparison."
+                    ),
+                    14.,
+                    540,
+                    v.t.warning,
+                );
+                p.spawn(row(5.)).with_children(|p| {
+                    for kind in [Regiment, Brigade, Division] {
+                        button(
+                            p,
+                            v.t,
+                            Action::Rebuild(kind),
+                            format!("Rebuild as {}", kind.technical_label()),
+                            Tone::Normal,
+                            true,
+                        );
+                    }
+                });
+            }
+            None => {}
+        }
+        for group in &draft.groups {
+            divider(p, v.t);
+            text(
                 p,
-                t,
-                Action::Move(i, true),
-                "Down",
-                Tone::Normal,
-                i + 1 < count,
+                format!(
+                    "{} {}    /    {} Bn    /    {} companies",
+                    group.kind.technical_label(),
+                    group.id.0,
+                    group.battalions.len(),
+                    group.companies.len()
+                ),
+                14.,
+                600,
+                v.t.secondary,
             );
-            button(
-                p,
-                t,
-                Action::Remove(i),
-                if ed.target.is_some() {
-                    "Remove"
-                } else {
-                    "Remove last"
-                },
-                Tone::Danger,
-                true,
-            );
+            let kinds = group
+                .battalions
+                .iter()
+                .map(|b| b.kind.definition().label)
+                .chain(group.companies.iter().map(|c| c.kind.definition().label))
+                .collect::<Vec<_>>();
+            text(p, kinds.join(" · "), 13., 500, v.t.text);
+        }
+        return;
+    }
+    tools(p, v, scope, g);
+    p.spawn(strip(4.)).with_children(|p| {
+        support_lane(p, v, draft, if ed.support { g } else { scope });
+        let children = draft
+            .groups
+            .iter()
+            .filter(|child| child.parent == Some(scope.id));
+        match scope.kind {
+            Division => {
+                let Some(c) = draft.capacity(scope.id) else {
+                    return;
+                };
+                for child in children {
+                    combat_lane(p, v, draft, child);
+                }
+                for (i, _) in model::battalions(scope, false).enumerate() {
+                    lane(p, v, false, false, |p| {
+                        text(p, "Direct", 13., 620, v.t.accent);
+                        slot(p, v, scope, false, i);
+                        text(p, "To Div HQ", 12., 520, v.t.secondary);
+                    });
+                }
+                for i in c.combat..5 {
+                    new_column(p, v, scope, i, c.combat, c.combat_limit);
+                }
+            }
+            Brigade => {
+                let count = children.clone().count();
+                if count == 0 {
+                    combat_lane(p, v, draft, scope);
+                }
+                for child in children {
+                    combat_lane(p, v, draft, child);
+                }
+                if scope.battalions.is_empty() && count < 2 {
+                    new_column(p, v, scope, count, count, 2);
+                }
+            }
+            _ => combat_lane(p, v, draft, scope),
         }
     });
-    pages(p, t, ed.slot_page, count, SLOTS, Action::SlotPage);
+    let tip = match scope.kind {
+        Division => {
+            "Select a command header for its HQ or support. A direct Battalion can form a Regiment."
+        }
+        Brigade => "Use direct Battalions or two Regiments with 2–3 Battalions each.",
+        _ => "Select a filled slot to inspect, replace, move or remove it.",
+    };
+    if !v.layout.tight() {
+        text(p, tip, 13., 450, v.t.secondary);
+    }
 }

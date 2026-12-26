@@ -86,9 +86,8 @@ impl Plugin for ClockPlugin {
             .add_systems(
                 Update,
                 show_workspace_pause.run_if(crate::session::playing).run_if(
-                    |industry: Option<Res<crate::industry::Industry>>,
-                     designer: Option<Res<crate::designer::Designer>>| {
-                        !crate::industry::inactive(industry) || !crate::designer::inactive(designer)
+                    |industry: Option<Res<crate::industry::Industry>>| {
+                        !crate::industry::inactive(industry)
                     },
                 ),
             )
@@ -824,6 +823,9 @@ pub(crate) fn apply_queued_commands(
             if unit_ids.iter().any(|&id| simulation.state().redeployment(id).is_some_and(|s|
                 s.phase == ech_sim::RedeploymentPhase::Travelling && s.completed_edges > 0)));
         let admission = simulation.apply_player_command(&command);
+        if matches!(command, ech_sim::GameCommand::ChangeTemplate { .. }) {
+            outcome.template_result = admission.as_ref().ok().cloned();
+        }
         if let ech_sim::GameCommand::PlayerOrder { target, append, .. }
         | ech_sim::GameCommand::Redeploy { target, append, .. } = &command
         {
@@ -1131,7 +1133,7 @@ fn update_clock_ui(
     }
 }
 
-/// The national workspaces suspend the clock driver without changing the
+/// The production workspace suspends the clock driver without changing the
 /// player's pause, speed or fractional progress. Its ordinary presentation
 /// resumes on the same frame the workspace closes.
 #[allow(clippy::type_complexity)]
