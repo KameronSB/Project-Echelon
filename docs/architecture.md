@@ -1,11 +1,44 @@
 # Architecture
 
+## Formation Designer V2
+
+The [current editor](formation-designer-v2.md) and simulation share a single
+organisational validator and [establishment catalogue](formation-designer-v2-establishments.md).
+Draft previews permit incomplete commands. Publication enforces completeness
+and checks the resulting tree after every expansion or replacement. A direct
+Division specialist spends a support slot. Other direct Battalions and child
+commands spend combat columns. An organic role is derived from the current
+roster, including both Regiments in a nested Brigade. Effective attachments,
+battle groups, live command authority and physical appointments stay separate.
+
+Full-strength quotes draw from the same ranks and production families used
+for future issue. Each central pool belongs to one HQ. Distributed shares
+use stable direct recipients. A support or group quote is a view of those
+costs. A future recruitment command must pin the owned revision and fund
+the entire bill atomically. No recruitment or deployed conversion is implemented.
+
+The V21 equipment envelope still carries V20 designs. A V1-only library
+retains its original bytes and rules tag. A library containing V2 uses tag
+2. Each V2 revision sets bit 31 in its encoded version, outside the 4,096
+revision budget. Public keys keep their ordinary versions. Decoding checks
+the envelope against the records, revalidates and reprices each revision
+under its own rules. Only explicit Convert can append a V2 successor to a
+legacy history. Reads never rewrite deployments or historical prices.
+
+The session keeps the draft and search local. An early geometry check
+gates the OOB under the window. Captured pointer and text gestures stay in
+the UI while the clock, camera and ordinary commands remain independent.
+The library caches matching keys by owner, revision and query. The editor
+retains its panes and refreshes changed content on edits or navigation.
+The command receipt for a save is independent of subsequent map orders.
+See the [verification record](evidence/formation-designer-v2/README.md).
+
 ## Production and Formation UX V1.1
 
 [Production and Templates](production-formation-ux-v1-1.md) share the national
 strip and presentation primitives. The left dock keeps the map visible.
-The library and draft editor use a centred popup. Play systems suspend
-under the existing session guard. The clock indicator reflects this guard
+The V1.1 library and draft editor used a centred popup. In V2 only the
+production workspace retains this session guard. The clock indicator reflects it
 without overwriting the chosen speed or pause state. The command boundary
 continues to accept explicit production and template transactions.
 

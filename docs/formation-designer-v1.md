@@ -1,6 +1,8 @@
 # Project Echelon · Formation Designer V1
 
-For current screenshots and controls, see the [five-minute V1.1 guide](production-formation-ux-v1-1.md). The images below show the V1 layout.
+For current controls, capacity limits and legacy conversion, see the
+[five-minute V2 guide](formation-designer-v2.md). This page describes the
+original V1 workflow. Its guided openings now use the V2 editor.
 
 Open **Templates** on the strategic strip or press **F2** in Northern Italy Free Play. The game pauses while the editor is open. The library belongs to the current country in this game. **Save template** records a version in memory. **Close → Menu → Save Game** keeps it on disk. Loading that game restores the library. Starting another game gives you a fresh library.
 

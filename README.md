@@ -13,7 +13,7 @@ country. Choose **Human vs human** for the default manual sandbox. Press
 require the validated Northern Italy V3 runtime files. A fresh clone needs a
 local installation. [V3 package setup](docs/northern-italy-v3-package.md)
 
-[Five-minute guide to Production and Templates](docs/production-formation-ux-v1-1.md)
+[Production guide](docs/production-formation-ux-v1-1.md) · [Five minutes with Formation Designer V2](docs/formation-designer-v2.md)
 
 In **Northern Italy Free Play**, click **Production** on the top strip or press **P**.
 Release a supply factory, create an equipment line and assign the factory.
@@ -21,10 +21,12 @@ Select a unit or formation and choose **Equipment** to review shortages and
 set replacement priorities. The [Equipment and Production V1 guide](docs/equipment-production-v1.md)
 includes ten playable examples and their expected results.
 
-Click **Templates** or press **F2** to design a Regiment, Brigade or Division. Save a version,
-duplicate it to compare costs and use **Menu → Save Game** to keep the
-library. Designs do not raise units. The [Formation Designer V1 walkthroughs](docs/formation-designer-v1.md)
-include ten guided starts under **Scenarios → Developer / Legacy → Gameplay review**.
+Click **Unit Template** or press **F2**. Choose a Regiment, Brigade or Division
+from the country library. Drag or roll up the designer to give map orders.
+Time follows the clock. Save a version, duplicate it to compare costs and use
+**Menu → Save Game** to keep the library. Designs do not raise units.
+Try the twelve [guided starts](docs/formation-designer-v2.md#guided-practice)
+under **Scenarios → Developer / Legacy → Gameplay review → Formation Designer V2**.
 
 With artillery selected, right-click a gold battle marker to request
 indirect fire. Use **Attack only** for adjacent direct combat. Left-click a
