@@ -455,6 +455,8 @@ pub(super) fn highlight(world: &mut World, guide: &Guide, stage: Stage) -> Optio
 // Waiting never edits guide progress, camera, time or simulation state.
 #[derive(Resource, Default)]
 struct Driver {
+    sample_frames: bool,
+    samples: Vec<std::time::Instant>,
     up: Option<(Vec2, MouseButton)>,
     ctrl: bool,
     previous: Option<(usize, Vec2)>,
@@ -471,6 +473,7 @@ pub(super) fn smoke(world: &mut World, step: u8, directory: &std::path::Path) ->
     use Stage::*;
     if step == 10 {
         world.init_resource::<Driver>();
+        world.resource_mut::<Driver>().sample_frames = std::env::var_os("ECH_UX_METRICS").is_some();
         let speed = button_rect(world, ClockButtonAction::SelectSpeed(SpeedLevel::Three))
             .expect("visible speed");
         probe_point(world, speed.center(), None);
@@ -500,6 +503,7 @@ pub(super) fn smoke(world: &mut World, step: u8, directory: &std::path::Path) ->
     let guide = world.resource::<Guide>();
     let index = guide.index;
     if world.resource::<Driver>().settled != Some(index) {
+        world.resource_mut::<Driver>().samples.clear();
         world.resource_mut::<Driver>().settled = Some(index);
         world.resource_mut::<Driver>().waiting = 0;
         world
@@ -507,6 +511,28 @@ pub(super) fn smoke(world: &mut World, step: u8, directory: &std::path::Path) ->
             .settle = 4;
         return false;
     }
+    // Dwell only in the opt-in native capture, after the layout has settled.
+    // Save raw frame intervals so presentation and headless data stay separate.
+    if world.resource::<Driver>().sample_frames && (index <= 1 || guide.current().is_none()) {
+        let mut driver = world.resource_mut::<Driver>();
+        if driver.samples.len() < 201 {
+            driver.samples.push(std::time::Instant::now());
+            if driver.samples.len() == 201 {
+                let rows = driver
+                    .samples
+                    .windows(2)
+                    .map(|w| w[1].duration_since(w[0]).as_nanos().to_string())
+                    .collect::<Vec<_>>();
+                std::fs::write(
+                    directory.join(format!("frame-ns-{index}.txt")),
+                    rows.join("\n"),
+                )
+                .expect("native frame intervals");
+            }
+            return false;
+        }
+    }
+    let guide = world.resource::<Guide>();
     let tick = world
         .resource::<SimulationResource>()
         .clock()
@@ -585,6 +611,14 @@ pub(super) fn smoke(world: &mut World, step: u8, directory: &std::path::Path) ->
         return false;
     }
     if world.resource::<Driver>().issued == Some(index) {
+        // Held observes the next combat exchange after Resume. The normal
+        // 45-frame input timeout can expire before that tick on a fast GPU.
+        // Keep the outer bounded probe deadline and the actual hold check.
+        if goal == Goal::Design(design::Stage::Held)
+            && !world.resource::<ClockControl>().is_paused()
+        {
+            return false;
+        }
         if matches!(
             goal,
             Goal::Select(_)

@@ -14,6 +14,7 @@ use ech_sim::{
     BattalionType, CommandResult, CompanyKind, CountryId, FormationKind, GameCommand,
     TemplateChange, TemplateDraft, TemplateKey, TemplateSlotId,
 };
+mod library;
 mod model;
 #[cfg(test)]
 mod tests;
@@ -51,6 +52,12 @@ pub(crate) enum Action {
     Keep,
     New(FormationKind),
     Load(TemplateKey),
+    Search,
+    Clear,
+    Copy(TemplateKey),
+    Slot(TemplateSlotId, bool, usize),
+    Expand(TemplateSlotId),
+    Column(TemplateSlotId),
     Compare(TemplateKey),
     LibraryPage(bool),
     Save,
@@ -79,7 +86,7 @@ impl Action {
         use Action::*;
         let text = match self {
             Open => {
-                "Open Formation Designer (F2). Time stops while you edit. Designs belong to the current country."
+                "Browse templates or create a formation (F2). Time stops while you edit. Designs belong to the current country."
             }
             Close => "Close the designer and restore the previous clock setting.",
             Library => "Browse this country's latest saved versions or begin another design.",
@@ -88,6 +95,17 @@ impl Action {
             New(_) => {
                 "Begin an empty design with one headquarters. Add Battalions or subordinate commands."
             }
+            Search => {
+                "Filter by name, echelon, Battalion or company. Enter finishes typing, Esc stops editing."
+            }
+            Clear => "Show all saved templates in this country.",
+            Copy(_) => "Save a new, independent template. Keep the current version for comparison.",
+            Slot(_, true, _) => "Choose a support company, change its allocation or remove it.",
+            Slot(_, false, _) => {
+                "Choose a Battalion type or change, reorder or remove an occupied slot."
+            }
+            Column(_) => "Add a Regiment under this Division or Brigade and select it.",
+            Expand(_) => "Show or hide subordinate commands in this Brigade.",
             Load(_) => "Open this version for editing. Save to publish a new version.",
             Compare(_) => {
                 "Pin this saved version as the baseline for other designs. Select again to clear."
@@ -137,6 +155,13 @@ impl Action {
         crate::context_help::tip(
             text,
             match self {
+                Move(_, false) | MoveGroup(false) => "Already first in this list.",
+                Move(_, true) | MoveGroup(true) => "Already last in this list.",
+                LibraryPage(false) | GroupPage(false) | SlotPage(false) => {
+                    "Already on the first page."
+                }
+                LibraryPage(true) | GroupPage(true) | SlotPage(true) => "Already on the last page.",
+                Clear => "The search is already empty.",
                 Duplicate => "Save the current version first.",
                 Save => "Complete all groups, choose a name and make a change first.",
                 Support => "Select a Regiment first.",
@@ -155,6 +180,13 @@ pub(crate) struct Designer {
     message: String,
     redraw: bool,
     select_name: bool,
+    filter: library::Filter,
+}
+
+impl Designer {
+    pub(crate) fn open(&self) -> bool {
+        self.owner.is_some()
+    }
 }
 
 pub(crate) fn inactive(ui: Option<Res<Designer>>) -> bool {
@@ -164,7 +196,12 @@ pub(crate) fn inactive(ui: Option<Res<Designer>>) -> bool {
 pub(crate) fn allows_focus(ui: Option<&Designer>, action: Option<&Action>) -> bool {
     ui.is_none_or(|ui| {
         ui.owner.is_none()
-            || ui.editor.renaming.is_none() && action.is_some_and(|a| *a != Action::Open)
+            || !ui.filter.focus
+                && ui.editor.renaming.is_none()
+                && action.is_some_and(|a| match ui.discard {
+                    Some(_) => matches!(a, Action::Keep | Action::Discard),
+                    None => *a != Action::Open,
+                })
     })
 }
 
@@ -197,6 +234,12 @@ pub(crate) fn selected(world: &World) -> Option<TemplateKey> {
 
 pub(crate) fn focused(world: &World) -> Option<TemplateSlotId> {
     world.get_resource::<Designer>()?.editor.focus
+}
+
+pub(crate) fn expanded(world: &World, id: TemplateSlotId) -> bool {
+    world
+        .get_resource::<Designer>()
+        .is_some_and(|ui| ui.editor.expanded == Some(id))
 }
 
 pub(crate) fn support_tab(world: &World) -> bool {
@@ -244,6 +287,7 @@ impl Designer {
         self.redraw = true;
         self.message.clear();
         self.editor.commit_name();
+        self.filter.focus = false;
         let library = sim.state().templates();
         let ed = &mut self.editor;
         if let Some(destination) = self.discard.take() {
@@ -268,6 +312,20 @@ impl Designer {
                 }
             }
             New(kind) => ed.start(kind),
+            Search => {
+                self.filter.focus = true;
+                self.select_name = true;
+            }
+            Clear => {
+                self.filter.clear();
+                ed.library_page = 0;
+            }
+            Copy(key) if ed.draft.is_none() => {
+                if let Some(item) = library.get(key).filter(|i| i.owner == owner) {
+                    ed.load(item);
+                    self.act(Duplicate, sim, queue);
+                }
+            }
             Load(key) => {
                 if let Some(item) = library.get(key).filter(|i| i.owner == owner) {
                     ed.load(item);
@@ -295,6 +353,7 @@ impl Designer {
                 }
             }
             Group(_)
+            | Column(_)
             | RepeatGroup
             | RemoveGroup
             | MoveGroup(_)
@@ -309,7 +368,7 @@ impl Designer {
             }
             _ => {
                 let count = if matches!(action, LibraryPage(_)) {
-                    library.latest(owner).count()
+                    self.filter.count()
                 } else {
                     0
                 };
@@ -372,10 +431,12 @@ fn input(
         return;
     }
     let escape = keys.just_pressed(KeyCode::Escape);
-    if ui.editor.renaming.is_some() {
+    if ui.editor.renaming.is_some() || ui.filter.focus {
         if escape {
+            ui.filter.focus = false;
             ui.editor.renaming = None;
         } else if keys.just_pressed(KeyCode::Enter) {
+            ui.filter.focus = false;
             ui.editor.commit_name();
         } else {
             let ctrl = keys.pressed(KeyCode::ControlLeft) || keys.pressed(KeyCode::ControlRight);
@@ -392,7 +453,14 @@ fn input(
                     continue;
                 }
                 let replace = std::mem::take(&mut ui.select_name);
-                if let Some(name) = &mut ui.editor.renaming {
+                let ui = &mut *ui;
+                let name = if ui.filter.focus {
+                    ui.editor.library_page = 0;
+                    Some(ui.filter.edit())
+                } else {
+                    ui.editor.renaming.as_mut()
+                };
+                if let Some(name) = name {
                     if replace {
                         name.clear();
                     }
@@ -412,6 +480,10 @@ fn input(
         if escape || keys.just_pressed(KeyCode::Enter) {
             ui.redraw = true;
         }
+    } else if escape && ui.discard.is_some() {
+        pressed = Some(Action::Keep);
+    } else if escape && ui.editor.cancel_slot() {
+        ui.redraw = true;
     } else if escape || shortcut {
         pressed = Some(Action::Close);
     }
@@ -426,6 +498,11 @@ fn input(
 }
 
 fn observe(mut ui: ResMut<Designer>, outcome: Res<CommandOutcome>, sim: Res<SimulationResource>) {
+    if let Some(owner) = ui.owner
+        && ui.editor.draft.is_none()
+    {
+        ui.filter.refresh(sim.state().templates(), owner);
+    }
     if !ui.pending {
         return;
     }

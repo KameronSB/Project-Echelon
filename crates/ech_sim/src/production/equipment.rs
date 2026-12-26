@@ -185,6 +185,11 @@ pub struct NationalIndustry {
 pub(crate) type EquipmentIndustry = BTreeMap<CountryId, NationalIndustry>;
 
 impl NationalIndustry {
+    /// Can a new line receive a fresh stable identity in this economy?
+    pub fn can_create_line(&self) -> bool {
+        self.lines.len() < MAX_LINES && self.serial < u32::MAX
+    }
+
     fn apply(
         &mut self,
         owner: CountryId,
@@ -209,7 +214,7 @@ impl NationalIndustry {
                 if factories > idle {
                     return AboveCapacity;
                 }
-                if self.lines.len() >= MAX_LINES || self.serial == u32::MAX {
+                if !self.can_create_line() {
                     return LineLimit;
                 }
                 self.serial += 1;

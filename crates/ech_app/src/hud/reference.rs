@@ -124,6 +124,23 @@ const GROUPS: &[(&str, &[(&str, &str)])] = &[
         ],
     ),
     (
+        "Production and templates",
+        &[
+            (
+                "Production [P]",
+                "Assign factories to supply and equipment lines. Release a factory from another line to free capacity. Stockpiles shows national shortages.",
+            ),
+            (
+                "Equipment",
+                "Inspect the selected command or unit and set its replacement priority. With no eligible selection, review national stockpiles.",
+            ),
+            (
+                "Templates [F2]",
+                "Search your country's library or create a formation. Saving a template leaves deployed units unchanged. Use Save Game to keep it on disk.",
+            ),
+        ],
+    ),
+    (
         "Read the reports",
         &[
             (

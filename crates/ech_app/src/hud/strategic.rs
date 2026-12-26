@@ -4,7 +4,7 @@ use crate::{
     combat::CombatVisibilityPolicy,
     simulation::SimulationResource,
     strategic_resources::{NationalToolbar, ResourceKind},
-    ui_theme::{UiButtonEnabled, UiInputCapture, UiPointerSurface},
+    ui_theme::{UiButtonEnabled, UiInputCapture, UiPointerSurface, widgets},
 };
 use bevy::ui::FocusPolicy;
 use ech_sim::CountryId;
@@ -23,17 +23,27 @@ pub(super) fn install(app: &mut App) {
         .init_session_resource::<Notifications>()
         .init_session_resource::<tooltip::TooltipState>()
         .add_session_systems(Startup, tooltip::setup)
-        .add_session_systems(Update, fit_icons.after(HudApplied))
-        .add_session_systems(
+        .add_systems(
+            Update,
+            (fit_icons, workspace_buttons)
+                .after(HudApplied)
+                .after(display)
+                .run_if(crate::session::playing),
+        )
+        .add_systems(
             Update,
             (refresh, display)
                 .chain()
+                .run_if(crate::session::playing)
+                .run_if(crate::designer::inactive)
                 .after(HudApplied)
                 .after(crate::personnel_ui::interact),
         )
         .add_systems(
             PreUpdate,
             tooltip::dismiss
+                .run_if(crate::designer::inactive)
+                .run_if(crate::industry::inactive)
                 .after(crate::ui_theme::route_ui_input)
                 .before(super::handle_actions),
         )
@@ -306,29 +316,31 @@ impl StripGeometry {
         self.slots.clear();
         self.height = 70.;
         let wide = width >= 1840.;
-        let inline = width >= 1006.;
+        let inline = width >= 1016.;
         let mut x = if inline { 100. } else { 8. };
         let mut y = if inline { 6. } else { 70. };
         let h = if inline { 56. } else { 46. };
-        let widths = if wide {
-            [136., 122., 122., 106., 112., 112.]
-        } else if width >= 1160. {
-            [122., 106., 106., 98., 100., 100.]
+        // Templates is a national workspace alongside Production. Reserve the
+        // clock's 388 px before choosing a density for all seven buttons.
+        let widths = if width >= 1940. {
+            [136., 122., 122., 106., 112., 112., 116.]
+        } else if width >= 1256. || (!inline && width >= 780.) {
+            [122., 106., 106., 98., 100., 100., 106.]
+        } else if !inline || width >= 1104. {
+            [92., 85., 82., 76., 75., 78., 88.]
         } else {
-            [92., 85., 82., 76., 75., 75.]
+            [88., 70., 70., 60., 67., 73., 76.]
         };
-        for (kind, w) in ResourceKind::ALL.into_iter().zip(widths) {
+        let national = ResourceKind::ALL
+            .into_iter()
+            .map(|kind| TopControl::Strategic(StrategicControl::Resource(kind)))
+            .chain([TopControl::Designer]);
+        for (role, w) in national.zip(widths) {
             if x + w > width - 5. {
                 x = 8.;
                 y += h + 3.;
             }
-            self.place(
-                TopControl::Strategic(StrategicControl::Resource(kind)),
-                x,
-                y,
-                w,
-                h,
-            );
+            self.place(role, x, y, w, h);
             x += w + 3.;
         }
         // View controls are adjacent, always distinct from national supply.
@@ -343,14 +355,13 @@ impl StripGeometry {
                 if wide || width < 425. { 138. } else { 164. },
             ),
             (TopControl::Tint, if width < 425. { 132. } else { 143. }),
-            (TopControl::Designer, if width < 425. { 97. } else { 104. }),
-            (TopControl::Supply, 164.),
-            (TopControl::Objectives, 206.),
+            (TopControl::Supply, if wide { 153. } else { 164. }),
+            (TopControl::Objectives, if wide { 185. } else { 206. }),
         ]
         .into_iter()
         .enumerate()
         {
-            if wide && i == 3 {
+            if wide && i == 2 {
                 x = map_x;
                 y += 30.;
             }
@@ -411,8 +422,8 @@ struct AccountIcon;
 pub(super) fn spawn_controls(
     parent: &mut ChildSpawnerCommands,
     theme: &OperationalUiTheme,
-
     mut images: Option<&mut Assets<Image>>,
+    equipment: bool,
 ) {
     for key in ResourceKind::ALL
         .into_iter()
@@ -448,7 +459,18 @@ pub(super) fn spawn_controls(
                 BorderColor::all(theme.accent),
             ))
             .with_children(|p| {
-                spawn_icon(p, key, theme, images.as_deref_mut());
+                // Equipment-enabled sessions repurpose the two factory counters.
+                // The factory must follow Production, the shield Equipment.
+                let icon = match key {
+                    StrategicControl::Resource(ResourceKind::Military) if equipment => {
+                        StrategicControl::Resource(ResourceKind::Civilian)
+                    }
+                    StrategicControl::Resource(ResourceKind::Civilian) if equipment => {
+                        StrategicControl::Resource(ResourceKind::Military)
+                    }
+                    _ => key,
+                };
+                spawn_icon(p, icon, theme, images.as_deref_mut());
                 let mut stack = p.spawn((
                     Node {
                         flex_direction: FlexDirection::Column,
@@ -501,6 +523,64 @@ pub(super) fn spawn_controls(
                 });
             });
     }
+    parent
+        .spawn((
+            Name::new("Templates"),
+            Button,
+            TopControl::Designer,
+            crate::designer::Action::Open,
+            UiButtonEnabled(true),
+            UiPointerSurface,
+            Node {
+                position_type: PositionType::Absolute,
+                align_items: AlignItems::Center,
+                justify_content: JustifyContent::Center,
+                column_gap: px(4.),
+                border: UiRect::bottom(px(2.)),
+                ..default()
+            },
+            BackgroundColor(theme.button_normal),
+            BorderColor::all(theme.accent),
+        ))
+        .with_children(|p| {
+            if let Some(images) = images {
+                // Stacked formation cards with an infantry mark on the cover.
+                let icon = images.add(crate::counter_style::glyph_image(
+                    UVec2::splat(20),
+                    &[
+                        (2., 5., 2., 17.),
+                        (2., 17., 16., 17.),
+                        (16., 17., 16., 5.),
+                        (16., 5., 2., 5.),
+                        (2., 5., 16., 17.),
+                        (16., 5., 2., 17.),
+                        (5., 2., 19., 2.),
+                        (19., 2., 19., 14.),
+                    ],
+                ));
+                p.spawn((
+                    AccountIcon,
+                    ImageNode::new(icon).with_color(theme.accent),
+                    widgets::icon(19.),
+                    FocusPolicy::Pass,
+                ));
+            }
+            p.spawn((widgets::column(1.), FocusPolicy::Pass))
+                .with_children(|p| {
+                    for (text, size, color) in [
+                        ("Templates", 14., theme.text),
+                        ("Library · F2", 11., theme.accent),
+                    ] {
+                        p.spawn((
+                            Text::new(text),
+                            TextLayout::no_wrap(),
+                            widgets::label(size, 640),
+                            TextColor(color),
+                            FocusPolicy::Pass,
+                        ));
+                    }
+                });
+        });
 }
 
 // Symbology is drawn in a common 20 point square. Use the same supersampled
@@ -591,12 +671,7 @@ fn spawn_icon(
             parent.spawn((
                 AccountIcon,
                 ImageNode::new(icon).with_color(theme.accent),
-                Node {
-                    width: px(19.),
-                    height: px(19.),
-                    flex_shrink: 0.,
-                    ..default()
-                },
+                widgets::icon(19.),
                 FocusPolicy::Pass,
             ));
             return;
@@ -639,15 +714,61 @@ fn spawn_icon(
 }
 
 fn fit_icons(hud: Res<HudLayout>, mut icons: Query<&mut Node, With<AccountIcon>>) {
-    let target = if hud.strip.width < 1160. {
-        Display::None
-    } else {
+    let target = if hud
+        .strip
+        .rect(TopControl::Designer)
+        .is_some_and(|r| r.width() >= 100.)
+    {
         Display::Flex
+    } else {
+        Display::None
     };
     for mut node in &mut icons {
         if node.display != target {
             node.display = target;
         }
+    }
+}
+
+/// Keep the visible rail in sync while ordinary map systems are suspended.
+/// Production itself remains reachable to toggle the dock closed.
+fn workspace_buttons(
+    resources: Res<NationalToolbar>,
+    hud: Res<HudLayout>,
+    theme: Res<OperationalUiTheme>,
+    industry: Option<Res<crate::industry::Industry>>,
+    groups: Option<Res<crate::battle_groups::BattleGroupUi>>,
+    mut buttons: Query<(
+        &TopControl,
+        &Interaction,
+        &mut UiButtonEnabled,
+        &mut BackgroundColor,
+    )>,
+) {
+    let open = !crate::industry::inactive(industry);
+    let available = resources.faction().is_some()
+        && !hud.menu_open
+        && !groups.is_some_and(|g| g.blocks_simulation());
+    for (role, interaction, mut enabled, mut color) in &mut buttons {
+        let active = match role {
+            TopControl::Designer => false,
+            TopControl::Strategic(StrategicControl::Resource(kind))
+                if resources.equipment_counter().is_some()
+                    && matches!(kind, ResourceKind::Civilian | ResourceKind::Military) =>
+            {
+                *kind == ResourceKind::Military && open
+            }
+            _ => continue,
+        };
+        let allowed = available && (!open || active);
+        if enabled.0 != allowed {
+            enabled.0 = allowed;
+        }
+        color.set_if_neq(BackgroundColor(theme.button_color(
+            *interaction,
+            allowed,
+            active,
+        )));
     }
 }
 
@@ -753,11 +874,14 @@ fn display(
         if node.display != display {
             node.display = display;
         }
-        if enabled.0 != visible {
+        if enabled.0 != visible && !(industry && shortcut.is_some() && bound) {
             enabled.0 = visible;
         }
+        if shortcut.is_some() && industry {
+            // The active workspace remains interactive during its own pause.
+            continue;
+        }
         let selected = match key {
-            _ if shortcut.is_some() && industry => false,
             StrategicControl::Notification(NotificationKind::IndependentCommands) => {
                 hud.visible(HudPanel::Assignment) || hud.visible(HudPanel::CommandTray)
             }

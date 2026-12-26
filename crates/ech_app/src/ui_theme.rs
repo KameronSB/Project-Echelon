@@ -416,7 +416,7 @@ pub(crate) fn route_ui_input(
     designer: Option<Res<crate::designer::Designer>>,
     designer_controls: Query<&crate::designer::Action>,
     industry: Option<Res<crate::industry::Industry>>,
-    industrial_controls: Query<(), With<crate::industry::ModalControl>>,
+    industrial_controls: Query<(&crate::industry::Action, Has<crate::industry::ModalControl>)>,
     guide_controls: Query<(), With<crate::session::guided::Control>>,
     wheel: Option<Res<bevy::input::mouse::AccumulatedMouseScroll>>,
     windows: Query<&Window, With<PrimaryWindow>>,
@@ -492,7 +492,14 @@ pub(crate) fn route_ui_input(
     }) {
         capture.surface_focus = None;
     }
-    if mouse.get_just_pressed().next().is_some() {
+    // An assignment or OOB search can still be visible behind the active
+    // editor. A click there must not move keyboard focus through the panel.
+    if designer.as_deref().is_some_and(|ui| ui.open())
+        || industry.as_deref().is_some_and(|ui| ui.open())
+    {
+        capture.external_keyboard = false;
+        capture.surface_focus = None;
+    } else if mouse.get_just_pressed().next().is_some() {
         capture.surface_focus = cursor.and_then(|point| {
             surfaces.iter().find_map(
                 |(entity, computed, transform, node, inherited, visible, keyboard, clip, ..)| {
@@ -562,7 +569,9 @@ pub(crate) fn route_ui_input(
                     designer.as_deref(),
                     designer_controls.get(*id).ok(),
                 ) && (industry.as_deref().is_none_or(|ui| !ui.open())
-                    || industrial_controls.contains(*id)))
+                    || industrial_controls.get(*id).is_ok_and(|(action, modal)| {
+                        modal || *action == crate::industry::Action::Open
+                    })))
         })
         .filter(
             |(_, node, computed, transform, inherited, visible, enabled, clip, _)| {

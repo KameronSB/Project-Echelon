@@ -6,7 +6,7 @@ use ech_sim::{
 };
 
 pub(super) const SLOTS: usize = 5;
-pub(super) const GROUPS: usize = 8;
+pub(super) const GROUPS: usize = 5;
 pub(super) const LIBRARY: usize = 7;
 
 #[derive(Default)]
@@ -16,6 +16,12 @@ pub(super) struct Editor {
     pub compare: Option<TemplateKey>,
     pub focus: Option<TemplateSlotId>,
     pub support: bool,
+    /// The centre of the grid, when drilling into a Division's Brigade.
+    pub expanded: Option<TemplateSlotId>,
+    /// Index in the focused command's direct roster. None means append.
+    pub target: Option<usize>,
+    /// Repaint composition and costs only on a successful draft mutation.
+    pub revision: u64,
     pub renaming: Option<String>,
     pub changed: bool,
     pub summary: Option<TemplateSummary>,
@@ -110,6 +116,7 @@ impl Editor {
     pub fn start(&mut self, kind: FormationKind) {
         let id = TemplateSlotId(1);
         *self = Self {
+            revision: self.revision.wrapping_add(1),
             focus: Some(id),
             changed: true,
             compare: self.compare,
@@ -130,6 +137,7 @@ impl Editor {
 
     pub fn load(&mut self, item: &FormationTemplate) {
         *self = Self {
+            revision: self.revision.wrapping_add(1),
             draft: Some(item.draft.clone()),
             summary: Some(item.summary.clone()),
             base: Some(item.key),
@@ -144,24 +152,43 @@ impl Editor {
         self.draft.as_ref()?.groups.iter().find(|g| g.id == id)
     }
 
-    pub fn tree(&self) -> Vec<TemplateSlotId> {
-        let mut ids = vec![];
-        if let Some(draft) = &self.draft
-            && let Some(root) = draft.groups.first()
-        {
-            descendants(draft, root.id, &mut ids);
-        }
-        ids
+    pub fn scope(&self) -> Option<&TemplateGroup> {
+        let draft = self.draft.as_ref()?;
+        self.expanded
+            .and_then(|id| draft.groups.iter().find(|g| g.id == id))
+            .or_else(|| draft.groups.first())
     }
 
     pub fn select(&mut self, id: TemplateSlotId) {
-        if let Some(index) = self.tree().iter().position(|&slot| slot == id) {
-            self.group_page = index / GROUPS;
-            self.focus = Some(id);
-            self.slot_page = 0;
-            self.support = false;
-            self.report = Report::Overview;
+        let Some(draft) = self.draft.as_ref() else {
+            return;
+        };
+        let Some(group) = draft.groups.iter().find(|g| g.id == id) else {
+            return;
+        };
+        let root = draft.groups.first().map(|g| g.id);
+        if self.expanded != Some(id) {
+            self.expanded = group.parent.filter(|p| Some(*p) != root);
+            self.group_page = draft
+                .groups
+                .iter()
+                .filter(|g| g.parent == group.parent)
+                .position(|g| g.id == id)
+                .unwrap_or_default()
+                / GROUPS;
+        } else {
+            let children = draft.groups.iter().filter(|g| g.parent == Some(id)).count();
+            self.group_page = self.group_page.min(children.saturating_sub(1) / GROUPS);
         }
+        self.focus = Some(id);
+        self.slot_page = 0;
+        self.target = None;
+        self.support = false;
+        self.report = Report::Overview;
+    }
+
+    pub fn cancel_slot(&mut self) -> bool {
+        self.target.take().is_some()
     }
 
     pub fn slot_count(&self) -> usize {
@@ -196,6 +223,7 @@ impl Editor {
             && draft.name != name.trim()
         {
             draft.name = name.trim().to_owned();
+            self.revision = self.revision.wrapping_add(1);
             self.price();
         }
     }
@@ -247,10 +275,20 @@ impl Editor {
         let mut select = None;
         let mut page = self.slot_page;
         match action {
-            Action::Group(kind) => {
+            Action::Group(_) | Action::Column(_) => {
+                let parent = if let Action::Column(id) = action {
+                    id
+                } else {
+                    focus
+                };
+                let kind = if let Action::Group(kind) = action {
+                    kind
+                } else {
+                    FormationKind::Regiment
+                };
                 draft.groups.push(TemplateGroup {
                     id: next,
-                    parent: Some(focus),
+                    parent: Some(parent),
                     kind,
                     battalions: vec![],
                     companies: vec![],
@@ -297,15 +335,33 @@ impl Editor {
                 }
             }
             Action::Add(kind) => {
-                page = group.battalions.len() / SLOTS;
-                group.battalions.push(TemplateBattalion { id: next, kind });
+                if let Some(i) = self.target.filter(|_| !self.support) {
+                    // Replacing a role keeps the recipient identity and the
+                    // allocation of all distributed company remainders.
+                    group
+                        .battalions
+                        .get_mut(i)
+                        .ok_or(TemplateError::InvalidSlot)?
+                        .kind = kind;
+                } else {
+                    page = group.battalions.len() / SLOTS;
+                    group.battalions.push(TemplateBattalion { id: next, kind });
+                }
             }
             Action::Company(kind) => {
-                page = group.companies.len() / SLOTS;
-                group.companies.push(SupportCompany {
-                    kind,
-                    allocation: CompanyAllocation::Central,
-                });
+                if let Some(i) = self.target.filter(|_| self.support) {
+                    group
+                        .companies
+                        .get_mut(i)
+                        .ok_or(TemplateError::InvalidSlot)?
+                        .kind = kind;
+                } else {
+                    page = group.companies.len() / SLOTS;
+                    group.companies.push(SupportCompany {
+                        kind,
+                        allocation: CompanyAllocation::Central,
+                    });
+                }
             }
             Action::Allocate(i) => {
                 let item = group
@@ -342,6 +398,7 @@ impl Editor {
             Err(error) => return Err(error),
         };
         self.summary = Some(quote);
+        self.revision = self.revision.wrapping_add(1);
         self.invalid = invalid;
         self.changed = true;
         self.draft = Some(draft);
@@ -349,6 +406,15 @@ impl Editor {
             self.select(id);
         } else {
             self.slot_page = page.min(self.slot_count().saturating_sub(1) / SLOTS);
+            self.target = match action {
+                Action::Allocate(i) => self.target.filter(|&target| target == i),
+                Action::Move(i, later) if self.target.is_some() => Some(if later {
+                    i.saturating_add(1).min(self.slot_count().saturating_sub(1))
+                } else {
+                    i.saturating_sub(1)
+                }),
+                _ => None,
+            };
         }
         Ok(())
     }
@@ -356,21 +422,65 @@ impl Editor {
     pub fn navigate(&mut self, action: Action, library_count: usize) {
         match action {
             Action::SlotPage(next) => {
+                self.target = None;
                 self.slot_page = page_after(self.slot_page, next, self.slot_count(), SLOTS)
             }
             Action::GroupPage(next) => {
-                self.group_page = page_after(self.group_page, next, self.tree().len(), GROUPS)
+                if let Some(scope) = self.scope().map(|g| g.id)
+                    && let Some(draft) = &self.draft
+                {
+                    let count = draft
+                        .groups
+                        .iter()
+                        .filter(|g| g.parent == Some(scope))
+                        .count();
+                    let page = page_after(self.group_page, next, count, GROUPS);
+                    self.select(scope);
+                    self.group_page = page;
+                }
             }
             Action::LibraryPage(next) => {
                 self.library_page = page_after(self.library_page, next, library_count, LIBRARY)
             }
             Action::Select(id) => self.select(id),
+            Action::Expand(id) => {
+                if let Some(group) = self
+                    .draft
+                    .as_ref()
+                    .and_then(|d| d.groups.iter().find(|g| g.id == id))
+                    && group.kind == FormationKind::Brigade
+                    && group.parent.is_some()
+                {
+                    self.expanded = (self.expanded != Some(id)).then_some(id);
+                    self.group_page = 0;
+                    self.select(id);
+                }
+            }
+            Action::Slot(id, support, index) => {
+                if let Some(group) = self
+                    .draft
+                    .as_ref()
+                    .and_then(|d| d.groups.iter().find(|g| g.id == id))
+                    && (!support || group.kind == FormationKind::Regiment)
+                {
+                    let count = if support {
+                        group.companies.len()
+                    } else {
+                        group.battalions.len()
+                    };
+                    self.select(id);
+                    self.support = support;
+                    self.target = (index < count).then_some(index);
+                    self.slot_page = index.min(count.saturating_sub(1)) / SLOTS;
+                }
+            }
             Action::Root => {
                 if let Some(root) = self.draft.as_ref().and_then(|d| d.groups.first()) {
                     self.select(root.id);
                 }
             }
             Action::Support | Action::Battalions => {
+                self.target = None;
                 self.support = action == Action::Support;
                 self.slot_page = 0;
                 self.report = Report::Overview;

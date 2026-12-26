@@ -211,7 +211,13 @@ impl SimulationResource {
                     self.state.river_crossings().clone(),
                 )?;
                 self.state = game;
-                focus = Some(owner);
+                focus = Some(
+                    if self.player_faction() == Some(ech_sim::FactionId::SideB) {
+                        ech_sim::FormationId::new(210)
+                    } else {
+                        owner
+                    },
+                );
             }
             Opening::Support(review) => {
                 let mut game = ech_sim::build_support_northern_italy_free_play(

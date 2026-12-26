@@ -84,6 +84,15 @@ impl Plugin for ClockPlugin {
             .configure_sets(PostUpdate, GameplayCommandCollection::Map)
             .add_session_systems(Startup, setup_clock_ui)
             .add_systems(
+                Update,
+                show_workspace_pause.run_if(crate::session::playing).run_if(
+                    |industry: Option<Res<crate::industry::Industry>>,
+                     designer: Option<Res<crate::designer::Designer>>| {
+                        !crate::industry::inactive(industry) || !crate::designer::inactive(designer)
+                    },
+                ),
+            )
+            .add_systems(
                 PreUpdate,
                 apply_queued_commands
                     .in_set(AuthoritativeFrameBoundary)
@@ -582,7 +591,14 @@ fn handle_clock_keyboard(
 
 #[allow(clippy::type_complexity)]
 pub(crate) fn handle_clock_click(
-    interactions: Query<(&Interaction, &ClockButtonAction), (Changed<Interaction>, With<Button>)>,
+    interactions: Query<
+        (
+            &Interaction,
+            &ClockButtonAction,
+            Option<&crate::ui_theme::UiButtonEnabled>,
+        ),
+        (Changed<Interaction>, With<Button>),
+    >,
     mut control: ResMut<ClockControl>,
     simulation: Option<Res<SimulationResource>>,
 ) {
@@ -592,8 +608,8 @@ pub(crate) fn handle_clock_click(
     {
         return;
     }
-    for (interaction, action) in &interactions {
-        if *interaction == Interaction::Pressed {
+    for (interaction, action, enabled) in &interactions {
+        if *interaction == Interaction::Pressed && enabled.is_none_or(|e| e.0) {
             apply_clock_button(&mut control, *action);
         }
     }
@@ -1112,6 +1128,41 @@ fn update_clock_ui(
         if *color != TextColor(target) {
             *color = TextColor(target);
         }
+    }
+}
+
+/// The national workspaces suspend the clock driver without changing the
+/// player's pause, speed or fractional progress. Its ordinary presentation
+/// resumes on the same frame the workspace closes.
+#[allow(clippy::type_complexity)]
+fn show_workspace_pause(
+    theme: Res<crate::ui_theme::OperationalUiTheme>,
+    mut status: Query<&mut Text, With<ClockStatusReadout>>,
+    mut pause: Query<
+        (&mut Text, &mut TextColor),
+        (With<ClockPauseButton>, Without<ClockStatusReadout>),
+    >,
+    mut buttons: Query<
+        (&mut BackgroundColor, &mut crate::ui_theme::UiButtonEnabled),
+        With<ClockButtonAction>,
+    >,
+) {
+    if let Ok(mut text) = status.single_mut()
+        && text.as_str() != "PAUSED · Editing"
+    {
+        **text = "PAUSED · Editing".into();
+    }
+    if let Ok((mut text, mut color)) = pause.single_mut() {
+        if text.as_str() != "Paused" {
+            **text = "Paused".into();
+        }
+        color.set_if_neq(TextColor(theme.disabled_tint));
+    }
+    for (mut background, mut enabled) in &mut buttons {
+        if enabled.0 {
+            enabled.0 = false;
+        }
+        background.set_if_neq(BackgroundColor(theme.button_disabled));
     }
 }
 
@@ -2174,6 +2225,61 @@ mod tests {
         assert_eq!(clock_readout_text(&clock), "1 January 1935 - 01:00");
         clock.advance_by(92);
         assert_eq!(clock_readout_text(&clock), "2 January 1935 - 00:00");
+    }
+
+    #[test]
+    fn workspace_pause_is_display_only_and_restores_the_running_clock() {
+        use bevy::ecs::system::RunSystemOnce;
+        let mut world = World::new();
+        world.insert_resource(crate::simulation::SimulationResource::provisional());
+        world.init_resource::<crate::ui_theme::OperationalUiTheme>();
+        let mut control = ClockControl::default();
+        control.toggle_pause();
+        control.select_speed(SpeedLevel::Three);
+        control.accumulator_ns = 37;
+        world.insert_resource(control);
+        world.run_system_once(super::setup_clock_ui).unwrap();
+        for (paused, label) in [
+            (false, "RUNNING - Speed 3"),
+            (true, "PAUSED · Editing"),
+            (false, "RUNNING - Speed 3"),
+        ] {
+            if paused {
+                world.run_system_once(super::show_workspace_pause).unwrap();
+                for (action, mut state) in world
+                    .query::<(&ClockButtonAction, &mut super::Interaction)>()
+                    .iter_mut(&mut world)
+                {
+                    if *action == ClockButtonAction::PauseToggle {
+                        *state = super::Interaction::Pressed;
+                    }
+                }
+                world.run_system_once(super::handle_clock_click).unwrap();
+            } else {
+                world.run_system_once(super::update_clock_ui).unwrap();
+                world
+                    .run_system_once(super::update_clock_button_surfaces)
+                    .unwrap();
+            }
+            assert_eq!(
+                world
+                    .query_filtered::<&Text, With<super::ClockStatusReadout>>()
+                    .single(&world)
+                    .unwrap()
+                    .as_str(),
+                label
+            );
+            assert!(
+                world
+                    .query_filtered::<&crate::ui_theme::UiButtonEnabled, With<ClockButtonAction>>()
+                    .iter(&world)
+                    .all(|e| e.0 != paused)
+            );
+            let clock = world.resource::<ClockControl>();
+            assert!(!clock.is_paused());
+            assert_eq!(clock.speed(), SpeedLevel::Three);
+            assert_eq!(clock.accumulator_ns, 37);
+        }
     }
 
     #[test]

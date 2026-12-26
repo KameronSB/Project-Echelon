@@ -259,6 +259,8 @@ impl Plugin for PlayerHudPlugin {
             .add_systems(
                 PreUpdate,
                 handle_actions
+                    .run_if(crate::designer::inactive)
+                    .run_if(crate::industry::inactive)
                     .after(crate::ui_theme::route_ui_input)
                     .before(crate::session::interact),
             )
@@ -267,7 +269,10 @@ impl Plugin for PlayerHudPlugin {
                 (
                     refresh_layout,
                     update_text,
-                    scroll_panels.run_if(strategic::scroll_outside_tooltip),
+                    scroll_panels
+                        .run_if(strategic::scroll_outside_tooltip)
+                        .run_if(crate::designer::inactive)
+                        .run_if(crate::industry::inactive),
                     write_preferences,
                 )
                     .chain()
@@ -504,11 +509,11 @@ fn root_node() -> Node {
 fn setup(
     mut commands: Commands,
     mut images: Option<ResMut<Assets<Image>>>,
-    (theme, active_review): (
+    (theme, simulation, active_review): (
         Res<OperationalUiTheme>,
+        Option<Res<crate::simulation::SimulationResource>>,
         Option<Res<crate::session::ActiveReview>>,
     ),
-
     mut hud: ResMut<HudLayout>,
     mut text_cache: ResMut<HudTextCache>,
     mut warnings: ResMut<HudWarnings>,
@@ -545,27 +550,12 @@ fn setup(
         .with_children(|parent| {
             button(parent, "Panels", HudAction::Dock, 8., 6., 82., &theme);
             button(parent, "Menu", HudAction::Menu, 8., 36., 82., &theme);
-            strategic::spawn_controls(parent, &theme, images.as_deref_mut());
-            parent
-                .spawn((
-                    Button,
-                    TopControl::Designer,
-                    crate::designer::Action::Open,
-                    crate::ui_theme::UiButtonEnabled(true),
-                    crate::ui_theme::UiPointerSurface,
-                    Node {
-                        position_type: PositionType::Absolute,
-                        align_items: AlignItems::Center,
-                        justify_content: JustifyContent::Center,
-                        ..default()
-                    },
-                    BackgroundColor(theme.button_normal),
-                ))
-                .with_child((
-                    Text::new("Designer  F2"),
-                    crate::ui_theme::widgets::label(13., 620),
-                    TextColor(theme.accent),
-                ));
+            strategic::spawn_controls(
+                parent,
+                &theme,
+                images.as_deref_mut(),
+                simulation.is_some_and(|sim| sim.state().equipment_enabled()),
+            );
             for (label, action, marker) in [
                 (
                     "View: Auto",

@@ -42,9 +42,50 @@ const INSPECT: Step = step(
     "Choose Equipment on the top strip. Compare authorised, held and operational quantities for the selected formation.",
 );
 
+const STRIP: Step = step(
+    Stage::Open,
+    "Find Production",
+    "Click Production on the strategic strip. If already open, close the panel and click the strip button.",
+);
+const MODEL: Step = step(
+    Stage::New,
+    "Choose a model",
+    "Click New line to see equipment models and costs.",
+);
+const KIT: Step = step(
+    Stage::Create,
+    "Start a line",
+    "Choose Infantry equipment. The line waits for a free factory.",
+);
+const FREE: Step = step(
+    Stage::Release,
+    "Release a supply factory",
+    "Click the third factory icon on Supplies to leave three assigned.",
+);
+const STAFF: Step = step(
+    Stage::Assign,
+    "Assign the factory",
+    "Click the first factory icon on Infantry equipment. Check the supply allocation above.",
+);
+
 pub(super) fn lesson(key: &str) -> &'static [Step] {
     use Stage::*;
     match key {
+        "ux-production" => const { &[STRIP, MODEL, KIT] },
+        "ux-orders" => {
+            const {
+                &[
+                    OPEN,
+                    CLOSE,
+                    Step(
+                        Goal::Order(FIRST, Cell::new(-11, 4)),
+                        "Issue a march",
+                        "With F110 still selected, right-click the marked hex at (-11, 4). Check the new route.",
+                    ),
+                ]
+            }
+        }
+        "ux-country-b" => const { &[STRIP, MODEL, KIT, FREE, STAFF] },
         "industry-line" => {
             const {
                 &[
@@ -62,20 +103,12 @@ pub(super) fn lesson(key: &str) -> &'static [Step] {
                 ]
             }
         }
-        "industry-factories" => {
+        "industry-factories" | "ux-factories" => {
             const {
                 &[
                     OPEN,
-                    step(
-                        Release,
-                        "Free one factory",
-                        "Click Release 1 beside supply. One factory becomes available to make equipment.",
-                    ),
-                    step(
-                        Assign,
-                        "Staff the line",
-                        "Click plus on the infantry line. Check that three factories still make supplies.",
-                    ),
+                    FREE,
+                    STAFF,
                     CLOSE,
                     step(
                         Run,
@@ -255,7 +288,7 @@ impl Stage {
         match self {
             Self::Open => {
                 ui::is_open(world)
-                    && match guide.key {
+                    && match workflow(guide.key) {
                         "industry-ai" => {
                             p.review.is_some_and(|r| {
                                 r.accepted && r.focus == Some(Family::InfantryEquipment.model())
@@ -275,7 +308,24 @@ impl Stage {
             Self::Release => state
                 .production_report(a)
                 .is_some_and(|r| r.assigned == 3 && r.unassigned() == 1),
-            Self::Assign => line.is_some_and(|l| l.factories == 1),
+            Self::Assign => {
+                line.is_some_and(|l| l.factories == 1)
+                    && state.production_report(a).is_some_and(|r| {
+                        r.assigned == 3 && r.equipment_assigned == 1 && r.unassigned() == 0
+                    })
+                    && (guide.key != "ux-country-b"
+                        || state
+                            .unique_country_for_faction(FactionId::SideA)
+                            .is_some_and(|other| {
+                                other != a
+                                    && state
+                                        .production_report(other)
+                                        .is_some_and(|r| r.assigned == 4)
+                                    && state
+                                        .equipment_production(other)
+                                        .is_some_and(|b| b.lines.is_empty())
+                            }))
+            }
             Self::Close => !ui::is_open(world),
             Self::Change => guide.switch_preview.is_some_and(|(id, expected)| {
                 p.lines.get(&id).is_some_and(|l| {
@@ -293,7 +343,7 @@ impl Stage {
                     && inherited.1 == guide.owner.map(Target::Formation)
                     && inherited.1 == ui::inspecting(world)
             }
-            Self::Run => match guide.key {
+            Self::Run => match workflow(guide.key) {
                 "industry-switch" => line.is_some_and(|l| l.efficiency >= 27 && l.completed > 0),
                 "industry-steel" => line.is_some_and(|l| l.shortage == 2 && l.completed == 0),
                 "industry-guns" => {
@@ -333,8 +383,8 @@ impl Stage {
             Self::Open => Action::Open,
             Self::New => Action::New,
             Self::Create => Action::Create(Family::InfantryEquipment.model()),
-            Self::Release => Action::Supply(false),
-            Self::Assign => Action::Factory(first()?, true),
+            Self::Release => Action::Allocate(None, 3),
+            Self::Assign => Action::Allocate(Some(first()?), 1),
             Self::Close => Action::Close,
             Self::Switch => Action::Switch(first()?),
             Self::Change => Action::Change(first()?, Family::LightArtillery.model()),
@@ -355,7 +405,12 @@ impl Stage {
 }
 
 pub(super) fn result(world: &World, guide: &Guide) -> Option<String> {
-    if !guide.key.starts_with("industry-") {
+    if !workflow(guide.key).starts_with("industry-")
+        && !matches!(
+            guide.key,
+            "ux-production" | "ux-orders" | "ux-country-b" | "ux-factories"
+        )
+    {
         return None;
     }
     let sim = world.resource::<SimulationResource>();
@@ -365,8 +420,10 @@ pub(super) fn result(world: &World, guide: &Guide) -> Option<String> {
     let kits = state.equipment_totals(a, Family::InfantryEquipment);
     let qty = |id, f| state.unit_equipment(UnitId::new(id), f);
     let short = |id| qty(id, Family::InfantryEquipment).missing();
-    Some(match guide.key {
-        "industry-line" => format!(
+    Some(match workflow(guide.key) {
+        "ux-country-b" => "B has one infantry factory and three on supply. All four A factories still make supplies.".into(),
+        "ux-orders" => format!("F110 received a march. {} units have destinations.",guide.admitted.len()),
+        "industry-line" | "ux-production" => format!(
             "Infantry equipment line created with {} factories.",
             line?.factories
         ),

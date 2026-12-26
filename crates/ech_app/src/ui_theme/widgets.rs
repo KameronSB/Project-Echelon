@@ -4,6 +4,94 @@ use bevy::ui::FocusPolicy;
 mod backdrop;
 pub(crate) use backdrop::chart;
 
+/// Presentation intent shared by the national accounts and formation editor.
+/// Keep the foreground, hover face and disabled state in one place.
+#[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Tone {
+    #[default]
+    Normal,
+    Active,
+    Primary,
+    Danger,
+}
+
+impl Tone {
+    pub(crate) fn color(
+        self,
+        theme: &OperationalUiTheme,
+        interaction: Interaction,
+        enabled: bool,
+    ) -> Color {
+        match self {
+            Self::Primary => theme.primary(interaction, enabled),
+            Self::Danger if enabled && interaction == Interaction::Hovered => RED,
+            _ => theme.button_color(interaction, enabled, self == Self::Active),
+        }
+    }
+
+    pub(crate) fn ink(self, theme: &OperationalUiTheme, enabled: bool) -> Color {
+        match self {
+            _ if !enabled => theme.disabled_tint,
+            Self::Primary => GRAPHITE,
+            Self::Active => theme.focus,
+            Self::Danger => theme.critical,
+            Self::Normal => theme.text,
+        }
+    }
+
+    pub(crate) fn button(self) -> Node {
+        Node {
+            min_height: px(30.),
+            padding: UiRect::axes(px(8.), px(4.)),
+            align_items: AlignItems::Center,
+            justify_content: JustifyContent::Center,
+            column_gap: px(6.),
+            border: UiRect::bottom(px(if self == Self::Active { 2. } else { 0. })),
+            ..default()
+        }
+    }
+}
+
+/// Wrap complete controls onto the next line in narrow panels.
+pub(crate) fn row(gap: f32) -> Node {
+    Node {
+        align_items: AlignItems::Center,
+        flex_wrap: FlexWrap::Wrap,
+        flex_shrink: 0.,
+        column_gap: px(gap),
+        row_gap: px(gap),
+        ..default()
+    }
+}
+
+pub(crate) fn column(gap: f32) -> Node {
+    Node {
+        flex_direction: FlexDirection::Column,
+        flex_shrink: 0.,
+        min_width: px(0.),
+        row_gap: px(gap),
+        ..default()
+    }
+}
+
+/// Base for docked panels and centred popups. The caller supplies its bounds.
+pub(crate) fn panel() -> Node {
+    Node {
+        padding: UiRect::all(px(12.)),
+        border: UiRect::all(px(1.)),
+        ..column(8.)
+    }
+}
+
+pub(crate) fn icon(size: f32) -> Node {
+    Node {
+        width: px(size),
+        height: px(size),
+        flex_shrink: 0.,
+        ..default()
+    }
+}
+
 /// Use the existing OFL face for player text. A deliberately technical display
 /// can retain the narrower debug face by opting out on its own text entity.
 #[derive(Component)]
@@ -161,6 +249,21 @@ pub(crate) fn fill(node: &mut Node, value: Option<f32>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn workspace_tones_keep_disabled_controls_quiet_even_on_hover() {
+        let theme = OperationalUiTheme::default();
+        for tone in [Tone::Normal, Tone::Active, Tone::Danger, Tone::Primary] {
+            assert_eq!(
+                tone.color(&theme, Interaction::Hovered, false),
+                theme.button_disabled
+            );
+            assert_eq!(tone.ink(&theme, false), theme.disabled_tint);
+            assert_eq!(tone.button().min_height, px(30.));
+        }
+        assert_eq!(Tone::Primary.ink(&theme, true), GRAPHITE);
+        assert_eq!(Tone::Active.ink(&theme, true), theme.focus);
+    }
     #[test]
     fn unavailable_and_bad_samples_never_show_full_readiness() {
         let mut node = Node::default();

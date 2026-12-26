@@ -14,6 +14,8 @@ use ech_sim::{
     EquipmentPriority, EquipmentTarget, FormationId, GameCommand, ProductionLineId,
     ProductionOrder, ProductionResult,
 };
+mod allocation;
+mod symbols;
 #[cfg(test)]
 mod tests;
 mod view;
@@ -33,7 +35,7 @@ impl Plugin for IndustryPlugin {
             )
             .add_systems(
                 Update,
-                (observe, view::draw, view::scroll)
+                (observe, view::scroll, view::draw, view::refresh)
                     .chain()
                     .run_if(crate::session::playing),
             );
@@ -47,6 +49,9 @@ pub(crate) enum Action {
     Lines,
     Stockpiles,
     Supply(bool),
+    /// An absolute factory count. The single supply line has no equipment ID.
+    Allocate(Option<ProductionLineId>, u32),
+    Scroll(bool),
     New,
     Create(EquipmentModelId),
     Factory(ProductionLineId, bool),
@@ -94,6 +99,18 @@ impl Action {
             Supply(false) => tip(
                 "Make one supply factory available to equipment lines. This reduces supply output.",
                 "No factories are producing supply.",
+            ),
+            Allocate(..) => tip(
+                "Set this line's total factory allocation. Each icon includes those to its left.",
+                "Release factories from another line first.",
+            ),
+            Scroll(true) => tip(
+                "Scroll down one page. You can also use the wheel or Page Down.",
+                "Already at the bottom.",
+            ),
+            Scroll(false) => tip(
+                "Scroll up one page. You can also use the wheel or Page Up.",
+                "Already at the top.",
             ),
             Factory(_, true) => tip(
                 "Add one idle military factory to this line.",
@@ -167,6 +184,9 @@ pub(crate) struct Industry {
     pending: Option<Action>,
     redraw: bool,
     reset_scroll: bool,
+    refresh: bool,
+    scroll: Option<bool>,
+    reveal: Option<ProductionLineId>,
 }
 
 impl Industry {
@@ -178,6 +198,7 @@ impl Industry {
         self.page = page;
         self.redraw = true;
         self.reset_scroll = true;
+        self.reveal = None;
         self.message.clear();
     }
 }
@@ -251,32 +272,45 @@ fn command(sim: &SimulationResource, owner: CountryId, action: Action) -> Option
     let industry = state.equipment_production(owner)?;
     let assigned = |line| industry.lines.get(&line);
     let order = match action {
-        Supply(add) => {
+        Allocate(target, count) => {
             let p = state.production_report(owner)?;
-            let assigned = if add {
-                (p.unassigned() > 0).then(|| p.assigned + 1)?
-            } else {
-                p.assigned.checked_sub(1)?
+            let current = match target {
+                Some(id) => assigned(id)?.factories,
+                None => p.assigned,
             };
-            return Some(GameCommand::SetSupplyFactories {
-                issuing_faction,
-                assigned,
-            });
+            if count == current || count > current + p.unassigned() {
+                return None;
+            }
+            match target {
+                Some(line) => ProductionOrder::SetFactories {
+                    line,
+                    factories: count,
+                },
+                None => {
+                    return Some(GameCommand::SetSupplyFactories {
+                        issuing_faction,
+                        assigned: count,
+                    });
+                }
+            }
+        }
+        Supply(add) | Factory(_, add) => {
+            let (target, current) = match action {
+                Factory(line, _) => (Some(line), assigned(line)?.factories),
+                _ => (None, state.production_report(owner)?.assigned),
+            };
+            let count = if add {
+                current.checked_add(1)?
+            } else {
+                current.checked_sub(1)?
+            };
+            return command(sim, owner, Allocate(target, count));
         }
         Create(model) => ProductionOrder::Create {
             model,
             factories: 0,
             priority: 5,
         },
-        Factory(line, add) => {
-            let current = assigned(line)?.factories;
-            let factories = if add {
-                (state.production_report(owner)?.unassigned() > 0).then(|| current + 1)?
-            } else {
-                current.checked_sub(1)?
-            };
-            ProductionOrder::SetFactories { line, factories }
-        }
         Priority(line, raise) => {
             let current = assigned(line)?.priority;
             let priority = if raise {
@@ -330,11 +364,14 @@ fn input(
         } else if binding.is_some() {
             color.0 = theme.button_color(interaction, enabled.0, false);
         }
-        if interaction == Interaction::Pressed && enabled.0 && modal == ui.open() {
+        if interaction == Interaction::Pressed
+            && enabled.0
+            && (modal == ui.open() || action == Open)
+        {
             pressed = Some((action, binding.copied()));
         }
     }
-    let shortcut = keys.just_pressed(KeyCode::KeyP) && !capture.keyboard_focused();
+    let shortcut = keys.just_pressed(KeyCode::KeyP) && (ui.open() || !capture.keyboard_focused());
     let Some(owner) = sim
         .strategic_country()
         .filter(|_| sim.state().equipment_enabled())
@@ -351,7 +388,7 @@ fn input(
         && (ui.owner != Some(owner)
             || shortcut
             || keys.just_pressed(KeyCode::Escape)
-            || matches!(pressed, Some((Close, _))))
+            || matches!(pressed, Some((Close | Open, _))))
     {
         *ui = Industry {
             redraw: true,
@@ -394,6 +431,7 @@ fn input(
         New => ui.navigate(Page::Catalogue(None)),
         Switch(line) => ui.navigate(Page::Catalogue(Some(line))),
         Retire(line) => ui.navigate(Page::Retire(line)),
+        Scroll(down) => ui.scroll = Some(down),
         _ => {
             if let Some(cmd) = command(&sim, owner, action)
                 && sim.permits_command(&cmd)
@@ -426,7 +464,7 @@ fn observe(mut ui: ResMut<Industry>, outcome: Res<CommandOutcome>) {
         return;
     }
     let action = ui.pending.take();
-    ui.redraw = true;
+    ui.refresh = true;
     match &outcome.result {
         Some(CommandResult::EquipmentProduction(ProductionResult::Applied(line))) => {
             if matches!(
@@ -434,6 +472,12 @@ fn observe(mut ui: ResMut<Industry>, outcome: Res<CommandOutcome>) {
                 Some(Action::Create(_) | Action::Change(..) | Action::Confirm(_))
             ) {
                 ui.navigate(Page::Lines);
+                if !matches!(action, Some(Action::Confirm(_))) {
+                    ui.reveal = Some(*line);
+                }
+            } else if matches!(action, Some(Action::Priority(..))) {
+                ui.redraw = true;
+                ui.reveal = Some(*line);
             }
             ui.message = match action {
                 Some(Action::Create(_)) => {

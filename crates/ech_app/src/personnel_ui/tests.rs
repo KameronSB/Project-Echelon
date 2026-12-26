@@ -233,6 +233,29 @@ fn assignment_panel_is_bounded_searchable_and_does_not_reroll_commanders() {
 }
 
 #[test]
+fn production_owns_escape_over_assignment_search() {
+    let mut world = fixture();
+    show(&mut world, HudDetails::Assignment);
+    world.resource_mut::<PersonnelUi>().searching = true;
+    world.init_resource::<crate::industry::Industry>();
+    let owner = world
+        .resource::<SimulationResource>()
+        .strategic_country()
+        .unwrap();
+    crate::industry::open_stockpiles(&mut world, owner);
+    world
+        .resource_mut::<ButtonInput<KeyCode>>()
+        .press(KeyCode::Escape);
+    escape_panel(&mut world);
+    assert!(world.resource::<PersonnelUi>().searching);
+    assert!(
+        world
+            .resource::<ButtonInput<KeyCode>>()
+            .just_pressed(KeyCode::Escape)
+    );
+}
+
+#[test]
 fn personnel_escape_closes_inner_search_then_returns_to_organisation() {
     let mut world = fixture();
     show(&mut world, HudDetails::Assignment);
