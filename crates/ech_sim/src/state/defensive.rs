@@ -734,7 +734,7 @@ impl GameState {
                         id,
                         faction: unit.faction(),
                         position: unit.position(),
-                        movement_profile: unit.movement_profile(),
+                        movement_profile: unit.march_profile(),
                         organised: unit.is_organised_combat_unit(),
                         organisation: unit.organisation().value(),
                         maximum_organisation: unit.maximum_organisation().value(),
@@ -882,11 +882,7 @@ impl GameState {
                     ech_core::TerrainClass::Mountains,
                 ]
                 .into_iter()
-                .map(|terrain| {
-                    unit.movement_profile()
-                        .terrain_entry_duration(terrain)
-                        .value()
-                })
+                .map(|terrain| unit.march_profile().terrain_entry_duration(terrain).value())
                 .min()
                 .unwrap_or(1)
                 .max(1);

@@ -16,7 +16,7 @@ use std::path::PathBuf;
 
 pub(crate) struct ZoomProbe;
 #[derive(Resource)]
-struct Trial {                                                                                                                                                                                                                              
+struct Trial {
     path: PathBuf,
     frame: u32,
     snapshot: Option<ech_sim::GameState>,

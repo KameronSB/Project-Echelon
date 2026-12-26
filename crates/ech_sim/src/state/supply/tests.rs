@@ -848,6 +848,135 @@ fn supply_budget_is_bounded_whole_field_fails_closed_and_friendly_moves_reuse_fi
         coordinate(2, 0)
     );
     assert_eq!(normal.supply_work_diagnostics().field_rebuilds, fields);
+    assert_eq!(
+        normal.supply_work_diagnostics().obstruction_cells_checked,
+        1
+    );
+}
+
+#[test]
+fn supply_pulses_report_stock_without_reducing_unchanged_physical_summaries() {
+    let map =
+        ech_core::generate_synthetic_map(ech_core::SyntheticMapConfig::demonstration()).unwrap();
+    let mut game = crate::build_provisional_scenario(map).unwrap();
+    let id = UnitId::new(1002);
+    let unit = game.unit(id).unwrap();
+    let emitter = source(1, unit.faction(), unit.position(), 1, 1);
+    game.enable_supply(SupplyConfig::v1(vec![emitter])).unwrap();
+    game.advance_ticks(3);
+    for _ in 0..50 {
+        let before = game.work_diagnostics();
+        let changed = game.advance_one_tick_detailed();
+        assert!(changed.changed_units().contains(&id));
+        assert_eq!(
+            game.work_diagnostics().since(before).command_summary_units,
+            0
+        );
+        let incremental = game.command.summaries.clone();
+        game.command.dirty.extend(incremental.keys().copied());
+        game.refresh_operational_summaries();
+        assert_eq!(incremental, game.command.summaries);
+        game.advance_ticks(3);
+    }
+}
+
+#[test]
+fn friendly_supply_moves_keep_pending_reads_and_cold_rebuilds_equivalent() {
+    let mut game = country_supply_line(1_000, true);
+    game.advance_one_tick();
+    let first = UnitId::new(1);
+    let allied = UnitId::new(5);
+    let start = game.supply_work_diagnostics().obstruction_cells_checked;
+    for (from, to) in [(-3, -2), (-2, -1), (-1, 0)] {
+        game.enter_unit_coordinate(
+            first,
+            coordinate(from, 0),
+            coordinate(to, 0),
+            UnitEntryCause::OrdinaryMovement,
+        )
+        .unwrap();
+        assert_eq!(
+            game.unit_supply_status(first).unwrap().reason,
+            SupplyAccessReason::Pending
+        );
+    }
+    let mut cold = game.clone();
+    cold.supply.cache = Default::default();
+    for _ in 0..8 {
+        assert_eq!(
+            game.advance_one_tick_detailed(),
+            cold.advance_one_tick_detailed()
+        );
+        assert_eq!(game, cold);
+        for id in [first, allied] {
+            assert_eq!(game.unit_supply_status(id), cold.unit_supply_status(id));
+        }
+    }
+    assert_eq!(
+        game.supply_work_diagnostics().obstruction_cells_checked,
+        start
+    );
+    assert_eq!(
+        game.unit_supply_status(allied).unwrap().reason,
+        SupplyAccessReason::NoConnection
+    );
+}
+
+#[test]
+fn supply_occupancy_proof_breaks_on_insert_and_departure_from_enemy_control() {
+    let mut game = friendly_line();
+    unit(
+        &mut game,
+        1,
+        FactionId::SideA,
+        coordinate(0, 0),
+        UnitRole::Battalion,
+    );
+    enable_line(&mut game, 1000);
+    game.advance_one_tick();
+    unit(
+        &mut game,
+        2,
+        FactionId::SideB,
+        coordinate(-2, 0),
+        UnitRole::Battalion,
+    );
+    let first = UnitId::new(1);
+    game.enter_unit_coordinate(
+        first,
+        coordinate(0, 0),
+        coordinate(1, 0),
+        UnitEntryCause::OrdinaryMovement,
+    )
+    .unwrap();
+    game.advance_one_tick();
+    assert_eq!(
+        game.unit_supply_status(first).unwrap().reason,
+        SupplyAccessReason::NoConnection
+    );
+    let before = game.supply_work_diagnostics().obstruction_cells_checked;
+    game.enter_unit_coordinate(
+        UnitId::new(2),
+        coordinate(-2, 0),
+        coordinate(-1, 0),
+        UnitEntryCause::HeadquartersPositioning,
+    )
+    .unwrap();
+    game.advance_one_tick();
+    assert!(game.supply_work_diagnostics().obstruction_cells_checked > before);
+    assert!(
+        !game
+            .supply
+            .cache
+            .blocked
+            .contains(&(FactionId::SideA, coordinate(-2, 0)))
+    );
+    assert!(
+        game.supply
+            .cache
+            .blocked
+            .contains(&(FactionId::SideA, coordinate(-1, 0)))
+    );
 }
 
 #[test]

@@ -1,3 +1,4 @@
+pub(crate) mod allocation;
 mod army_operations;
 pub(crate) mod artillery;
 mod artillery_combat;
@@ -7,6 +8,7 @@ mod cohesion;
 mod combat_support;
 mod command_hierarchy;
 mod command_lifecycle;
+pub(crate) mod equipment;
 mod fire_support;
 pub(crate) use command_lifecycle::CommandLifecycle;
 mod command_summaries;
@@ -610,6 +612,14 @@ pub struct GameState {
     #[serde(skip)]
     pub(crate) production: crate::production::Production,
     #[serde(skip)]
+    pub(crate) equipment: crate::EquipmentState,
+    #[serde(skip)]
+    pub(crate) equipment_industry: crate::EquipmentIndustry,
+    #[serde(skip)]
+    pub(crate) equipment_distribution: allocation::EquipmentDistribution,
+    #[serde(skip)]
+    equipment_work: NonAuthoritative<allocation::EquipmentAllocationWork>,
+    #[serde(skip)]
     pub(crate) opponent: Option<opponent::Opponent>,
     #[serde(skip)]
     pub(crate) force_policy: intelligence::ForcePolicyState,
@@ -859,6 +869,10 @@ impl GameState {
             countries: Default::default(),
             handoffs: Default::default(),
             production: Default::default(),
+            equipment: Default::default(),
+            equipment_industry: Default::default(),
+            equipment_distribution: Default::default(),
+            equipment_work: Default::default(),
             opponent: None,
             force_policy: Default::default(),
             player_orders: Default::default(),
@@ -1311,7 +1325,10 @@ impl GameState {
         if self.clock.elapsed() != previous_tick {
             self.produce_supply();
         }
-        changed_units.extend(self.process_supply());
+        self.publish_supply_changes(&mut changed_units, &mut progress_only);
+        if self.clock.elapsed() != previous_tick && self.equipment_enabled() {
+            self.deliver_equipment(&mut changed_units);
+        }
         changed_units.extend(self.process_personnel_replacements());
         self.record_logistics_supply_completed_tick();
         changed_units.extend(self.process_organisation_recovery(&mut progress_only));
@@ -1438,6 +1455,7 @@ impl GameState {
         self.contact.add_influence(coordinate, unit.faction());
         self.units.insert(id, unit);
         self.initialise_artillery(id);
+        self.register_equipment_unit(id);
         self.refresh_personnel_summary_cache(&[id]);
         if self.next_unit_id.is_some_and(|next| id >= next) {
             self.next_unit_id = id.value().checked_add(1).map(UnitId::new);
@@ -1820,6 +1838,9 @@ impl GameState {
         }
         if unit.strength().value() == 0 || !unit.has_fighting_personnel() {
             return Err(AttackUnitFailureReason::Defeated);
+        }
+        if unit.equipment_combat_basis_points() == 0 {
+            return Err(AttackUnitFailureReason::NoOperationalWeapons);
         }
         if let Some(combat_id) = self.engagements.get(&unit_id).copied() {
             return Err(AttackUnitFailureReason::AlreadyEngaged { combat_id });
@@ -2221,6 +2242,14 @@ impl GameState {
                     self.recover_offensive_plan(*issuing_faction, *stamp),
                 )
             }
+            GameCommand::EquipmentProduction { order, .. } => {
+                CommandResult::EquipmentProduction(self.apply_production_order(actor, *order))
+            }
+            GameCommand::SetEquipmentPriority {
+                target, priority, ..
+            } => CommandResult::EquipmentPriority(
+                self.set_equipment_priority(actor, *target, *priority),
+            ),
             GameCommand::SetSupplyFactories { assigned, .. } => {
                 CommandResult::SupplyFactories(self.allocate_supply(actor, *assigned))
             }
@@ -8275,6 +8304,7 @@ impl GameState {
                 }
                 Some(unit)
                     if unit.faction() != attacking_faction
+                        || unit.equipment_combat_basis_points() == 0
                         || !unit.may_initiate_combat()
                         || unit.position() != participant.origin()
                         || HexDirection::from_origin(target, participant.origin())
@@ -8695,6 +8725,7 @@ impl GameState {
             }
         }
         self.remove_from_composition(unit_id);
+        self.remove_equipment_unit(unit_id, disband);
         if !self.artillery.records.is_empty() {
             self.remove_artillery(unit_id);
         }
@@ -9512,6 +9543,7 @@ impl GameState {
                 entry.insert(departing_stack.unwrap_or_else(|| vec![unit_id]));
             }
         }
+        self.note_supply_entry(actual_origin, faction, control_after);
         self.occupancy_revision = self.occupancy_revision.saturating_add(1);
         self.contact
             .move_influence(actual_origin, destination, faction);
@@ -9627,7 +9659,9 @@ fn unit_combat_value(unit: &Unit, attack: bool) -> u32 {
     } else {
         profile.defence()
     };
+    let ceiling = unit.equipment_combat_basis_points();
     if let Some(factor) = unit.combat_staffing_basis_points() {
+        let factor = factor.min(ceiling);
         u32::from(base)
             .saturating_mul(u32::from(factor))
             .div_ceil(10_000)
@@ -9635,6 +9669,7 @@ fn unit_combat_value(unit: &Unit, attack: bool) -> u32 {
         u32::from(base)
             .saturating_mul(u32::from(unit.strength().value()))
             .div_ceil(u32::from(unit.maximum_strength().value()).max(1))
+            .min((u32::from(base) * u32::from(ceiling)).div_ceil(10_000))
     }
 }
 

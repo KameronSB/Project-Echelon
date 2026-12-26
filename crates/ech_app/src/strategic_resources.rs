@@ -97,10 +97,16 @@ pub(crate) struct NationalToolbar {
     distribution: Option<Distribution>,
     factories: Option<(u32, u32)>,
     production: Option<ech_sim::ProductionReport>,
+    equipment: Option<(u64, ResourceCounter)>,
     counters: BTreeMap<ResourceKind, ResourceCounter>,
 }
 
 impl NationalToolbar {
+    /// The inactive civilian slot links directly to equipment in enabled games.
+    pub(crate) fn equipment_counter(&self) -> Option<&ResourceCounter> {
+        self.equipment.as_ref().map(|(_, counter)| counter)
+    }
+
     pub(crate) fn counter(&self, kind: ResourceKind) -> Option<&ResourceCounter> {
         self.counters.get(&kind)
     }
@@ -157,8 +163,8 @@ impl NationalToolbar {
 
         let production = state.production_report(owner);
         let production_changed = self.production != production;
-        let allocation_changed =
-            self.production.map(|p| p.assigned) != production.map(|p| p.assigned);
+        let allocation = |p: ech_sim::ProductionReport| (p.assigned, p.equipment_assigned);
+        let allocation_changed = self.production.map(allocation) != production.map(allocation);
         self.production = production;
         if state.national_supply_enabled() {
             let current = Distribution {
@@ -190,13 +196,36 @@ impl NationalToolbar {
         }
 
         let capacities = (country.civilian_factories, country.military_factories);
+        let revision = state
+            .equipment_enabled()
+            .then(|| state.equipment_revision());
+        if revision != self.equipment.as_ref().map(|(revision, _)| *revision) {
+            self.equipment = revision.map(|revision| {
+                let short = ech_sim::EquipmentFamily::ALL.into_iter()
+                    .filter(|&family| state.equipment_totals(owner, family).missing() > 0)
+                    .count();
+                (revision, ResourceCounter {
+                    value: if short == 0 { "Full".into() } else { format!("{short} short") },
+                    status: None,
+                    tooltip: format!("Equipment   {short} families below establishment\n\nSelect one unit or formation, then click to inspect equipment and set replacement priority. With no eligible selection, open national stockpiles.\n\nCivilian factories  {} inactive", capacities.0),
+                })
+            });
+            changed = true;
+        }
         if self.factories != Some(capacities) || allocation_changed {
             let tooltip = format!(
                 "Factory capacity\nCivilian factories  {}\nMilitary factories  {}\n\nCapacity is inactive. Production and factory assignment are unavailable.",
                 exact(u64::from(capacities.0)),
                 exact(u64::from(capacities.1))
             );
-            let tooltip = production.map_or(tooltip, |p| format!("Military factories  {}\n{} assigned   {} unassigned\n{} supply per factory each day\nProjected daily supply  {}\nCivilian factories  {} inactive\n\nOpen Supply & industry to change allocation.",p.capacity,p.assigned,p.unassigned(),p.daily_rate,exact(p.daily_output()),capacities.0));
+            let tooltip = production.map_or(tooltip, |p| {
+                let destination = if state.equipment_enabled() {
+                    "Open Production (P) for equipment lines, factory controls and stockpiles. Time stops during editing."
+                } else {
+                    "Open Supply & industry to change allocation."
+                };
+                format!("Military factories  {}\n{} supply   {} equipment   {} unassigned\n{} supply per factory each day\nProjected daily supply  {}\nCivilian factories  {} inactive\n\n{destination}",p.capacity,p.assigned,p.equipment_assigned,p.unassigned(),p.daily_rate,exact(p.daily_output()),capacities.0)
+            });
             self.counters.insert(
                 ResourceKind::Civilian,
                 ResourceCounter::quantity(u64::from(capacities.0), tooltip.clone()),
@@ -204,7 +233,7 @@ impl NationalToolbar {
             self.counters.insert(ResourceKind::Military, {
                 let mut counter = ResourceCounter::quantity(u64::from(capacities.1), tooltip);
                 if let Some(p) = production {
-                    counter.value = format!("{}/{}", p.assigned, p.capacity);
+                    counter.value = format!("{}/{}", p.assigned + p.equipment_assigned, p.capacity);
                 }
                 counter
             });

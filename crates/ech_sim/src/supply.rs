@@ -176,6 +176,12 @@ impl SupplyConfig {
         }
     }
 
+    /// Full effectiveness from one-quarter capacity, bounded to 50..100%.
+    pub(crate) fn stock_modifier(&self, role: UnitRole, stock: u32) -> u16 {
+        let quarter = self.capacity(role).div_ceil(4).max(1);
+        5_000 + (u64::from(stock.min(quarter)) * 5_000 / u64::from(quarter)) as u16
+    }
+
     /// Apply capability demand to the scenario rate, keeping the original
     /// million-point bound used by the deterministic rationing arithmetic.
     pub(crate) fn demand_for(&self, unit: &Unit, engaged: bool, moving: bool) -> u32 {
@@ -268,6 +274,8 @@ pub struct SupplyWorkDiagnostics {
     pub field_rebuilds: u64,
     pub cycle_unit_visits: u64,
     pub cache_input_checks: u64,
+    /// Occupied cells checked when a change might affect supply obstruction.
+    pub obstruction_cells_checked: u64,
     pub cycles: u64,
     pub delivered: u64,
     pub consumed: u64,
@@ -298,6 +306,8 @@ pub(crate) struct SupplyField {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct SupplyCache {
     pub observed: Option<(u64, u64, u64)>,
+    /// Last occupancy revision proved to leave the observed blockers intact.
+    pub clear_through: u64,
     pub control_revision: Option<u64>,
     pub blocked: std::collections::BTreeSet<(FactionId, MicroHexCoord)>,
     pub fields: BTreeMap<SupplySourceId, SupplyField>,
@@ -409,10 +419,7 @@ impl SupplyState {
             return (10_000, 10_000);
         };
         let stock = self.stocks.get(&unit.id()).map_or(0, |stock| stock.stock);
-        // Full effect above one-quarter capacity; smooth, bounded 50..100%
-        // below it. Base profiles/Strength/Organisation are never edited.
-        let quarter = config.capacity(unit.role()).div_ceil(4).max(1);
-        let modifier = 5_000 + (u64::from(stock.min(quarter)) * 5_000 / u64::from(quarter)) as u16;
+        let modifier = config.stock_modifier(unit.role(), stock);
         (modifier, modifier)
     }
 }

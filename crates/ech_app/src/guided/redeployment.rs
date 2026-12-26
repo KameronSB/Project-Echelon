@@ -514,7 +514,9 @@ pub(super) fn smoke(world: &mut World, step: u8, directory: &std::path::Path) ->
         .value();
     let Some(goal) = guide.current() else {
         assert!(guide.observed.iter().all(|&seen| seen));
-        if let Some(receipt) = design::result(world, guide) {
+        if let Some(receipt) =
+            design::result(world, guide).or_else(|| industry::result(world, guide))
+        {
             eprintln!("Project Echelon observed {receipt}");
         }
         if !guide
@@ -557,6 +559,7 @@ pub(super) fn smoke(world: &mut World, step: u8, directory: &std::path::Path) ->
             Goal::Role(_)
                 | Goal::Fire(_)
                 | Goal::Design(_)
+                | Goal::Industry(_)
                 | Goal::Support(_)
                 | Goal::Select(_)
                 | Goal::Order(..)
@@ -704,6 +707,8 @@ pub(super) fn smoke(world: &mut World, step: u8, directory: &std::path::Path) ->
             return false;
         }
         Goal::Design(stage) => (stage.marker(world), None),
+        Goal::Industry(industry::Stage::Run) if !paused => return false,
+        Goal::Industry(stage) => (stage.marker(world), None),
         Goal::Support(stage @ support::Stage::Attack) => {
             (stage.marker(world), Some(MouseButton::Right))
         }

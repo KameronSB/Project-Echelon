@@ -12,6 +12,8 @@ use ech_sim::{
 };
 use serde_json::{Value, json};
 
+#[path = "support/equipment.rs"]
+mod equipment;
 #[path = "support/battalion_roles.rs"]
 mod roles;
 #[path = "support/formation_movement_routing.rs"]
@@ -43,6 +45,7 @@ struct Options {
     artillery: bool,
     support: bool,
     templates: bool,
+    equipment: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -73,6 +76,7 @@ impl Options {
             artillery: false,
             support: false,
             templates: false,
+            equipment: false,
         };
         for argument in std::env::args().skip(1) {
             if let Some(value) = argument.strip_prefix("--divisions=") {
@@ -85,6 +89,8 @@ impl Options {
                 options.strategic = Some(strategic::Case::parse(value)?);
             } else if argument == "--templates" {
                 options.templates = true;
+            } else if argument == "--equipment" {
+                options.equipment = true;
             } else if argument == "--roles" {
                 options.roles = true;
             } else if argument == "--artillery" || argument == "--support" {
@@ -133,6 +139,21 @@ impl Options {
         }
         if options.templates && !options.support {
             return Err("--templates requires --support and --strategic".into());
+        }
+        if options.equipment
+            && (!options.support
+                || !matches!(
+                    options.strategic,
+                    Some(
+                        strategic::Case::Mixed
+                            | strategic::Case::Combat
+                            | strategic::Case::Shortage
+                            | strategic::Case::Burst
+                    )
+                ))
+            || !options.equipment && options.strategic.is_some_and(strategic::Case::stationary)
+        {
+            return Err("use --equipment --support --strategic=mixed|combat|shortage|burst".into());
         }
         if options.strategic.is_some() {
             if options.divisions.len() != 1
@@ -501,6 +522,7 @@ fn fixture(
     let shared_choke =
         options.shared_choke || matches!(options.strategic, Some(Case::Choke | Case::Interrupted));
     let contact = matches!(options.strategic, Some(Case::Combat | Case::Loans));
+    let stationary = options.strategic.is_some_and(Case::stationary);
     let mass_transfers = options.mass_transfers;
     let mut map = MicroHexMap::new();
     let mut cells = Vec::new();
@@ -515,7 +537,10 @@ fn fixture(
         };
         let slot = (group / 2) as i32;
         let sign = if faction == FactionId::SideA { -1 } else { 1 };
-        let (lane_q, lane_r, span, q) = if contact {
+        let (lane_q, lane_r, span, q) = if stationary {
+            let (q, r) = equipment::centre(slot, sign);
+            (q, r, 1, q)
+        } else if contact {
             // Two three-wide formations meet between q=0 and q=1.
             let q = if faction == FactionId::SideA { -1 } else { 2 };
             (q, slot * 12, 1, q)
@@ -537,7 +562,11 @@ fn fixture(
         let r = lane_r;
         let background = group >= divisions;
         let span = if background { 2 } else { span };
-        let last_row = if background || contact { 4 } else { 34 };
+        let last_row = if background || contact || stationary {
+            4
+        } else {
+            34
+        };
         if !shared_choke || slot % 2 == 0 {
             for dq in -span..=span {
                 for dr in -4..=last_row {

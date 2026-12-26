@@ -25,6 +25,7 @@ mod geographic_probe;
 mod hierarchy_input;
 mod hud;
 mod hud_probe;
+mod industry;
 mod macro_overview_probe;
 mod macro_overview_ui;
 mod macro_units;
@@ -122,6 +123,7 @@ fn main() {
         ))
         .add_plugins(artillery_ui::ArtilleryUiPlugin)
         .add_plugins(designer::DesignerPlugin)
+        .add_plugins(industry::IndustryPlugin)
         .add_plugins(command_cards::CorpsCommandCardsPlugin)
         .add_plugins(command_tray::CommandTrayPlugin)
         .add_plugins(relocation::RelocationPlugin)

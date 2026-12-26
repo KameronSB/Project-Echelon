@@ -103,10 +103,11 @@ pub(crate) fn country_summary(state: &ech_sim::GameState, owner: CountryId) -> L
             format!("Depots {active}/{total} active   Limit {throughput}/cycle")
         };
         view.factories = format!(
-            "Civilian {} idle   Military {} total\n{} assigned   {} unassigned\n{} per factory/day   {} planned/day\n{}\n{depot}",
+            "Civilian {} idle   Military {} total\n{} supply   {} equipment   {} unassigned\n{} supply per factory/day   {} planned/day\n{}\n{depot}",
             country.civilian_factories,
             p.capacity,
             p.assigned,
+            p.equipment_assigned,
             p.unassigned(),
             p.daily_rate,
             p.daily_output(),

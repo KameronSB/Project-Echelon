@@ -514,7 +514,7 @@ pub(crate) fn open_independent(world: &mut World) {
 type PersonnelPanelStamp = (
     FactionId,
     Option<(FactionId, bool)>,
-    [u64; 13],
+    [u64; 14],
     Option<UnitId>,
     Option<FormationId>,
     [bool; 5],
@@ -1566,17 +1566,15 @@ fn update(world: &mut World) {
             .is_some_and(|clock| clock.is_paused());
         (ai.faction, paused)
     });
+    let allocation = personnel_visible
+        .then(|| panel_state.production_report(owner))
+        .flatten();
     let display_stamp = (
         actor,
         opponent,
         [
-            if personnel_visible {
-                panel_state
-                    .production_report(owner)
-                    .map_or(0, |r| u64::from(r.assigned) + 1)
-            } else {
-                0
-            },
+            allocation.map_or(0, |r| u64::from(r.assigned) + 1),
+            allocation.map_or(0, |r| u64::from(r.equipment_assigned)),
             if personnel_visible || assignment_visible {
                 revisions.0
             } else {

@@ -3,6 +3,9 @@ use crate::{CountryId, CountryState, GameState, MINUTES_PER_SIMULATION_TICK};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+mod equipment;
+pub use equipment::*;
+
 const DAY: u64 = 1440 / MINUTES_PER_SIMULATION_TICK;
 
 /// Version 10 Free Play production rule, in supply points per factory-day.
@@ -34,7 +37,10 @@ impl SupplyFlow {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ProductionReport {
     pub capacity: u32,
+    /// Factories producing supply.
     pub assigned: u32,
+    /// Factories assigned to any equipment line, including stalled lines.
+    pub equipment_assigned: u32,
     pub daily_rate: u32,
     pub total_produced: u64,
     pub recent: SupplyFlow,
@@ -45,7 +51,7 @@ pub struct ProductionReport {
 
 impl ProductionReport {
     pub fn unassigned(self) -> u32 {
-        self.capacity - self.assigned
+        self.capacity - self.assigned - self.equipment_assigned
     }
     pub fn daily_output(self) -> u64 {
         u64::from(self.assigned) * u64::from(self.daily_rate)
@@ -181,6 +187,7 @@ impl GameState {
         Some(ProductionReport {
             capacity: self.country(id)?.military_factories,
             assigned: industry.assigned,
+            equipment_assigned: self.equipment_assigned(id),
             daily_rate: industry.rate,
             total_produced: industry.produced,
             recent: industry.recent,
@@ -202,10 +209,13 @@ impl GameState {
             return AllocationResult::Unavailable;
         };
         let tick = self.clock().elapsed().value();
+        let limit = country
+            .military_factories
+            .saturating_sub(self.equipment_assigned(id));
         let Some(industry) = self.production.get_mut(&id) else {
             return AllocationResult::Unavailable;
         };
-        if assigned > country.military_factories {
+        if assigned > limit {
             return AllocationResult::AboveCapacity;
         }
         if assigned != industry.assigned {
@@ -222,6 +232,7 @@ impl GameState {
                 industry.credit(country, tick);
             }
         }
+        self.produce_equipment(tick);
     }
 }
 

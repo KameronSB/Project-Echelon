@@ -799,18 +799,33 @@ impl GameState {
     /// or Battalion. A shared host never transfers an allied unit's authority.
     #[must_use]
     pub fn command_formation_country(&self, formation: FormationId) -> Option<CountryId> {
-        let record = self.oob.formation(formation)?;
-        let hq_owner = self
-            .oob
+        Self::formation_owner_in(
+            &self.oob,
+            formation,
+            |unit| self.unit_country(unit),
+            |side| self.unique_country_for_faction(side),
+        )
+    }
+
+    /// Live command checks and frozen equipment priorities use the same
+    /// physical owner rule, even before the live roster is installed.
+    pub(super) fn formation_owner_in(
+        oob: &crate::OrderOfBattle,
+        formation: FormationId,
+        owner: impl Fn(UnitId) -> Option<CountryId>,
+        unique: impl Fn(crate::FactionId) -> Option<CountryId>,
+    ) -> Option<CountryId> {
+        let record = oob.formation(formation)?;
+        let hq_owner = oob
             .command_node_formation(formation)
             .and_then(FormationRecord::hq_unit)
-            .and_then(|unit| self.unit_country(unit));
-        let unit_owner = record.unit().and_then(|unit| self.unit_country(unit));
+            .and_then(&owner);
+        let unit_owner = record.unit().and_then(owner);
         match (unit_owner, hq_owner) {
             (Some(unit), Some(hq)) if unit != hq => None,
             (Some(unit), _) => Some(unit),
             (_, Some(hq)) => Some(hq),
-            _ => self.unique_country_for_faction(record.faction()),
+            _ => unique(record.faction()),
         }
     }
 

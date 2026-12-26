@@ -132,7 +132,7 @@ pub(super) fn trial(
             attack(&mut state, pair)?;
             admission.push(started.elapsed().as_nanos());
         }
-    } else {
+    } else if case == Case::Loans {
         // Bound transactions independently of roster size. Each pair of
         // hosts borrows three Battalions per side, returning on separate ticks.
         for [a, b, c, d] in requests.as_chunks::<4>().0.iter().take(4) {
@@ -149,17 +149,28 @@ pub(super) fn trial(
     let mut active = Vec::new();
     let mut last_active = None;
     let mut expiries = Vec::new();
+    let mut issue = Vec::new();
+    let mut peak_issue = 0;
     for tick in 1..=ticks {
         let busy = state
             .combats()
             .any(|battle| battle.status() == CombatStatus::Active)
             || state.battle_groups().next().is_some();
         let expiry = state.battle_group_work_diagnostics().expiry_visits;
+        let opening = state.equipment_allocation_work();
         let started = Instant::now();
         state.advance_one_tick();
         let elapsed = started.elapsed().as_nanos();
         all.push(elapsed);
-        if busy {
+        let closing = state.equipment_allocation_work();
+        if closing.reviews != opening.reviews && !tick.is_multiple_of(4) {
+            return Err("allocation outside hourly review".into());
+        }
+        if closing.items > opening.items {
+            issue.push(elapsed);
+            peak_issue = peak_issue.max(closing.items - opening.items);
+        }
+        if busy || (case.stationary() && closing.reviews != opening.reviews) {
             active.push(elapsed);
             last_active = Some(tick);
         }
@@ -195,6 +206,7 @@ pub(super) fn trial(
     }
     let outcome = json!({
         "completed_combats":completed,"returned_loans":expiries.len()*3,"expiry_ticks":expiries.len(),
+        "peak_issue":peak_issue,"issue_ticks":issue.len(),
         "last_active_tick":last_active,"ticks_delivered":ticks,
         "admission_searches":work.movement_searches,"admission_nodes":work.movement_nodes_visited,
         "tick_searches":tick_work.movement_searches,"tick_nodes":tick_work.movement_nodes_visited,
@@ -202,6 +214,8 @@ pub(super) fn trial(
     });
     let timing = json!({
         "admission_ns":statistics(admission),"expiry_tick_ns":statistics(expiries),
+        "supply_ns":state.supply_work_diagnostics().elapsed_nanoseconds,
+        "issue_tick_ns":statistics(issue),
         "active_ticks_per_second": (active.len() as f64*1e9)/active.iter().sum::<u128>() as f64,
         "active_tick_ns":statistics(active),"all_tick_ns":statistics(all)
     });

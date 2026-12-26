@@ -360,6 +360,17 @@ pub enum GameCommand {
         issuing_faction: FactionId,
         change: crate::TemplateChange,
     },
+    /// Change the issuing country's equipment lines within shared factory capacity.
+    EquipmentProduction {
+        issuing_faction: FactionId,
+        order: crate::ProductionOrder,
+    },
+    /// None removes the override and restores inheritance through organic parents.
+    SetEquipmentPriority {
+        issuing_faction: FactionId,
+        target: crate::EquipmentTarget,
+        priority: Option<crate::EquipmentPriority>,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -527,6 +538,8 @@ pub enum CommandResult {
     },
     TemplateChanged(crate::TemplateKey),
     TemplateRejected(crate::TemplateError),
+    EquipmentProduction(crate::ProductionResult),
+    EquipmentPriority(crate::EquipmentPriorityResult),
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]

@@ -415,6 +415,8 @@ fn continuing_left_gesture(mouse: &ButtonInput<MouseButton>) -> bool {
 pub(crate) fn route_ui_input(
     designer: Option<Res<crate::designer::Designer>>,
     designer_controls: Query<&crate::designer::Action>,
+    industry: Option<Res<crate::industry::Industry>>,
+    industrial_controls: Query<(), With<crate::industry::ModalControl>>,
     guide_controls: Query<(), With<crate::session::guided::Control>>,
     wheel: Option<Res<bevy::input::mouse::AccumulatedMouseScroll>>,
     windows: Query<&Window, With<PrimaryWindow>>,
@@ -556,10 +558,11 @@ pub(crate) fn route_ui_input(
         .iter()
         .filter(|(id, ..)| {
             guide_controls.contains(*id)
-                || crate::designer::allows_focus(
+                || (crate::designer::allows_focus(
                     designer.as_deref(),
                     designer_controls.get(*id).ok(),
-                )
+                ) && (industry.as_deref().is_none_or(|ui| !ui.open())
+                    || industrial_controls.contains(*id)))
         })
         .filter(
             |(_, node, computed, transform, inherited, visible, enabled, clip, _)| {

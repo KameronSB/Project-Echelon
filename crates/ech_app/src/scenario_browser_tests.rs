@@ -374,7 +374,19 @@ fn review_browser_uses_cli_starts_and_checks_free_play_before_replacement() {
     click(&mut app, Action::Group(ScenarioGroup::DeveloperLegacy));
     click(&mut app, Action::Group(ScenarioGroup::Review));
     let opening = Review::from_launch("milan", FactionId::SideA, false).unwrap();
-    assert_eq!(REVIEWS.len(), 120);
+    assert_eq!(REVIEWS.len(), 130);
+    let industry: Vec<_> = REVIEWS
+        .iter()
+        .copied()
+        .filter(|r| r.guide().category == Category::Industry)
+        .collect();
+    assert_eq!(industry.len(), 10);
+    assert!(
+        industry
+            .into_iter()
+            .all(|r| !r.against_ai() && guided::supports(r))
+    );
+    assert!(actions(&mut app).contains(&Action::ReviewCategory(Category::Industry)));
     let designs = REVIEWS
         .iter()
         .copied()
@@ -813,7 +825,10 @@ fn gameplay_review_pauses_every_opening_and_does_not_leak_into_free_play() {
             }
         }
         use crate::scenario_catalogue::reviews::Opening as ReviewOpening;
-        let specialists = matches!(review.opening, ReviewOpening::Support(_));
+        let specialists = matches!(
+            review.opening,
+            ReviewOpening::Support(_) | ReviewOpening::Industry(_)
+        );
         for id in [1081, 1082, 1083, 1085, 1086, 2081, 2082, 2083, 2085, 2086] {
             assert_eq!(
                 sim.state()

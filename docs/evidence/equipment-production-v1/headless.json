@@ -1,0 +1,3234 @@
+{
+  "matched_workers": [
+    {
+      "artillery": {
+        "ammunition_spent": 0,
+        "battalions": 200,
+        "candidates": 0,
+        "contributions": 0,
+        "fired": 0,
+        "held": 0,
+        "pulses": 0,
+        "queries": 0,
+        "range_rebuilds_including_setup": 400
+      },
+      "deployment_digest": "40fae61ceb5a164232debae85a35568628f187cc92205155f1aa4498c52d2bee",
+      "divisions": 100,
+      "equal_final_authority_and_work": true,
+      "equipment": {
+        "issued": 0,
+        "nations": [
+          {
+            "lost": 0,
+            "missing": 0,
+            "owner": 1,
+            "produced": 186,
+            "steel_consumed": 280,
+            "steel_remaining": 8
+          },
+          {
+            "lost": 0,
+            "missing": 0,
+            "owner": 2,
+            "produced": 186,
+            "steel_consumed": 280,
+            "steel_remaining": 8
+          }
+        ],
+        "obstruction_cells_checked": 1000,
+        "recipients": 0,
+        "reviews": 70,
+        "supply_delivered": 4949,
+        "supply_nodes": 858,
+        "supply_rebuilds": 2,
+        "supply_visits": 70000,
+        "visited": 0
+      },
+      "final_digest": "47b8bafca8858648aaba1ee08f678abd9ee9b40144dae660ed0064a413a94b2a",
+      "map_cells": 42900,
+      "mixed_roles": true,
+      "outcome": {
+        "admission_nodes": 268909,
+        "admission_searches": 1150,
+        "arrived": 1000,
+        "closed_cells": 0,
+        "ending_active_orders": 0,
+        "interrupted": 0,
+        "last_active_tick": 209,
+        "peak_active_orders": 1000,
+        "redeployed": 500,
+        "summary_children": 36249,
+        "summary_units": 21467,
+        "tick_nodes": 0,
+        "tick_searches": 0,
+        "ticks_delivered": 280,
+        "waiting_for_capacity": 0
+      },
+      "profile": "release",
+      "scope": "All units ordered. Fixed ticks exclude admission, lost control injection and verification. Active ticks start with a nonempty movement index. Headless throughput excludes rendering.",
+      "specialists": {
+        "anti_air": 100,
+        "anti_tank": 100,
+        "anti_tank_duties": 0,
+        "engineer_duties": 0,
+        "engineers": 100,
+        "equipment": 8828
+      },
+      "template_revisions": 64,
+      "units": 1000,
+      "unmeasured_reference_trials": 1,
+      "workload": "Mixed",
+      "timings": [
+        {
+          "active_tick_ns": {
+            "maximum": 3444900,
+            "median": 281700.0,
+            "p95": 1200400,
+            "p99": 1637500,
+            "samples": 209
+          },
+          "active_ticks_per_second": 2484.625635868008,
+          "admission_ns": {
+            "maximum": 8973900,
+            "median": 3816500.0,
+            "p95": 8244200,
+            "p99": 8677800,
+            "samples": 100
+          },
+          "all_tick_ns": {
+            "maximum": 3444900,
+            "median": 167100.0,
+            "p95": 1043000,
+            "p99": 1637500,
+            "samples": 280
+          },
+          "control_loss_ns": null,
+          "supply_ns": 8806200
+        },
+        {
+          "active_tick_ns": {
+            "maximum": 3705900,
+            "median": 267100.0,
+            "p95": 1055800,
+            "p99": 1469000,
+            "samples": 209
+          },
+          "active_ticks_per_second": 2684.1603715186184,
+          "admission_ns": {
+            "maximum": 10241100,
+            "median": 3837300.0,
+            "p95": 9529400,
+            "p99": 10240200,
+            "samples": 100
+          },
+          "all_tick_ns": {
+            "maximum": 3705900,
+            "median": 165250.0,
+            "p95": 976800,
+            "p99": 1469000,
+            "samples": 280
+          },
+          "control_loss_ns": null,
+          "supply_ns": 8345800
+        }
+      ],
+      "peak_working_set_bytes": 25563136,
+      "allocation_requests": {
+        "admission_calls_and_bytes": [
+          113248,
+          25307256
+        ],
+        "tick_calls": 26685,
+        "tick_bytes": 6639384,
+        "maximum_tick_calls": 2135,
+        "maximum_tick_bytes": 570360
+      }
+    },
+    {
+      "artillery": {
+        "ammunition_spent": 0,
+        "battalions": 1000,
+        "candidates": 0,
+        "contributions": 0,
+        "fired": 0,
+        "held": 0,
+        "pulses": 0,
+        "queries": 0,
+        "range_rebuilds_including_setup": 2000
+      },
+      "deployment_digest": "f4f1ae4684436f41e386ecc81a8d2e8e16bef002a322f8edf83cd8f2a59c7e18",
+      "divisions": 500,
+      "equal_final_authority_and_work": true,
+      "equipment": {
+        "issued": 0,
+        "nations": [
+          {
+            "lost": 0,
+            "missing": 0,
+            "owner": 1,
+            "produced": 186,
+            "steel_consumed": 280,
+            "steel_remaining": 8
+          },
+          {
+            "lost": 0,
+            "missing": 0,
+            "owner": 2,
+            "produced": 186,
+            "steel_consumed": 280,
+            "steel_remaining": 8
+          }
+        ],
+        "obstruction_cells_checked": 5000,
+        "recipients": 0,
+        "reviews": 70,
+        "supply_delivered": 4949,
+        "supply_nodes": 858,
+        "supply_rebuilds": 2,
+        "supply_visits": 350000,
+        "visited": 0
+      },
+      "final_digest": "90c074cb919abddcdf971ef48a637549b35df50ef10505785183e8c7ba650548",
+      "map_cells": 214500,
+      "mixed_roles": true,
+      "outcome": {
+        "admission_nodes": 1343339,
+        "admission_searches": 5750,
+        "arrived": 5000,
+        "closed_cells": 0,
+        "ending_active_orders": 0,
+        "interrupted": 0,
+        "last_active_tick": 209,
+        "peak_active_orders": 5000,
+        "redeployed": 2500,
+        "summary_children": 182391,
+        "summary_units": 108016,
+        "tick_nodes": 0,
+        "tick_searches": 0,
+        "ticks_delivered": 280,
+        "waiting_for_capacity": 0
+      },
+      "profile": "release",
+      "scope": "All units ordered. Fixed ticks exclude admission, lost control injection and verification. Active ticks start with a nonempty movement index. Headless throughput excludes rendering.",
+      "specialists": {
+        "anti_air": 500,
+        "anti_tank": 500,
+        "anti_tank_duties": 0,
+        "engineer_duties": 0,
+        "engineers": 500,
+        "equipment": 44028
+      },
+      "template_revisions": 64,
+      "units": 5000,
+      "unmeasured_reference_trials": 1,
+      "workload": "Mixed",
+      "timings": [
+        {
+          "active_tick_ns": {
+            "maximum": 14062200,
+            "median": 1749800.0,
+            "p95": 6827400,
+            "p99": 7907200,
+            "samples": 209
+          },
+          "active_ticks_per_second": 417.90237800449813,
+          "admission_ns": {
+            "maximum": 12561300,
+            "median": 4206800.0,
+            "p95": 9290500,
+            "p99": 10513400,
+            "samples": 500
+          },
+          "all_tick_ns": {
+            "maximum": 14062200,
+            "median": 1145350.0,
+            "p95": 6314200,
+            "p99": 7907200,
+            "samples": 280
+          },
+          "control_loss_ns": null,
+          "supply_ns": 42793500
+        },
+        {
+          "active_tick_ns": {
+            "maximum": 13275400,
+            "median": 1663600.0,
+            "p95": 6429900,
+            "p99": 7482800,
+            "samples": 209
+          },
+          "active_ticks_per_second": 444.265132329365,
+          "admission_ns": {
+            "maximum": 10033700,
+            "median": 3893400.0,
+            "p95": 8939100,
+            "p99": 9384400,
+            "samples": 500
+          },
+          "all_tick_ns": {
+            "maximum": 13275400,
+            "median": 974650.0,
+            "p95": 5776200,
+            "p99": 7482800,
+            "samples": 280
+          },
+          "control_loss_ns": null,
+          "supply_ns": 41457100
+        }
+      ],
+      "peak_working_set_bytes": 92274688,
+      "allocation_requests": {
+        "admission_calls_and_bytes": [
+          565770,
+          126415808
+        ],
+        "tick_calls": 107089,
+        "tick_bytes": 38213404,
+        "maximum_tick_calls": 9986,
+        "maximum_tick_bytes": 2857544
+      }
+    },
+    {
+      "artillery": {
+        "ammunition_spent": 0,
+        "battalions": 2000,
+        "candidates": 0,
+        "contributions": 0,
+        "fired": 0,
+        "held": 0,
+        "pulses": 0,
+        "queries": 0,
+        "range_rebuilds_including_setup": 4000
+      },
+      "deployment_digest": "2cbba0b5dc7707d1a0bf31f3535521888f0502e80ccc536221cbc5895fbe9b47",
+      "divisions": 1000,
+      "equal_final_authority_and_work": true,
+      "equipment": {
+        "issued": 0,
+        "nations": [
+          {
+            "lost": 0,
+            "missing": 0,
+            "owner": 1,
+            "produced": 186,
+            "steel_consumed": 280,
+            "steel_remaining": 8
+          },
+          {
+            "lost": 0,
+            "missing": 0,
+            "owner": 2,
+            "produced": 186,
+            "steel_consumed": 280,
+            "steel_remaining": 8
+          }
+        ],
+        "obstruction_cells_checked": 10000,
+        "recipients": 0,
+        "reviews": 70,
+        "supply_delivered": 4949,
+        "supply_nodes": 858,
+        "supply_rebuilds": 2,
+        "supply_visits": 700000,
+        "visited": 0
+      },
+      "final_digest": "e59f286f30bae0028bfdfae204574b6df0f202bcd40015ec1e3cfea3de4d9fe1",
+      "map_cells": 429000,
+      "mixed_roles": true,
+      "outcome": {
+        "admission_nodes": 2685944,
+        "admission_searches": 11500,
+        "arrived": 10000,
+        "closed_cells": 0,
+        "ending_active_orders": 0,
+        "interrupted": 0,
+        "last_active_tick": 209,
+        "peak_active_orders": 10000,
+        "redeployed": 5000,
+        "summary_children": 365019,
+        "summary_units": 216204,
+        "tick_nodes": 0,
+        "tick_searches": 0,
+        "ticks_delivered": 280,
+        "waiting_for_capacity": 0
+      },
+      "profile": "release",
+      "scope": "All units ordered. Fixed ticks exclude admission, lost control injection and verification. Active ticks start with a nonempty movement index. Headless throughput excludes rendering.",
+      "specialists": {
+        "anti_air": 1000,
+        "anti_tank": 1000,
+        "anti_tank_duties": 0,
+        "engineer_duties": 0,
+        "engineers": 1000,
+        "equipment": 88000
+      },
+      "template_revisions": 64,
+      "units": 10000,
+      "unmeasured_reference_trials": 1,
+      "workload": "Mixed",
+      "timings": [
+        {
+          "active_tick_ns": {
+            "maximum": 28938300,
+            "median": 4177600.0,
+            "p95": 16288300,
+            "p99": 19853300,
+            "samples": 209
+          },
+          "active_ticks_per_second": 179.6711467824723,
+          "admission_ns": {
+            "maximum": 12946300,
+            "median": 4209850.0,
+            "p95": 9365600,
+            "p99": 10370600,
+            "samples": 1000
+          },
+          "all_tick_ns": {
+            "maximum": 28938300,
+            "median": 2655700.0,
+            "p95": 13898700,
+            "p99": 19853300,
+            "samples": 280
+          },
+          "control_loss_ns": null,
+          "supply_ns": 90819100
+        },
+        {
+          "active_tick_ns": {
+            "maximum": 29359600,
+            "median": 5221300.0,
+            "p95": 19747500,
+            "p99": 25812200,
+            "samples": 209
+          },
+          "active_ticks_per_second": 143.305327084124,
+          "admission_ns": {
+            "maximum": 12938400,
+            "median": 4241800.0,
+            "p95": 9456400,
+            "p99": 11228800,
+            "samples": 1000
+          },
+          "all_tick_ns": {
+            "maximum": 29359600,
+            "median": 2933400.0,
+            "p95": 17659000,
+            "p99": 25812200,
+            "samples": 280
+          },
+          "control_loss_ns": null,
+          "supply_ns": 99206600
+        }
+      ],
+      "peak_working_set_bytes": 175304704,
+      "allocation_requests": {
+        "admission_calls_and_bytes": [
+          1131318,
+          252785520
+        ],
+        "tick_calls": 203899,
+        "tick_bytes": 75853304,
+        "maximum_tick_calls": 19788,
+        "maximum_tick_bytes": 5693624
+      }
+    },
+    {
+      "artillery": {
+        "ammunition_spent": 0,
+        "battalions": 4000,
+        "candidates": 0,
+        "contributions": 0,
+        "fired": 0,
+        "held": 0,
+        "pulses": 0,
+        "queries": 0,
+        "range_rebuilds_including_setup": 8000
+      },
+      "deployment_digest": "b2256974481a24d683e1df1ec43fd21dc5f719197def59c9270f2be2eb81e1a8",
+      "divisions": 2000,
+      "equal_final_authority_and_work": true,
+      "equipment": {
+        "issued": 0,
+        "nations": [
+          {
+            "lost": 0,
+            "missing": 0,
+            "owner": 1,
+            "produced": 186,
+            "steel_consumed": 280,
+            "steel_remaining": 8
+          },
+          {
+            "lost": 0,
+            "missing": 0,
+            "owner": 2,
+            "produced": 186,
+            "steel_consumed": 280,
+            "steel_remaining": 8
+          }
+        ],
+        "obstruction_cells_checked": 20000,
+        "recipients": 0,
+        "reviews": 70,
+        "supply_delivered": 4949,
+        "supply_nodes": 858,
+        "supply_rebuilds": 2,
+        "supply_visits": 1400000,
+        "visited": 0
+      },
+      "final_digest": "63ce264e07879887eadb53654c11835cf8eb0b138e525f6a3de2684887ecaab0",
+      "map_cells": 858000,
+      "mixed_roles": true,
+      "outcome": {
+        "admission_nodes": 5371630,
+        "admission_searches": 23000,
+        "arrived": 20000,
+        "closed_cells": 0,
+        "ending_active_orders": 0,
+        "interrupted": 0,
+        "last_active_tick": 209,
+        "peak_active_orders": 20000,
+        "redeployed": 10000,
+        "summary_children": 730407,
+        "summary_units": 432580,
+        "tick_nodes": 0,
+        "tick_searches": 0,
+        "ticks_delivered": 280,
+        "waiting_for_capacity": 0
+      },
+      "profile": "release",
+      "scope": "All units ordered. Fixed ticks exclude admission, lost control injection and verification. Active ticks start with a nonempty movement index. Headless throughput excludes rendering.",
+      "specialists": {
+        "anti_air": 2000,
+        "anti_tank": 2000,
+        "anti_tank_duties": 0,
+        "engineer_duties": 0,
+        "engineers": 2000,
+        "equipment": 176000
+      },
+      "template_revisions": 64,
+      "units": 20000,
+      "unmeasured_reference_trials": 1,
+      "workload": "Mixed",
+      "timings": [
+        {
+          "active_tick_ns": {
+            "maximum": 105295700,
+            "median": 12368800.0,
+            "p95": 41771800,
+            "p99": 53345900,
+            "samples": 209
+          },
+          "active_ticks_per_second": 62.86109979795119,
+          "admission_ns": {
+            "maximum": 22729900,
+            "median": 5966800.0,
+            "p95": 13411200,
+            "p99": 15485100,
+            "samples": 2000
+          },
+          "all_tick_ns": {
+            "maximum": 105295700,
+            "median": 7580400.0,
+            "p95": 39854700,
+            "p99": 53345900,
+            "samples": 280
+          },
+          "control_loss_ns": null,
+          "supply_ns": 212093300
+        },
+        {
+          "active_tick_ns": {
+            "maximum": 70881500,
+            "median": 13937400.0,
+            "p95": 43008200,
+            "p99": 49485700,
+            "samples": 209
+          },
+          "active_ticks_per_second": 59.80320282490872,
+          "admission_ns": {
+            "maximum": 21517300,
+            "median": 7254750.0,
+            "p95": 11494000,
+            "p99": 13532300,
+            "samples": 2000
+          },
+          "all_tick_ns": {
+            "maximum": 70881500,
+            "median": 9445650.0,
+            "p95": 40332500,
+            "p99": 49485700,
+            "samples": 280
+          },
+          "control_loss_ns": null,
+          "supply_ns": 235627900
+        }
+      ],
+      "peak_working_set_bytes": 338677760,
+      "allocation_requests": {
+        "admission_calls_and_bytes": [
+          2262559,
+          505552256
+        ],
+        "tick_calls": 399164,
+        "tick_bytes": 152002580,
+        "maximum_tick_calls": 39382,
+        "maximum_tick_bytes": 11386360
+      }
+    },
+    {
+      "artillery": {
+        "ammunition_spent": 1680,
+        "battalions": 200,
+        "candidates": 6136,
+        "contributions": 569,
+        "fired": 100,
+        "held": 100,
+        "pulses": 569,
+        "queries": 1534,
+        "range_rebuilds_including_setup": 200
+      },
+      "deployment_digest": "b5a0e633833ccfd39773bd419826091f09f66fe6343203c7ded8bb2009479a3f",
+      "divisions": 100,
+      "equal_final_authority_and_work": true,
+      "equipment": {
+        "issued": 0,
+        "nations": [
+          {
+            "lost": 7665,
+            "missing": 7665,
+            "owner": 1,
+            "produced": 186,
+            "steel_consumed": 280,
+            "steel_remaining": 8
+          },
+          {
+            "lost": 7586,
+            "missing": 7586,
+            "owner": 2,
+            "produced": 186,
+            "steel_consumed": 280,
+            "steel_remaining": 8
+          }
+        ],
+        "obstruction_cells_checked": 29700,
+        "recipients": 0,
+        "reviews": 70,
+        "supply_delivered": 2216,
+        "supply_nodes": 139,
+        "supply_rebuilds": 10,
+        "supply_visits": 70000,
+        "visited": 13537
+      },
+      "final_digest": "bab8cf04bca940a70cdf780c11f4064069538c71e83a34b93b8ed62106cdeb04",
+      "map_cells": 2700,
+      "mixed_roles": true,
+      "outcome": {
+        "admission_nodes": 0,
+        "admission_searches": 0,
+        "completed_combats": 50,
+        "expiry_ticks": 0,
+        "issue_ticks": 0,
+        "last_active_tick": 128,
+        "peak_issue": 0,
+        "returned_loans": 0,
+        "summary_children": 5244,
+        "summary_units": 10208,
+        "tick_nodes": 0,
+        "tick_searches": 0,
+        "ticks_delivered": 280
+      },
+      "profile": "release",
+      "scope": "Active ticks start with active combats or outstanding loans. Admission includes preview. Validation and setup excluded.",
+      "specialists": {
+        "anti_air": 100,
+        "anti_tank": 100,
+        "anti_tank_duties": 1534,
+        "engineer_duties": 1534,
+        "engineers": 100,
+        "equipment": 8828
+      },
+      "template_revisions": 64,
+      "units": 1000,
+      "unmeasured_reference_trials": 1,
+      "workload": "Combat",
+      "timings": [
+        {
+          "active_tick_ns": {
+            "maximum": 1270100,
+            "median": 19100.0,
+            "p95": 946700,
+            "p99": 1019600,
+            "samples": 128
+          },
+          "active_ticks_per_second": 4194.177302292052,
+          "admission_ns": {
+            "maximum": 13000,
+            "median": 2300.0,
+            "p95": 4800,
+            "p99": 13000,
+            "samples": 50
+          },
+          "all_tick_ns": {
+            "maximum": 1270100,
+            "median": 1850.0,
+            "p95": 862200,
+            "p99": 1014500,
+            "samples": 280
+          },
+          "expiry_tick_ns": {
+            "maximum": null,
+            "median": null,
+            "p95": null,
+            "p99": null,
+            "samples": 0
+          },
+          "issue_tick_ns": {
+            "maximum": null,
+            "median": null,
+            "p95": null,
+            "p99": null,
+            "samples": 0
+          },
+          "supply_ns": 8071100
+        },
+        {
+          "active_tick_ns": {
+            "maximum": 1273900,
+            "median": 18400.0,
+            "p95": 996500,
+            "p99": 1090300,
+            "samples": 128
+          },
+          "active_ticks_per_second": 4079.720284178016,
+          "admission_ns": {
+            "maximum": 14600,
+            "median": 2300.0,
+            "p95": 4400,
+            "p99": 14600,
+            "samples": 50
+          },
+          "all_tick_ns": {
+            "maximum": 1273900,
+            "median": 2200.0,
+            "p95": 907000,
+            "p99": 1043200,
+            "samples": 280
+          },
+          "expiry_tick_ns": {
+            "maximum": null,
+            "median": null,
+            "p95": null,
+            "p99": null,
+            "samples": 0
+          },
+          "issue_tick_ns": {
+            "maximum": null,
+            "median": null,
+            "p95": null,
+            "p99": null,
+            "samples": 0
+          },
+          "supply_ns": 8343900
+        }
+      ],
+      "peak_working_set_bytes": 13320192,
+      "allocation_requests": {
+        "admission_calls_and_bytes": [
+          665,
+          43392
+        ],
+        "tick_calls": 23560,
+        "tick_bytes": 2753176,
+        "maximum_tick_calls": 1674,
+        "maximum_tick_bytes": 491692
+      }
+    },
+    {
+      "artillery": {
+        "ammunition_spent": 8280,
+        "battalions": 1000,
+        "candidates": 30736,
+        "contributions": 2769,
+        "fired": 500,
+        "held": 500,
+        "pulses": 2769,
+        "queries": 7684,
+        "range_rebuilds_including_setup": 1000
+      },
+      "deployment_digest": "d548d54b653e1b0902337185c677c43b3a741d74c3e53f46c474845ec354caae",
+      "divisions": 500,
+      "equal_final_authority_and_work": true,
+      "equipment": {
+        "issued": 0,
+        "nations": [
+          {
+            "lost": 38315,
+            "missing": 38315,
+            "owner": 1,
+            "produced": 186,
+            "steel_consumed": 280,
+            "steel_remaining": 8
+          },
+          {
+            "lost": 38086,
+            "missing": 38086,
+            "owner": 2,
+            "produced": 186,
+            "steel_consumed": 280,
+            "steel_remaining": 8
+          }
+        ],
+        "obstruction_cells_checked": 148500,
+        "recipients": 0,
+        "reviews": 70,
+        "supply_delivered": 2216,
+        "supply_nodes": 139,
+        "supply_rebuilds": 10,
+        "supply_visits": 350000,
+        "visited": 67687
+      },
+      "final_digest": "279923a247ffc6e4b8ff3955afd49e8ca53d3474c31a9be8cb4679b604dfcecd",
+      "map_cells": 13500,
+      "mixed_roles": true,
+      "outcome": {
+        "admission_nodes": 0,
+        "admission_searches": 0,
+        "completed_combats": 250,
+        "expiry_ticks": 0,
+        "issue_ticks": 0,
+        "last_active_tick": 128,
+        "peak_issue": 0,
+        "returned_loans": 0,
+        "summary_children": 26244,
+        "summary_units": 50908,
+        "tick_nodes": 0,
+        "tick_searches": 0,
+        "ticks_delivered": 280
+      },
+      "profile": "release",
+      "scope": "Active ticks start with active combats or outstanding loans. Admission includes preview. Validation and setup excluded.",
+      "specialists": {
+        "anti_air": 500,
+        "anti_tank": 500,
+        "anti_tank_duties": 7684,
+        "engineer_duties": 7684,
+        "engineers": 500,
+        "equipment": 44028
+      },
+      "template_revisions": 64,
+      "units": 5000,
+      "unmeasured_reference_trials": 1,
+      "workload": "Combat",
+      "timings": [
+        {
+          "active_tick_ns": {
+            "maximum": 7351600,
+            "median": 142050.0,
+            "p95": 6030000,
+            "p99": 7267300,
+            "samples": 128
+          },
+          "active_ticks_per_second": 660.4239405742283,
+          "admission_ns": {
+            "maximum": 30100,
+            "median": 3000.0,
+            "p95": 4100,
+            "p99": 14600,
+            "samples": 250
+          },
+          "all_tick_ns": {
+            "maximum": 7351600,
+            "median": 9350.0,
+            "p95": 5588600,
+            "p99": 7105500,
+            "samples": 280
+          },
+          "expiry_tick_ns": {
+            "maximum": null,
+            "median": null,
+            "p95": null,
+            "p99": null,
+            "samples": 0
+          },
+          "issue_tick_ns": {
+            "maximum": null,
+            "median": null,
+            "p95": null,
+            "p99": null,
+            "samples": 0
+          },
+          "supply_ns": 50975100
+        },
+        {
+          "active_tick_ns": {
+            "maximum": 8106300,
+            "median": 119550.0,
+            "p95": 6343300,
+            "p99": 6994700,
+            "samples": 128
+          },
+          "active_ticks_per_second": 681.3794953746044,
+          "admission_ns": {
+            "maximum": 35300,
+            "median": 4600.0,
+            "p95": 5900,
+            "p99": 17600,
+            "samples": 250
+          },
+          "all_tick_ns": {
+            "maximum": 8106300,
+            "median": 7900.0,
+            "p95": 5232100,
+            "p99": 6747300,
+            "samples": 280
+          },
+          "expiry_tick_ns": {
+            "maximum": null,
+            "median": null,
+            "p95": null,
+            "p99": null,
+            "samples": 0
+          },
+          "issue_tick_ns": {
+            "maximum": null,
+            "median": null,
+            "p95": null,
+            "p99": null,
+            "samples": 0
+          },
+          "supply_ns": 47107700
+        }
+      ],
+      "peak_working_set_bytes": 35717120,
+      "allocation_requests": {
+        "admission_calls_and_bytes": [
+          3331,
+          220904
+        ],
+        "tick_calls": 107532,
+        "tick_bytes": 13160000,
+        "maximum_tick_calls": 8249,
+        "maximum_tick_bytes": 2463492
+      }
+    },
+    {
+      "artillery": {
+        "ammunition_spent": 16526,
+        "battalions": 2000,
+        "candidates": 61488,
+        "contributions": 5513,
+        "fired": 1000,
+        "held": 1000,
+        "pulses": 5513,
+        "queries": 15372,
+        "range_rebuilds_including_setup": 2000
+      },
+      "deployment_digest": "c1456e42a6c4659593d08d62a98235d2eb6b020a5db754285b527be3660f573a",
+      "divisions": 1000,
+      "equal_final_authority_and_work": true,
+      "equipment": {
+        "issued": 0,
+        "nations": [
+          {
+            "lost": 76623,
+            "missing": 76623,
+            "owner": 1,
+            "produced": 186,
+            "steel_consumed": 280,
+            "steel_remaining": 8
+          },
+          {
+            "lost": 76225,
+            "missing": 76225,
+            "owner": 2,
+            "produced": 186,
+            "steel_consumed": 280,
+            "steel_remaining": 8
+          }
+        ],
+        "obstruction_cells_checked": 297000,
+        "recipients": 0,
+        "reviews": 70,
+        "supply_delivered": 2216,
+        "supply_nodes": 139,
+        "supply_rebuilds": 10,
+        "supply_visits": 700000,
+        "visited": 135375
+      },
+      "final_digest": "b4e479c54d561922bd4e32123dbf464455137c47a995c8f50c08c613e996b10b",
+      "map_cells": 27000,
+      "mixed_roles": true,
+      "outcome": {
+        "admission_nodes": 0,
+        "admission_searches": 0,
+        "completed_combats": 500,
+        "expiry_ticks": 0,
+        "issue_ticks": 0,
+        "last_active_tick": 128,
+        "peak_issue": 0,
+        "returned_loans": 0,
+        "summary_children": 52494,
+        "summary_units": 101750,
+        "tick_nodes": 0,
+        "tick_searches": 0,
+        "ticks_delivered": 280
+      },
+      "profile": "release",
+      "scope": "Active ticks start with active combats or outstanding loans. Admission includes preview. Validation and setup excluded.",
+      "specialists": {
+        "anti_air": 1000,
+        "anti_tank": 1000,
+        "anti_tank_duties": 15372,
+        "engineer_duties": 15372,
+        "engineers": 1000,
+        "equipment": 88000
+      },
+      "template_revisions": 64,
+      "units": 10000,
+      "unmeasured_reference_trials": 1,
+      "workload": "Combat",
+      "timings": [
+        {
+          "active_tick_ns": {
+            "maximum": 18263600,
+            "median": 298000.0,
+            "p95": 15716200,
+            "p99": 16802900,
+            "samples": 128
+          },
+          "active_ticks_per_second": 297.21663586527075,
+          "admission_ns": {
+            "maximum": 48000,
+            "median": 4000.0,
+            "p95": 5400,
+            "p99": 13900,
+            "samples": 500
+          },
+          "all_tick_ns": {
+            "maximum": 18263600,
+            "median": 18750.0,
+            "p95": 11817900,
+            "p99": 16770000,
+            "samples": 280
+          },
+          "expiry_tick_ns": {
+            "maximum": null,
+            "median": null,
+            "p95": null,
+            "p99": null,
+            "samples": 0
+          },
+          "issue_tick_ns": {
+            "maximum": null,
+            "median": null,
+            "p95": null,
+            "p99": null,
+            "samples": 0
+          },
+          "supply_ns": 102223600
+        },
+        {
+          "active_tick_ns": {
+            "maximum": 17554600,
+            "median": 307500.0,
+            "p95": 14549300,
+            "p99": 16716100,
+            "samples": 128
+          },
+          "active_ticks_per_second": 275.9053575647214,
+          "admission_ns": {
+            "maximum": 25100,
+            "median": 3450.0,
+            "p95": 5800,
+            "p99": 11800,
+            "samples": 500
+          },
+          "all_tick_ns": {
+            "maximum": 17554600,
+            "median": 24600.0,
+            "p95": 13632100,
+            "p99": 15672100,
+            "samples": 280
+          },
+          "expiry_tick_ns": {
+            "maximum": null,
+            "median": null,
+            "p95": null,
+            "p99": null,
+            "samples": 0
+          },
+          "issue_tick_ns": {
+            "maximum": null,
+            "median": null,
+            "p95": null,
+            "p99": null,
+            "samples": 0
+          },
+          "supply_ns": 108941100
+        }
+      ],
+      "peak_working_set_bytes": 62779392,
+      "allocation_requests": {
+        "admission_calls_and_bytes": [
+          6662,
+          438728
+        ],
+        "tick_calls": 212054,
+        "tick_bytes": 26193356,
+        "maximum_tick_calls": 16456,
+        "maximum_tick_bytes": 4921876
+      }
+    },
+    {
+      "artillery": {
+        "ammunition_spent": 33026,
+        "battalions": 4000,
+        "candidates": 122988,
+        "contributions": 11013,
+        "fired": 2000,
+        "held": 2000,
+        "pulses": 11013,
+        "queries": 30747,
+        "range_rebuilds_including_setup": 4000
+      },
+      "deployment_digest": "2736e9f0d59038d3aca1b46fb535188c72d2919369b1074e0afbbd2473e49227",
+      "divisions": 2000,
+      "equal_final_authority_and_work": true,
+      "equipment": {
+        "issued": 0,
+        "nations": [
+          {
+            "lost": 153248,
+            "missing": 153248,
+            "owner": 1,
+            "produced": 186,
+            "steel_consumed": 280,
+            "steel_remaining": 8
+          },
+          {
+            "lost": 152475,
+            "missing": 152475,
+            "owner": 2,
+            "produced": 186,
+            "steel_consumed": 280,
+            "steel_remaining": 8
+          }
+        ],
+        "obstruction_cells_checked": 594000,
+        "recipients": 0,
+        "reviews": 70,
+        "supply_delivered": 2216,
+        "supply_nodes": 139,
+        "supply_rebuilds": 10,
+        "supply_visits": 1400000,
+        "visited": 270750
+      },
+      "final_digest": "179652dc5f8b040da757e3ba427970905dc1a6fc75021550ea3114502aed5bcd",
+      "map_cells": 54000,
+      "mixed_roles": true,
+      "outcome": {
+        "admission_nodes": 0,
+        "admission_searches": 0,
+        "completed_combats": 1000,
+        "expiry_ticks": 0,
+        "issue_ticks": 0,
+        "last_active_tick": 128,
+        "peak_issue": 0,
+        "returned_loans": 0,
+        "summary_children": 104994,
+        "summary_units": 203500,
+        "tick_nodes": 0,
+        "tick_searches": 0,
+        "ticks_delivered": 280
+      },
+      "profile": "release",
+      "scope": "Active ticks start with active combats or outstanding loans. Admission includes preview. Validation and setup excluded.",
+      "specialists": {
+        "anti_air": 2000,
+        "anti_tank": 2000,
+        "anti_tank_duties": 30747,
+        "engineer_duties": 30747,
+        "engineers": 2000,
+        "equipment": 176000
+      },
+      "template_revisions": 64,
+      "units": 20000,
+      "unmeasured_reference_trials": 1,
+      "workload": "Combat",
+      "timings": [
+        {
+          "active_tick_ns": {
+            "maximum": 54614100,
+            "median": 909400.0,
+            "p95": 29973000,
+            "p99": 36812700,
+            "samples": 128
+          },
+          "active_ticks_per_second": 125.860138511049,
+          "admission_ns": {
+            "maximum": 63800,
+            "median": 3100.0,
+            "p95": 4000,
+            "p99": 10400,
+            "samples": 1000
+          },
+          "all_tick_ns": {
+            "maximum": 54614100,
+            "median": 64650.0,
+            "p95": 29349500,
+            "p99": 32617400,
+            "samples": 280
+          },
+          "expiry_tick_ns": {
+            "maximum": null,
+            "median": null,
+            "p95": null,
+            "p99": null,
+            "samples": 0
+          },
+          "issue_tick_ns": {
+            "maximum": null,
+            "median": null,
+            "p95": null,
+            "p99": null,
+            "samples": 0
+          },
+          "supply_ns": 239135200
+        },
+        {
+          "active_tick_ns": {
+            "maximum": 53954700,
+            "median": 745800.0,
+            "p95": 31562100,
+            "p99": 34842300,
+            "samples": 128
+          },
+          "active_ticks_per_second": 122.8415162098018,
+          "admission_ns": {
+            "maximum": 75400,
+            "median": 3400.0,
+            "p95": 4600,
+            "p99": 9600,
+            "samples": 1000
+          },
+          "all_tick_ns": {
+            "maximum": 53954700,
+            "median": 52700.0,
+            "p95": 29951700,
+            "p99": 32822400,
+            "samples": 280
+          },
+          "expiry_tick_ns": {
+            "maximum": null,
+            "median": null,
+            "p95": null,
+            "p99": null,
+            "samples": 0
+          },
+          "issue_tick_ns": {
+            "maximum": null,
+            "median": null,
+            "p95": null,
+            "p99": null,
+            "samples": 0
+          },
+          "supply_ns": 241419400
+        }
+      ],
+      "peak_working_set_bytes": 114675712,
+      "allocation_requests": {
+        "admission_calls_and_bytes": [
+          13334,
+          884128
+        ],
+        "tick_calls": 420871,
+        "tick_bytes": 52262312,
+        "maximum_tick_calls": 32869,
+        "maximum_tick_bytes": 9843332
+      }
+    },
+    {
+      "artillery": {
+        "ammunition_spent": 0,
+        "battalions": 200,
+        "candidates": 0,
+        "contributions": 0,
+        "fired": 0,
+        "held": 0,
+        "pulses": 0,
+        "queries": 0,
+        "range_rebuilds_including_setup": 200
+      },
+      "deployment_digest": "e8fcb9cc41662dbd023b13c6a7f4ee5f9e17a372a530e44d8bde7a561513bfa9",
+      "divisions": 100,
+      "equal_final_authority_and_work": true,
+      "equipment": {
+        "issued": 212,
+        "nations": [
+          {
+            "lost": 0,
+            "missing": 5344,
+            "owner": 1,
+            "produced": 106,
+            "steel_consumed": 193,
+            "steel_remaining": 8
+          },
+          {
+            "lost": 0,
+            "missing": 5344,
+            "owner": 2,
+            "produced": 106,
+            "steel_consumed": 193,
+            "steel_remaining": 8
+          }
+        ],
+        "obstruction_cells_checked": 1000,
+        "recipients": 212,
+        "reviews": 70,
+        "supply_delivered": 215880,
+        "supply_nodes": 2700,
+        "supply_rebuilds": 2,
+        "supply_visits": 70000,
+        "visited": 48000
+      },
+      "final_digest": "2a0395fb7fe6383a248efa1896a6250cbdcb7d3d6118dd206c008ecd2f1b6e25",
+      "map_cells": 2700,
+      "mixed_roles": true,
+      "outcome": {
+        "admission_nodes": 0,
+        "admission_searches": 0,
+        "completed_combats": 0,
+        "expiry_ticks": 0,
+        "issue_ticks": 48,
+        "last_active_tick": 280,
+        "peak_issue": 8,
+        "returned_loans": 0,
+        "summary_children": 1200,
+        "summary_units": 1112,
+        "tick_nodes": 0,
+        "tick_searches": 0,
+        "ticks_delivered": 280
+      },
+      "profile": "release",
+      "scope": "Active ticks are scheduled equipment reviews. No movement or combat. Opening shortages and stock are setup.",
+      "specialists": {
+        "anti_air": 100,
+        "anti_tank": 100,
+        "anti_tank_duties": 0,
+        "engineer_duties": 0,
+        "engineers": 100,
+        "equipment": 5228
+      },
+      "template_revisions": 64,
+      "units": 1000,
+      "unmeasured_reference_trials": 1,
+      "workload": "Shortage",
+      "timings": [
+        {
+          "active_tick_ns": {
+            "maximum": 569500,
+            "median": 373250.0,
+            "p95": 411800,
+            "p99": 569500,
+            "samples": 70
+          },
+          "active_ticks_per_second": 3037.943919555245,
+          "admission_ns": {
+            "maximum": null,
+            "median": null,
+            "p95": null,
+            "p99": null,
+            "samples": 0
+          },
+          "all_tick_ns": {
+            "maximum": 4010000,
+            "median": 900.0,
+            "p95": 387700,
+            "p99": 419400,
+            "samples": 280
+          },
+          "expiry_tick_ns": {
+            "maximum": null,
+            "median": null,
+            "p95": null,
+            "p99": null,
+            "samples": 0
+          },
+          "issue_tick_ns": {
+            "maximum": 569500,
+            "median": 378050.0,
+            "p95": 418600,
+            "p99": 569500,
+            "samples": 48
+          },
+          "supply_ns": 16920500
+        },
+        {
+          "active_tick_ns": {
+            "maximum": 524100,
+            "median": 327900.0,
+            "p95": 395800,
+            "p99": 524100,
+            "samples": 70
+          },
+          "active_ticks_per_second": 3406.1934328590614,
+          "admission_ns": {
+            "maximum": null,
+            "median": null,
+            "p95": null,
+            "p99": null,
+            "samples": 0
+          },
+          "all_tick_ns": {
+            "maximum": 3416200,
+            "median": 500.0,
+            "p95": 342700,
+            "p99": 446400,
+            "samples": 280
+          },
+          "expiry_tick_ns": {
+            "maximum": null,
+            "median": null,
+            "p95": null,
+            "p99": null,
+            "samples": 0
+          },
+          "issue_tick_ns": {
+            "maximum": 524100,
+            "median": 334900.0,
+            "p95": 405300,
+            "p99": 524100,
+            "samples": 48
+          },
+          "supply_ns": 15102300
+        }
+      ],
+      "peak_working_set_bytes": 13262848,
+      "allocation_requests": {
+        "admission_calls_and_bytes": [
+          0,
+          0
+        ],
+        "tick_calls": 5835,
+        "tick_bytes": 5112256,
+        "maximum_tick_calls": 2004,
+        "maximum_tick_bytes": 546016
+      }
+    },
+    {
+      "artillery": {
+        "ammunition_spent": 0,
+        "battalions": 1000,
+        "candidates": 0,
+        "contributions": 0,
+        "fired": 0,
+        "held": 0,
+        "pulses": 0,
+        "queries": 0,
+        "range_rebuilds_including_setup": 1000
+      },
+      "deployment_digest": "e92232ed671ca49249bfcad52c4f22d446543e2a0ac1a7209d16f969db3433f0",
+      "divisions": 500,
+      "equal_final_authority_and_work": true,
+      "equipment": {
+        "issued": 212,
+        "nations": [
+          {
+            "lost": 0,
+            "missing": 27144,
+            "owner": 1,
+            "produced": 106,
+            "steel_consumed": 193,
+            "steel_remaining": 8
+          },
+          {
+            "lost": 0,
+            "missing": 27144,
+            "owner": 2,
+            "produced": 106,
+            "steel_consumed": 193,
+            "steel_remaining": 8
+          }
+        ],
+        "obstruction_cells_checked": 5000,
+        "recipients": 212,
+        "reviews": 70,
+        "supply_delivered": 1084300,
+        "supply_nodes": 13500,
+        "supply_rebuilds": 2,
+        "supply_visits": 350000,
+        "visited": 240000
+      },
+      "final_digest": "a9a5635ff197ff8ce82f1059d11a6b0912818f8acc9f57e7ebd6cc6d00695fc8",
+      "map_cells": 13500,
+      "mixed_roles": true,
+      "outcome": {
+        "admission_nodes": 0,
+        "admission_searches": 0,
+        "completed_combats": 0,
+        "expiry_ticks": 0,
+        "issue_ticks": 48,
+        "last_active_tick": 280,
+        "peak_issue": 8,
+        "returned_loans": 0,
+        "summary_children": 6000,
+        "summary_units": 4712,
+        "tick_nodes": 0,
+        "tick_searches": 0,
+        "ticks_delivered": 280
+      },
+      "profile": "release",
+      "scope": "Active ticks are scheduled equipment reviews. No movement or combat. Opening shortages and stock are setup.",
+      "specialists": {
+        "anti_air": 500,
+        "anti_tank": 500,
+        "anti_tank_duties": 0,
+        "engineer_duties": 0,
+        "engineers": 500,
+        "equipment": 26028
+      },
+      "template_revisions": 64,
+      "units": 5000,
+      "unmeasured_reference_trials": 1,
+      "workload": "Shortage",
+      "timings": [
+        {
+          "active_tick_ns": {
+            "maximum": 2914800,
+            "median": 1837000.0,
+            "p95": 2208200,
+            "p99": 2914800,
+            "samples": 70
+          },
+          "active_ticks_per_second": 600.6851242903334,
+          "admission_ns": {
+            "maximum": null,
+            "median": null,
+            "p95": null,
+            "p99": null,
+            "samples": 0
+          },
+          "all_tick_ns": {
+            "maximum": 23741000,
+            "median": 800.0,
+            "p95": 1935300,
+            "p99": 2595600,
+            "samples": 280
+          },
+          "expiry_tick_ns": {
+            "maximum": null,
+            "median": null,
+            "p95": null,
+            "p99": null,
+            "samples": 0
+          },
+          "issue_tick_ns": {
+            "maximum": 2914800,
+            "median": 1886600.0,
+            "p95": 2374900,
+            "p99": 2914800,
+            "samples": 48
+          },
+          "supply_ns": 88975800
+        },
+        {
+          "active_tick_ns": {
+            "maximum": 2944200,
+            "median": 1831500.0,
+            "p95": 2104600,
+            "p99": 2944200,
+            "samples": 70
+          },
+          "active_ticks_per_second": 606.7440467574298,
+          "admission_ns": {
+            "maximum": null,
+            "median": null,
+            "p95": null,
+            "p99": null,
+            "samples": 0
+          },
+          "all_tick_ns": {
+            "maximum": 21125300,
+            "median": 800.0,
+            "p95": 1976900,
+            "p99": 2119200,
+            "samples": 280
+          },
+          "expiry_tick_ns": {
+            "maximum": null,
+            "median": null,
+            "p95": null,
+            "p99": null,
+            "samples": 0
+          },
+          "issue_tick_ns": {
+            "maximum": 2944200,
+            "median": 1918850.0,
+            "p95": 2113600,
+            "p99": 2944200,
+            "samples": 48
+          },
+          "supply_ns": 86500100
+        }
+      ],
+      "peak_working_set_bytes": 36601856,
+      "allocation_requests": {
+        "admission_calls_and_bytes": [
+          0,
+          0
+        ],
+        "tick_calls": 15262,
+        "tick_bytes": 34435584,
+        "maximum_tick_calls": 10259,
+        "maximum_tick_bytes": 2788896
+      }
+    },
+    {
+      "artillery": {
+        "ammunition_spent": 0,
+        "battalions": 2000,
+        "candidates": 0,
+        "contributions": 0,
+        "fired": 0,
+        "held": 0,
+        "pulses": 0,
+        "queries": 0,
+        "range_rebuilds_including_setup": 2000
+      },
+      "deployment_digest": "590365cde50bd1124b2e1e52a61f0fb27f95946e4130943329054ab86ca05edb",
+      "divisions": 1000,
+      "equal_final_authority_and_work": true,
+      "equipment": {
+        "issued": 212,
+        "nations": [
+          {
+            "lost": 0,
+            "missing": 54394,
+            "owner": 1,
+            "produced": 106,
+            "steel_consumed": 193,
+            "steel_remaining": 8
+          },
+          {
+            "lost": 0,
+            "missing": 54394,
+            "owner": 2,
+            "produced": 106,
+            "steel_consumed": 193,
+            "steel_remaining": 8
+          }
+        ],
+        "obstruction_cells_checked": 10000,
+        "recipients": 212,
+        "reviews": 70,
+        "supply_delivered": 2169580,
+        "supply_nodes": 27000,
+        "supply_rebuilds": 2,
+        "supply_visits": 700000,
+        "visited": 480000
+      },
+      "final_digest": "3f91e59e4a759c8df3b718483a7495c33a9edb7215f2f1b5f01b973ecf6b4606",
+      "map_cells": 27000,
+      "mixed_roles": true,
+      "outcome": {
+        "admission_nodes": 0,
+        "admission_searches": 0,
+        "completed_combats": 0,
+        "expiry_ticks": 0,
+        "issue_ticks": 48,
+        "last_active_tick": 280,
+        "peak_issue": 8,
+        "returned_loans": 0,
+        "summary_children": 12000,
+        "summary_units": 9212,
+        "tick_nodes": 0,
+        "tick_searches": 0,
+        "ticks_delivered": 280
+      },
+      "profile": "release",
+      "scope": "Active ticks are scheduled equipment reviews. No movement or combat. Opening shortages and stock are setup.",
+      "specialists": {
+        "anti_air": 1000,
+        "anti_tank": 1000,
+        "anti_tank_duties": 0,
+        "engineer_duties": 0,
+        "engineers": 1000,
+        "equipment": 52000
+      },
+      "template_revisions": 64,
+      "units": 10000,
+      "unmeasured_reference_trials": 1,
+      "workload": "Shortage",
+      "timings": [
+        {
+          "active_tick_ns": {
+            "maximum": 6274400,
+            "median": 3942050.0,
+            "p95": 4749000,
+            "p99": 6274400,
+            "samples": 70
+          },
+          "active_ticks_per_second": 279.7064201414196,
+          "admission_ns": {
+            "maximum": null,
+            "median": null,
+            "p95": null,
+            "p99": null,
+            "samples": 0
+          },
+          "all_tick_ns": {
+            "maximum": 45946100,
+            "median": 900.0,
+            "p95": 4407800,
+            "p99": 5124400,
+            "samples": 280
+          },
+          "expiry_tick_ns": {
+            "maximum": null,
+            "median": null,
+            "p95": null,
+            "p99": null,
+            "samples": 0
+          },
+          "issue_tick_ns": {
+            "maximum": 6274400,
+            "median": 4154850.0,
+            "p95": 4931900,
+            "p99": 6274400,
+            "samples": 48
+          },
+          "supply_ns": 182462600
+        },
+        {
+          "active_tick_ns": {
+            "maximum": 8331500,
+            "median": 4309600.0,
+            "p95": 6327900,
+            "p99": 8331500,
+            "samples": 70
+          },
+          "active_ticks_per_second": 234.29291903204893,
+          "admission_ns": {
+            "maximum": null,
+            "median": null,
+            "p95": null,
+            "p99": null,
+            "samples": 0
+          },
+          "all_tick_ns": {
+            "maximum": 49729000,
+            "median": 1950.0,
+            "p95": 5518800,
+            "p99": 7007800,
+            "samples": 280
+          },
+          "expiry_tick_ns": {
+            "maximum": null,
+            "median": null,
+            "p95": null,
+            "p99": null,
+            "samples": 0
+          },
+          "issue_tick_ns": {
+            "maximum": 8331500,
+            "median": 4919000.0,
+            "p95": 6606500,
+            "p99": 8331500,
+            "samples": 48
+          },
+          "supply_ns": 208920500
+        }
+      ],
+      "peak_working_set_bytes": 65036288,
+      "allocation_requests": {
+        "admission_calls_and_bytes": [
+          0,
+          0
+        ],
+        "tick_calls": 26063,
+        "tick_bytes": 68818200,
+        "maximum_tick_calls": 20662,
+        "maximum_tick_bytes": 5615992
+      }
+    },
+    {
+      "artillery": {
+        "ammunition_spent": 0,
+        "battalions": 4000,
+        "candidates": 0,
+        "contributions": 0,
+        "fired": 0,
+        "held": 0,
+        "pulses": 0,
+        "queries": 0,
+        "range_rebuilds_including_setup": 4000
+      },
+      "deployment_digest": "a1a57113826d23e605d64b4bddfd331492aaa29994a6b1a354a16e7dba020b3b",
+      "divisions": 2000,
+      "equal_final_authority_and_work": true,
+      "equipment": {
+        "issued": 212,
+        "nations": [
+          {
+            "lost": 0,
+            "missing": 108894,
+            "owner": 1,
+            "produced": 106,
+            "steel_consumed": 193,
+            "steel_remaining": 8
+          },
+          {
+            "lost": 0,
+            "missing": 108894,
+            "owner": 2,
+            "produced": 106,
+            "steel_consumed": 193,
+            "steel_remaining": 8
+          }
+        ],
+        "obstruction_cells_checked": 20000,
+        "recipients": 212,
+        "reviews": 70,
+        "supply_delivered": 4339160,
+        "supply_nodes": 54000,
+        "supply_rebuilds": 2,
+        "supply_visits": 1400000,
+        "visited": 960000
+      },
+      "final_digest": "7a7d876493d3fdbef5b0391726f91099bc2b16f3d3312c0f3e8dfb4ccb8fa45e",
+      "map_cells": 54000,
+      "mixed_roles": true,
+      "outcome": {
+        "admission_nodes": 0,
+        "admission_searches": 0,
+        "completed_combats": 0,
+        "expiry_ticks": 0,
+        "issue_ticks": 48,
+        "last_active_tick": 280,
+        "peak_issue": 8,
+        "returned_loans": 0,
+        "summary_children": 24000,
+        "summary_units": 18212,
+        "tick_nodes": 0,
+        "tick_searches": 0,
+        "ticks_delivered": 280
+      },
+      "profile": "release",
+      "scope": "Active ticks are scheduled equipment reviews. No movement or combat. Opening shortages and stock are setup.",
+      "specialists": {
+        "anti_air": 2000,
+        "anti_tank": 2000,
+        "anti_tank_duties": 0,
+        "engineer_duties": 0,
+        "engineers": 2000,
+        "equipment": 104000
+      },
+      "template_revisions": 64,
+      "units": 20000,
+      "unmeasured_reference_trials": 1,
+      "workload": "Shortage",
+      "timings": [
+        {
+          "active_tick_ns": {
+            "maximum": 12940700,
+            "median": 9508550.0,
+            "p95": 11727800,
+            "p99": 12940700,
+            "samples": 70
+          },
+          "active_ticks_per_second": 118.16085000189058,
+          "admission_ns": {
+            "maximum": null,
+            "median": null,
+            "p95": null,
+            "p99": null,
+            "samples": 0
+          },
+          "all_tick_ns": {
+            "maximum": 93990600,
+            "median": 1350.0,
+            "p95": 10577000,
+            "p99": 12114400,
+            "samples": 280
+          },
+          "expiry_tick_ns": {
+            "maximum": null,
+            "median": null,
+            "p95": null,
+            "p99": null,
+            "samples": 0
+          },
+          "issue_tick_ns": {
+            "maximum": 12940700,
+            "median": 10079250.0,
+            "p95": 12110500,
+            "p99": 12940700,
+            "samples": 48
+          },
+          "supply_ns": 418700800
+        },
+        {
+          "active_tick_ns": {
+            "maximum": 11941700,
+            "median": 9887700.0,
+            "p95": 11685700,
+            "p99": 11941700,
+            "samples": 70
+          },
+          "active_ticks_per_second": 116.73994043594696,
+          "admission_ns": {
+            "maximum": null,
+            "median": null,
+            "p95": null,
+            "p99": null,
+            "samples": 0
+          },
+          "all_tick_ns": {
+            "maximum": 96351500,
+            "median": 1150.0,
+            "p95": 10513600,
+            "p99": 11859200,
+            "samples": 280
+          },
+          "expiry_tick_ns": {
+            "maximum": null,
+            "median": null,
+            "p95": null,
+            "p99": null,
+            "samples": 0
+          },
+          "issue_tick_ns": {
+            "maximum": 11941700,
+            "median": 10158650.0,
+            "p95": 11791800,
+            "p99": 11941700,
+            "samples": 48
+          },
+          "supply_ns": 424019600
+        }
+      ],
+      "peak_working_set_bytes": 120426496,
+      "allocation_requests": {
+        "admission_calls_and_bytes": [
+          0,
+          0
+        ],
+        "tick_calls": 47104,
+        "tick_bytes": 137526464,
+        "maximum_tick_calls": 41305,
+        "maximum_tick_bytes": 11213216
+      }
+    },
+    {
+      "artillery": {
+        "ammunition_spent": 0,
+        "battalions": 200,
+        "candidates": 0,
+        "contributions": 0,
+        "fired": 0,
+        "held": 0,
+        "pulses": 0,
+        "queries": 0,
+        "range_rebuilds_including_setup": 200
+      },
+      "deployment_digest": "98158ca13e542f85fa4bd1ecc0622d60c366a65308fbcd0487c763c06c54f4fd",
+      "divisions": 100,
+      "equal_final_authority_and_work": true,
+      "equipment": {
+        "issued": 1000,
+        "nations": [
+          {
+            "lost": 0,
+            "missing": 0,
+            "owner": 1,
+            "produced": 186,
+            "steel_consumed": 280,
+            "steel_remaining": 8
+          },
+          {
+            "lost": 0,
+            "missing": 0,
+            "owner": 2,
+            "produced": 186,
+            "steel_consumed": 280,
+            "steel_remaining": 8
+          }
+        ],
+        "obstruction_cells_checked": 1000,
+        "recipients": 1000,
+        "reviews": 70,
+        "supply_delivered": 215880,
+        "supply_nodes": 2700,
+        "supply_rebuilds": 2,
+        "supply_visits": 70000,
+        "visited": 1000
+      },
+      "final_digest": "1e0a67d5dcc15bf0714d559f49cd0254dc61a0fd4fae9266b59cf55b721b537a",
+      "map_cells": 2700,
+      "mixed_roles": true,
+      "outcome": {
+        "admission_nodes": 0,
+        "admission_searches": 0,
+        "completed_combats": 0,
+        "expiry_ticks": 0,
+        "issue_ticks": 1,
+        "last_active_tick": 280,
+        "peak_issue": 1000,
+        "returned_loans": 0,
+        "summary_children": 1200,
+        "summary_units": 1800,
+        "tick_nodes": 0,
+        "tick_searches": 0,
+        "ticks_delivered": 280
+      },
+      "profile": "release",
+      "scope": "Active ticks are scheduled equipment reviews. No movement or combat. Opening shortages and stock are setup.",
+      "specialists": {
+        "anti_air": 100,
+        "anti_tank": 100,
+        "anti_tank_duties": 0,
+        "engineer_duties": 0,
+        "engineers": 100,
+        "equipment": 8828
+      },
+      "template_revisions": 64,
+      "units": 1000,
+      "unmeasured_reference_trials": 1,
+      "workload": "Burst",
+      "timings": [
+        {
+          "active_tick_ns": {
+            "maximum": 1106300,
+            "median": 171650.0,
+            "p95": 188900,
+            "p99": 1106300,
+            "samples": 70
+          },
+          "active_ticks_per_second": 5364.107987156793,
+          "admission_ns": {
+            "maximum": null,
+            "median": null,
+            "p95": null,
+            "p99": null,
+            "samples": 0
+          },
+          "all_tick_ns": {
+            "maximum": 3139200,
+            "median": 500.0,
+            "p95": 176200,
+            "p99": 200400,
+            "samples": 280
+          },
+          "expiry_tick_ns": {
+            "maximum": null,
+            "median": null,
+            "p95": null,
+            "p99": null,
+            "samples": 0
+          },
+          "issue_tick_ns": {
+            "maximum": 1106300,
+            "median": 1106300.0,
+            "p95": 1106300,
+            "p99": 1106300,
+            "samples": 1
+          },
+          "supply_ns": 14060500
+        },
+        {
+          "active_tick_ns": {
+            "maximum": 1103500,
+            "median": 171350.0,
+            "p95": 193600,
+            "p99": 1103500,
+            "samples": 70
+          },
+          "active_ticks_per_second": 5349.391697744085,
+          "admission_ns": {
+            "maximum": null,
+            "median": null,
+            "p95": null,
+            "p99": null,
+            "samples": 0
+          },
+          "all_tick_ns": {
+            "maximum": 3213900,
+            "median": 500.0,
+            "p95": 175300,
+            "p99": 214300,
+            "samples": 280
+          },
+          "expiry_tick_ns": {
+            "maximum": null,
+            "median": null,
+            "p95": null,
+            "p99": null,
+            "samples": 0
+          },
+          "issue_tick_ns": {
+            "maximum": 1103500,
+            "median": 1103500.0,
+            "p95": 1103500,
+            "p99": 1103500,
+            "samples": 1
+          },
+          "supply_ns": 14157300
+        }
+      ],
+      "peak_working_set_bytes": 13209600,
+      "allocation_requests": {
+        "admission_calls_and_bytes": [
+          0,
+          0
+        ],
+        "tick_calls": 5081,
+        "tick_bytes": 4910320,
+        "maximum_tick_calls": 2004,
+        "maximum_tick_bytes": 546016
+      }
+    },
+    {
+      "artillery": {
+        "ammunition_spent": 0,
+        "battalions": 1000,
+        "candidates": 0,
+        "contributions": 0,
+        "fired": 0,
+        "held": 0,
+        "pulses": 0,
+        "queries": 0,
+        "range_rebuilds_including_setup": 1000
+      },
+      "deployment_digest": "c7b09edfbc44714d5da09ee8276e6ed01b3648ddfe64c42e3ba40f431e0fdb99",
+      "divisions": 500,
+      "equal_final_authority_and_work": true,
+      "equipment": {
+        "issued": 5000,
+        "nations": [
+          {
+            "lost": 0,
+            "missing": 0,
+            "owner": 1,
+            "produced": 186,
+            "steel_consumed": 280,
+            "steel_remaining": 8
+          },
+          {
+            "lost": 0,
+            "missing": 0,
+            "owner": 2,
+            "produced": 186,
+            "steel_consumed": 280,
+            "steel_remaining": 8
+          }
+        ],
+        "obstruction_cells_checked": 5000,
+        "recipients": 5000,
+        "reviews": 70,
+        "supply_delivered": 1084300,
+        "supply_nodes": 13500,
+        "supply_rebuilds": 2,
+        "supply_visits": 350000,
+        "visited": 5000
+      },
+      "final_digest": "1593cbcdf3b29b8c3b51e4be73851e967dcfbfbcb237d409be3c2140e22b3c9d",
+      "map_cells": 13500,
+      "mixed_roles": true,
+      "outcome": {
+        "admission_nodes": 0,
+        "admission_searches": 0,
+        "completed_combats": 0,
+        "expiry_ticks": 0,
+        "issue_ticks": 1,
+        "last_active_tick": 280,
+        "peak_issue": 5000,
+        "returned_loans": 0,
+        "summary_children": 6000,
+        "summary_units": 9000,
+        "tick_nodes": 0,
+        "tick_searches": 0,
+        "ticks_delivered": 280
+      },
+      "profile": "release",
+      "scope": "Active ticks are scheduled equipment reviews. No movement or combat. Opening shortages and stock are setup.",
+      "specialists": {
+        "anti_air": 500,
+        "anti_tank": 500,
+        "anti_tank_duties": 0,
+        "engineer_duties": 0,
+        "engineers": 500,
+        "equipment": 44028
+      },
+      "template_revisions": 64,
+      "units": 5000,
+      "unmeasured_reference_trials": 1,
+      "workload": "Burst",
+      "timings": [
+        {
+          "active_tick_ns": {
+            "maximum": 6535200,
+            "median": 998550.0,
+            "p95": 1078400,
+            "p99": 6535200,
+            "samples": 70
+          },
+          "active_ticks_per_second": 918.8268943257189,
+          "admission_ns": {
+            "maximum": null,
+            "median": null,
+            "p95": null,
+            "p99": null,
+            "samples": 0
+          },
+          "all_tick_ns": {
+            "maximum": 20652700,
+            "median": 600.0,
+            "p95": 1039400,
+            "p99": 1092000,
+            "samples": 280
+          },
+          "expiry_tick_ns": {
+            "maximum": null,
+            "median": null,
+            "p95": null,
+            "p99": null,
+            "samples": 0
+          },
+          "issue_tick_ns": {
+            "maximum": 6535200,
+            "median": 6535200.0,
+            "p95": 6535200,
+            "p99": 6535200,
+            "samples": 1
+          },
+          "supply_ns": 84143200
+        },
+        {
+          "active_tick_ns": {
+            "maximum": 6897900,
+            "median": 994000.0,
+            "p95": 1056900,
+            "p99": 6897900,
+            "samples": 70
+          },
+          "active_ticks_per_second": 921.9867497332824,
+          "admission_ns": {
+            "maximum": null,
+            "median": null,
+            "p95": null,
+            "p99": null,
+            "samples": 0
+          },
+          "all_tick_ns": {
+            "maximum": 20056100,
+            "median": 600.0,
+            "p95": 1023500,
+            "p99": 1148400,
+            "samples": 280
+          },
+          "expiry_tick_ns": {
+            "maximum": null,
+            "median": null,
+            "p95": null,
+            "p99": null,
+            "samples": 0
+          },
+          "issue_tick_ns": {
+            "maximum": 6897900,
+            "median": 6897900.0,
+            "p95": 6897900,
+            "p99": 6897900,
+            "samples": 1
+          },
+          "supply_ns": 83226500
+        }
+      ],
+      "peak_working_set_bytes": 36597760,
+      "allocation_requests": {
+        "admission_calls_and_bytes": [
+          0,
+          0
+        ],
+        "tick_calls": 14236,
+        "tick_bytes": 33054384,
+        "maximum_tick_calls": 10259,
+        "maximum_tick_bytes": 2788896
+      }
+    },
+    {
+      "artillery": {
+        "ammunition_spent": 0,
+        "battalions": 2000,
+        "candidates": 0,
+        "contributions": 0,
+        "fired": 0,
+        "held": 0,
+        "pulses": 0,
+        "queries": 0,
+        "range_rebuilds_including_setup": 2000
+      },
+      "deployment_digest": "c141549c1dbfaed5cdc3892b35446b22a4cabeae7bb55eb5406f34ba526d5397",
+      "divisions": 1000,
+      "equal_final_authority_and_work": true,
+      "equipment": {
+        "issued": 10000,
+        "nations": [
+          {
+            "lost": 0,
+            "missing": 0,
+            "owner": 1,
+            "produced": 186,
+            "steel_consumed": 280,
+            "steel_remaining": 8
+          },
+          {
+            "lost": 0,
+            "missing": 0,
+            "owner": 2,
+            "produced": 186,
+            "steel_consumed": 280,
+            "steel_remaining": 8
+          }
+        ],
+        "obstruction_cells_checked": 10000,
+        "recipients": 10000,
+        "reviews": 70,
+        "supply_delivered": 2169580,
+        "supply_nodes": 27000,
+        "supply_rebuilds": 2,
+        "supply_visits": 700000,
+        "visited": 10000
+      },
+      "final_digest": "b76e27860186543c1aeb5d033c98879b908d0e287e5f450fc7eef34d56ab145d",
+      "map_cells": 27000,
+      "mixed_roles": true,
+      "outcome": {
+        "admission_nodes": 0,
+        "admission_searches": 0,
+        "completed_combats": 0,
+        "expiry_ticks": 0,
+        "issue_ticks": 1,
+        "last_active_tick": 280,
+        "peak_issue": 10000,
+        "returned_loans": 0,
+        "summary_children": 12000,
+        "summary_units": 18000,
+        "tick_nodes": 0,
+        "tick_searches": 0,
+        "ticks_delivered": 280
+      },
+      "profile": "release",
+      "scope": "Active ticks are scheduled equipment reviews. No movement or combat. Opening shortages and stock are setup.",
+      "specialists": {
+        "anti_air": 1000,
+        "anti_tank": 1000,
+        "anti_tank_duties": 0,
+        "engineer_duties": 0,
+        "engineers": 1000,
+        "equipment": 88000
+      },
+      "template_revisions": 64,
+      "units": 10000,
+      "unmeasured_reference_trials": 1,
+      "workload": "Burst",
+      "timings": [
+        {
+          "active_tick_ns": {
+            "maximum": 21545500,
+            "median": 2197100.0,
+            "p95": 3088900,
+            "p99": 21545500,
+            "samples": 70
+          },
+          "active_ticks_per_second": 376.0901240882501,
+          "admission_ns": {
+            "maximum": null,
+            "median": null,
+            "p95": null,
+            "p99": null,
+            "samples": 0
+          },
+          "all_tick_ns": {
+            "maximum": 50189900,
+            "median": 900.0,
+            "p95": 2754900,
+            "p99": 3572100,
+            "samples": 280
+          },
+          "expiry_tick_ns": {
+            "maximum": null,
+            "median": null,
+            "p95": null,
+            "p99": null,
+            "samples": 0
+          },
+          "issue_tick_ns": {
+            "maximum": 21545500,
+            "median": 21545500.0,
+            "p95": 21545500,
+            "p99": 21545500,
+            "samples": 1
+          },
+          "supply_ns": 201233800
+        },
+        {
+          "active_tick_ns": {
+            "maximum": 14967400,
+            "median": 2134800.0,
+            "p95": 4528100,
+            "p99": 14967400,
+            "samples": 70
+          },
+          "active_ticks_per_second": 385.6428473443807,
+          "admission_ns": {
+            "maximum": null,
+            "median": null,
+            "p95": null,
+            "p99": null,
+            "samples": 0
+          },
+          "all_tick_ns": {
+            "maximum": 44670900,
+            "median": 900.0,
+            "p95": 2789000,
+            "p99": 4896900,
+            "samples": 280
+          },
+          "expiry_tick_ns": {
+            "maximum": null,
+            "median": null,
+            "p95": null,
+            "p99": null,
+            "samples": 0
+          },
+          "issue_tick_ns": {
+            "maximum": 14967400,
+            "median": 14967400.0,
+            "p95": 14967400,
+            "p99": 14967400,
+            "samples": 1
+          },
+          "supply_ns": 198324200
+        }
+      ],
+      "peak_working_set_bytes": 65028096,
+      "allocation_requests": {
+        "admission_calls_and_bytes": [
+          0,
+          0
+        ],
+        "tick_calls": 24947,
+        "tick_bytes": 66089896,
+        "maximum_tick_calls": 20662,
+        "maximum_tick_bytes": 5615992
+      }
+    },
+    {
+      "artillery": {
+        "ammunition_spent": 0,
+        "battalions": 4000,
+        "candidates": 0,
+        "contributions": 0,
+        "fired": 0,
+        "held": 0,
+        "pulses": 0,
+        "queries": 0,
+        "range_rebuilds_including_setup": 4000
+      },
+      "deployment_digest": "f022cdebab3bc2c0bfc2297a924cc045992c4184c4e7e981aee558b5423a6f08",
+      "divisions": 2000,
+      "equal_final_authority_and_work": true,
+      "equipment": {
+        "issued": 20000,
+        "nations": [
+          {
+            "lost": 0,
+            "missing": 0,
+            "owner": 1,
+            "produced": 186,
+            "steel_consumed": 280,
+            "steel_remaining": 8
+          },
+          {
+            "lost": 0,
+            "missing": 0,
+            "owner": 2,
+            "produced": 186,
+            "steel_consumed": 280,
+            "steel_remaining": 8
+          }
+        ],
+        "obstruction_cells_checked": 20000,
+        "recipients": 20000,
+        "reviews": 70,
+        "supply_delivered": 4339160,
+        "supply_nodes": 54000,
+        "supply_rebuilds": 2,
+        "supply_visits": 1400000,
+        "visited": 20000
+      },
+      "final_digest": "b010cc8b1e7e8d24cff800081da786fce7f3cce748ea85f611d313759bc07c45",
+      "map_cells": 54000,
+      "mixed_roles": true,
+      "outcome": {
+        "admission_nodes": 0,
+        "admission_searches": 0,
+        "completed_combats": 0,
+        "expiry_ticks": 0,
+        "issue_ticks": 1,
+        "last_active_tick": 280,
+        "peak_issue": 20000,
+        "returned_loans": 0,
+        "summary_children": 24000,
+        "summary_units": 36000,
+        "tick_nodes": 0,
+        "tick_searches": 0,
+        "ticks_delivered": 280
+      },
+      "profile": "release",
+      "scope": "Active ticks are scheduled equipment reviews. No movement or combat. Opening shortages and stock are setup.",
+      "specialists": {
+        "anti_air": 2000,
+        "anti_tank": 2000,
+        "anti_tank_duties": 0,
+        "engineer_duties": 0,
+        "engineers": 2000,
+        "equipment": 176000
+      },
+      "template_revisions": 64,
+      "units": 20000,
+      "unmeasured_reference_trials": 1,
+      "workload": "Burst",
+      "timings": [
+        {
+          "active_tick_ns": {
+            "maximum": 31801900,
+            "median": 4664250.0,
+            "p95": 6202600,
+            "p99": 31801900,
+            "samples": 70
+          },
+          "active_ticks_per_second": 191.257196393545,
+          "admission_ns": {
+            "maximum": null,
+            "median": null,
+            "p95": null,
+            "p99": null,
+            "samples": 0
+          },
+          "all_tick_ns": {
+            "maximum": 95701300,
+            "median": 1000.0,
+            "p95": 5128900,
+            "p99": 7075000,
+            "samples": 280
+          },
+          "expiry_tick_ns": {
+            "maximum": null,
+            "median": null,
+            "p95": null,
+            "p99": null,
+            "samples": 0
+          },
+          "issue_tick_ns": {
+            "maximum": 31801900,
+            "median": 31801900.0,
+            "p95": 31801900,
+            "p99": 31801900,
+            "samples": 1
+          },
+          "supply_ns": 403175200
+        },
+        {
+          "active_tick_ns": {
+            "maximum": 38556600,
+            "median": 4818400.0,
+            "p95": 6455900,
+            "p99": 38556600,
+            "samples": 70
+          },
+          "active_ticks_per_second": 182.46458036665476,
+          "admission_ns": {
+            "maximum": null,
+            "median": null,
+            "p95": null,
+            "p99": null,
+            "samples": 0
+          },
+          "all_tick_ns": {
+            "maximum": 100318900,
+            "median": 1050.0,
+            "p95": 5486800,
+            "p99": 7281000,
+            "samples": 280
+          },
+          "expiry_tick_ns": {
+            "maximum": null,
+            "median": null,
+            "p95": null,
+            "p99": null,
+            "samples": 0
+          },
+          "issue_tick_ns": {
+            "maximum": 38556600,
+            "median": 38556600.0,
+            "p95": 38556600,
+            "p99": 38556600,
+            "samples": 1
+          },
+          "supply_ns": 417807800
+        }
+      ],
+      "peak_working_set_bytes": 120254464,
+      "allocation_requests": {
+        "admission_calls_and_bytes": [
+          0,
+          0
+        ],
+        "tick_calls": 45898,
+        "tick_bytes": 132103952,
+        "maximum_tick_calls": 41305,
+        "maximum_tick_bytes": 11213216
+      }
+    }
+  ],
+  "movement": [
+    {
+      "control": {
+        "artillery": {
+          "ammunition_spent": 0,
+          "battalions": 4000,
+          "candidates": 0,
+          "contributions": 0,
+          "fired": 0,
+          "held": 0,
+          "pulses": 0,
+          "queries": 0,
+          "range_rebuilds_including_setup": 8000
+        },
+        "deployment_digest": "13ffcafae8e4a19f4a15f2e8809137d4dacd084616cca321fc7c9a77a9b3f862",
+        "divisions": 2000,
+        "equal_final_authority_and_work": true,
+        "final_digest": "d757bd68bb792bffe2b9a54246ed96f6b7b2714f003a0234b58190afd0040306",
+        "map_cells": 858000,
+        "mixed_roles": true,
+        "outcome": {
+          "admission_nodes": 5371630,
+          "admission_searches": 23000,
+          "arrived": 20000,
+          "closed_cells": 0,
+          "ending_active_orders": 0,
+          "interrupted": 0,
+          "last_active_tick": 209,
+          "peak_active_orders": 20000,
+          "redeployed": 10000,
+          "summary_children": 730407,
+          "summary_units": 432580,
+          "tick_nodes": 0,
+          "tick_searches": 0,
+          "ticks_delivered": 280,
+          "waiting_for_capacity": 0
+        },
+        "profile": "release",
+        "scope": "All units ordered. Fixed ticks exclude admission, lost control injection and verification. Active ticks start with a nonempty movement index. Headless throughput excludes rendering.",
+        "specialists": {
+          "anti_air": 2000,
+          "anti_tank": 2000,
+          "anti_tank_duties": 0,
+          "engineer_duties": 0,
+          "engineers": 2000,
+          "equipment": 176000
+        },
+        "template_revisions": 64,
+        "timings": [
+          {
+            "active_tick_ns": {
+              "maximum": 53965400,
+              "median": 9634500.0,
+              "p95": 35388000,
+              "p99": 42623200,
+              "samples": 209
+            },
+            "active_ticks_per_second": 76.31598146478339,
+            "admission_ns": {
+              "maximum": 13446600,
+              "median": 4031150.0,
+              "p95": 9468700,
+              "p99": 11300500,
+              "samples": 2000
+            },
+            "all_tick_ns": {
+              "maximum": 53965400,
+              "median": 6544050.0,
+              "p95": 30337400,
+              "p99": 42623200,
+              "samples": 280
+            },
+            "control_loss_ns": null
+          },
+          {
+            "active_tick_ns": {
+              "maximum": 67780600,
+              "median": 9945000.0,
+              "p95": 35589000,
+              "p99": 43334800,
+              "samples": 209
+            },
+            "active_ticks_per_second": 75.33568717104617,
+            "admission_ns": {
+              "maximum": 14209500,
+              "median": 4106550.0,
+              "p95": 9013600,
+              "p99": 10518200,
+              "samples": 2000
+            },
+            "all_tick_ns": {
+              "maximum": 67780600,
+              "median": 6441250.0,
+              "p95": 30831600,
+              "p99": 43334800,
+              "samples": 280
+            },
+            "control_loss_ns": null
+          }
+        ],
+        "units": 20000,
+        "unmeasured_reference_trials": 1,
+        "workload": "Mixed",
+        "peak_working_set_bytes": 328495104
+      },
+      "edge": {
+        "artillery": {
+          "ammunition_spent": 0,
+          "battalions": 4000,
+          "candidates": 0,
+          "contributions": 0,
+          "fired": 0,
+          "held": 0,
+          "pulses": 0,
+          "queries": 0,
+          "range_rebuilds_including_setup": 8000
+        },
+        "deployment_digest": "13ffcafae8e4a19f4a15f2e8809137d4dacd084616cca321fc7c9a77a9b3f862",
+        "divisions": 2000,
+        "equal_final_authority_and_work": true,
+        "final_digest": "d757bd68bb792bffe2b9a54246ed96f6b7b2714f003a0234b58190afd0040306",
+        "map_cells": 858000,
+        "mixed_roles": true,
+        "outcome": {
+          "admission_nodes": 5371630,
+          "admission_searches": 23000,
+          "arrived": 20000,
+          "closed_cells": 0,
+          "ending_active_orders": 0,
+          "interrupted": 0,
+          "last_active_tick": 209,
+          "peak_active_orders": 20000,
+          "redeployed": 10000,
+          "summary_children": 730407,
+          "summary_units": 432580,
+          "tick_nodes": 0,
+          "tick_searches": 0,
+          "ticks_delivered": 280,
+          "waiting_for_capacity": 0
+        },
+        "profile": "release",
+        "scope": "All units ordered. Fixed ticks exclude admission, lost control injection and verification. Active ticks start with a nonempty movement index. Headless throughput excludes rendering.",
+        "specialists": {
+          "anti_air": 2000,
+          "anti_tank": 2000,
+          "anti_tank_duties": 0,
+          "engineer_duties": 0,
+          "engineers": 2000,
+          "equipment": 176000
+        },
+        "template_revisions": 64,
+        "timings": [
+          {
+            "active_tick_ns": {
+              "maximum": 58199400,
+              "median": 11014600.0,
+              "p95": 36703000,
+              "p99": 46728500,
+              "samples": 209
+            },
+            "active_ticks_per_second": 72.43543637203686,
+            "admission_ns": {
+              "maximum": 17772800,
+              "median": 4307550.0,
+              "p95": 10247400,
+              "p99": 13649400,
+              "samples": 2000
+            },
+            "all_tick_ns": {
+              "maximum": 58199400,
+              "median": 6404750.0,
+              "p95": 32575100,
+              "p99": 46728500,
+              "samples": 280
+            },
+            "control_loss_ns": null
+          },
+          {
+            "active_tick_ns": {
+              "maximum": 69154800,
+              "median": 9167100.0,
+              "p95": 35579200,
+              "p99": 54183500,
+              "samples": 209
+            },
+            "active_ticks_per_second": 72.837115786828,
+            "admission_ns": {
+              "maximum": 16152300,
+              "median": 4228800.0,
+              "p95": 10438800,
+              "p99": 11730400,
+              "samples": 2000
+            },
+            "all_tick_ns": {
+              "maximum": 69154800,
+              "median": 5293650.0,
+              "p95": 33992600,
+              "p99": 54183500,
+              "samples": 280
+            },
+            "control_loss_ns": null
+          }
+        ],
+        "units": 20000,
+        "unmeasured_reference_trials": 1,
+        "workload": "Mixed",
+        "peak_working_set_bytes": 328261632
+      }
+    },
+    {
+      "control": {
+        "artillery": {
+          "ammunition_spent": 0,
+          "battalions": 4000,
+          "candidates": 0,
+          "contributions": 0,
+          "fired": 0,
+          "held": 0,
+          "pulses": 0,
+          "queries": 0,
+          "range_rebuilds_including_setup": 8000
+        },
+        "deployment_digest": "230a448bc089eccbe671ae1fc37eb3a6de7a796ed48d11671a5d351c32ca088d",
+        "divisions": 2000,
+        "equal_final_authority_and_work": true,
+        "final_digest": "ef15b1b962f1c17242cf356412df11fafc8a7e9d185116a896e8cfeca28ccb58",
+        "map_cells": 858000,
+        "mixed_roles": true,
+        "outcome": {
+          "admission_nodes": 706000,
+          "admission_searches": 5000,
+          "arrived": 20000,
+          "closed_cells": 0,
+          "ending_active_orders": 0,
+          "interrupted": 0,
+          "last_active_tick": 144,
+          "peak_active_orders": 20000,
+          "redeployed": 20000,
+          "summary_children": 1086936,
+          "summary_units": 593910,
+          "tick_nodes": 0,
+          "tick_searches": 0,
+          "ticks_delivered": 280,
+          "waiting_for_capacity": 0
+        },
+        "profile": "release",
+        "scope": "All units ordered. Fixed ticks exclude admission, lost control injection and verification. Active ticks start with a nonempty movement index. Headless throughput excludes rendering.",
+        "specialists": {
+          "anti_air": 2000,
+          "anti_tank": 2000,
+          "anti_tank_duties": 0,
+          "engineer_duties": 0,
+          "engineers": 2000,
+          "equipment": 176000
+        },
+        "template_revisions": 64,
+        "timings": [
+          {
+            "active_tick_ns": {
+              "maximum": 76041900,
+              "median": 25238850.0,
+              "p95": 48544000,
+              "p99": 63672500,
+              "samples": 144
+            },
+            "active_ticks_per_second": 37.8936837965766,
+            "admission_ns": {
+              "maximum": 1625500,
+              "median": 626600.0,
+              "p95": 863700,
+              "p99": 1037600,
+              "samples": 2000
+            },
+            "all_tick_ns": {
+              "maximum": 76041900,
+              "median": 6769150.0,
+              "p95": 44566300,
+              "p99": 62269600,
+              "samples": 280
+            },
+            "control_loss_ns": null
+          },
+          {
+            "active_tick_ns": {
+              "maximum": 68364100,
+              "median": 26396750.0,
+              "p95": 54337800,
+              "p99": 67001400,
+              "samples": 144
+            },
+            "active_ticks_per_second": 37.03333941811674,
+            "admission_ns": {
+              "maximum": 1115700,
+              "median": 633100.0,
+              "p95": 818000,
+              "p99": 908200,
+              "samples": 2000
+            },
+            "all_tick_ns": {
+              "maximum": 68364100,
+              "median": 6913900.0,
+              "p95": 47956100,
+              "p99": 63798400,
+              "samples": 280
+            },
+            "control_loss_ns": null
+          }
+        ],
+        "units": 20000,
+        "unmeasured_reference_trials": 1,
+        "workload": "Mass",
+        "peak_working_set_bytes": 331382784
+      },
+      "edge": {
+        "artillery": {
+          "ammunition_spent": 0,
+          "battalions": 4000,
+          "candidates": 0,
+          "contributions": 0,
+          "fired": 0,
+          "held": 0,
+          "pulses": 0,
+          "queries": 0,
+          "range_rebuilds_including_setup": 8000
+        },
+        "deployment_digest": "230a448bc089eccbe671ae1fc37eb3a6de7a796ed48d11671a5d351c32ca088d",
+        "divisions": 2000,
+        "equal_final_authority_and_work": true,
+        "final_digest": "ef15b1b962f1c17242cf356412df11fafc8a7e9d185116a896e8cfeca28ccb58",
+        "map_cells": 858000,
+        "mixed_roles": true,
+        "outcome": {
+          "admission_nodes": 706000,
+          "admission_searches": 5000,
+          "arrived": 20000,
+          "closed_cells": 0,
+          "ending_active_orders": 0,
+          "interrupted": 0,
+          "last_active_tick": 144,
+          "peak_active_orders": 20000,
+          "redeployed": 20000,
+          "summary_children": 1086936,
+          "summary_units": 593910,
+          "tick_nodes": 0,
+          "tick_searches": 0,
+          "ticks_delivered": 280,
+          "waiting_for_capacity": 0
+        },
+        "profile": "release",
+        "scope": "All units ordered. Fixed ticks exclude admission, lost control injection and verification. Active ticks start with a nonempty movement index. Headless throughput excludes rendering.",
+        "specialists": {
+          "anti_air": 2000,
+          "anti_tank": 2000,
+          "anti_tank_duties": 0,
+          "engineer_duties": 0,
+          "engineers": 2000,
+          "equipment": 176000
+        },
+        "template_revisions": 64,
+        "timings": [
+          {
+            "active_tick_ns": {
+              "maximum": 76567200,
+              "median": 22250450.0,
+              "p95": 48952000,
+              "p99": 61551100,
+              "samples": 144
+            },
+            "active_ticks_per_second": 41.95974015381916,
+            "admission_ns": {
+              "maximum": 3231200,
+              "median": 645950.0,
+              "p95": 966100,
+              "p99": 1143300,
+              "samples": 2000
+            },
+            "all_tick_ns": {
+              "maximum": 76567200,
+              "median": 6646750.0,
+              "p95": 40811900,
+              "p99": 60586700,
+              "samples": 280
+            },
+            "control_loss_ns": null
+          },
+          {
+            "active_tick_ns": {
+              "maximum": 71336800,
+              "median": 24095550.0,
+              "p95": 53019300,
+              "p99": 67471500,
+              "samples": 144
+            },
+            "active_ticks_per_second": 38.259155296302545,
+            "admission_ns": {
+              "maximum": 1281400,
+              "median": 658800.0,
+              "p95": 899800,
+              "p99": 1007700,
+              "samples": 2000
+            },
+            "all_tick_ns": {
+              "maximum": 71336800,
+              "median": 7032750.0,
+              "p95": 43551900,
+              "p99": 67045600,
+              "samples": 280
+            },
+            "control_loss_ns": null
+          }
+        ],
+        "units": 20000,
+        "unmeasured_reference_trials": 1,
+        "workload": "Mass",
+        "peak_working_set_bytes": 331563008
+      }
+    }
+  ],
+  "supply": {
+    "before": {
+      "artillery": {
+        "ammunition_spent": 0,
+        "battalions": 4000,
+        "candidates": 0,
+        "contributions": 0,
+        "fired": 0,
+        "held": 0,
+        "pulses": 0,
+        "queries": 0,
+        "range_rebuilds_including_setup": 8000
+      },
+      "deployment_digest": "a2a974b6f2b034895b713ead37aeac4a3b99190ab47e551baaa2d594fab12f19",
+      "divisions": 2000,
+      "equal_final_authority_and_work": true,
+      "final_digest": "f3c4cf3a770788f7bf09307093c5140025b7496e30f876d85c3dbce1029a0d5f",
+      "map_cells": 858000,
+      "mixed_roles": true,
+      "outcome": {
+        "admission_nodes": 5371630,
+        "admission_searches": 23000,
+        "arrived": 20000,
+        "closed_cells": 0,
+        "ending_active_orders": 0,
+        "interrupted": 0,
+        "last_active_tick": 209,
+        "peak_active_orders": 20000,
+        "redeployed": 10000,
+        "summary_children": 730407,
+        "summary_units": 1564696,
+        "tick_nodes": 0,
+        "tick_searches": 0,
+        "ticks_delivered": 280,
+        "waiting_for_capacity": 0
+      },
+      "profile": "release",
+      "scope": "All units ordered. Fixed ticks exclude admission, lost control injection and verification. Active ticks start with a nonempty movement index. Headless throughput excludes rendering.",
+      "specialists": {
+        "anti_air": 2000,
+        "anti_tank": 2000,
+        "anti_tank_duties": 0,
+        "engineer_duties": 0,
+        "engineers": 2000,
+        "equipment": 176000
+      },
+      "template_revisions": 64,
+      "timings": [
+        {
+          "active_tick_ns": {
+            "maximum": 73671100,
+            "median": 20498900.0,
+            "p95": 54487100,
+            "p99": 63279200,
+            "samples": 209
+          },
+          "active_ticks_per_second": 45.11886814073391,
+          "admission_ns": {
+            "maximum": 26646400,
+            "median": 4649550.0,
+            "p95": 12312100,
+            "p99": 14930200,
+            "samples": 2000
+          },
+          "all_tick_ns": {
+            "maximum": 73671100,
+            "median": 15145500.0,
+            "p95": 49490600,
+            "p99": 63279200,
+            "samples": 280
+          },
+          "control_loss_ns": null,
+          "supply_ns": 1255158800
+        },
+        {
+          "active_tick_ns": {
+            "maximum": 79273800,
+            "median": 25410100.0,
+            "p95": 61479800,
+            "p99": 71531900,
+            "samples": 209
+          },
+          "active_ticks_per_second": 38.29288837852062,
+          "admission_ns": {
+            "maximum": 22054100,
+            "median": 6385950.0,
+            "p95": 14644300,
+            "p99": 17058200,
+            "samples": 2000
+          },
+          "all_tick_ns": {
+            "maximum": 79273800,
+            "median": 18238000.0,
+            "p95": 56370400,
+            "p99": 71531900,
+            "samples": 280
+          },
+          "control_loss_ns": null,
+          "supply_ns": 1516335400
+        }
+      ],
+      "units": 20000,
+      "unmeasured_reference_trials": 1,
+      "workload": "Mixed",
+      "peak_working_set_bytes": 332435456
+    },
+    "after": {
+      "artillery": {
+        "ammunition_spent": 0,
+        "battalions": 4000,
+        "candidates": 0,
+        "contributions": 0,
+        "fired": 0,
+        "held": 0,
+        "pulses": 0,
+        "queries": 0,
+        "range_rebuilds_including_setup": 8000
+      },
+      "deployment_digest": "a2a974b6f2b034895b713ead37aeac4a3b99190ab47e551baaa2d594fab12f19",
+      "divisions": 2000,
+      "equal_final_authority_and_work": true,
+      "final_digest": "f3c4cf3a770788f7bf09307093c5140025b7496e30f876d85c3dbce1029a0d5f",
+      "map_cells": 858000,
+      "mixed_roles": true,
+      "outcome": {
+        "admission_nodes": 5371630,
+        "admission_searches": 23000,
+        "arrived": 20000,
+        "closed_cells": 0,
+        "ending_active_orders": 0,
+        "interrupted": 0,
+        "last_active_tick": 209,
+        "peak_active_orders": 20000,
+        "redeployed": 10000,
+        "summary_children": 730407,
+        "summary_units": 432580,
+        "tick_nodes": 0,
+        "tick_searches": 0,
+        "ticks_delivered": 280,
+        "waiting_for_capacity": 0
+      },
+      "profile": "release",
+      "scope": "All units ordered. Fixed ticks exclude admission, lost control injection and verification. Active ticks start with a nonempty movement index. Headless throughput excludes rendering.",
+      "specialists": {
+        "anti_air": 2000,
+        "anti_tank": 2000,
+        "anti_tank_duties": 0,
+        "engineer_duties": 0,
+        "engineers": 2000,
+        "equipment": 176000
+      },
+      "template_revisions": 64,
+      "timings": [
+        {
+          "active_tick_ns": {
+            "maximum": 59354200,
+            "median": 10218200.0,
+            "p95": 36745100,
+            "p99": 41236800,
+            "samples": 209
+          },
+          "active_ticks_per_second": 77.57922239858401,
+          "admission_ns": {
+            "maximum": 17436900,
+            "median": 4429900.0,
+            "p95": 10784600,
+            "p99": 14379400,
+            "samples": 2000
+          },
+          "all_tick_ns": {
+            "maximum": 59354200,
+            "median": 6372950.0,
+            "p95": 30556600,
+            "p99": 41236800,
+            "samples": 280
+          },
+          "control_loss_ns": null,
+          "supply_ns": 185908900
+        },
+        {
+          "active_tick_ns": {
+            "maximum": 57244700,
+            "median": 11279200.0,
+            "p95": 37197700,
+            "p99": 45579200,
+            "samples": 209
+          },
+          "active_ticks_per_second": 69.43859098533594,
+          "admission_ns": {
+            "maximum": 13924300,
+            "median": 4318250.0,
+            "p95": 9504900,
+            "p99": 10961700,
+            "samples": 2000
+          },
+          "all_tick_ns": {
+            "maximum": 57244700,
+            "median": 7939150.0,
+            "p95": 36171500,
+            "p99": 45579200,
+            "samples": 280
+          },
+          "control_loss_ns": null,
+          "supply_ns": 218617900
+        }
+      ],
+      "units": 20000,
+      "unmeasured_reference_trials": 1,
+      "workload": "Mixed",
+      "peak_working_set_bytes": 332242944
+    }
+  },
+  "sha256": {
+    "economy.exe": "a6a4a86569023ca9df89b0e2a7266ffbec4304a1912aba9e8c2c656cd20ddbe0",
+    "counted/counter.exe": "f6a41d3c78a51fb73b8b4aa36efe81f3d196855d8e28e061a2e7c1c33f3da5df",
+    "reference.exe": "cc4c362594fff85f78831bcada5708c9791023b7b119cca64f07d9e969cbb595",
+    "movement.exe": "f601ac45f79cff20261bf255034d91c613e845fe2520211a69703b6fed4ed045",
+    "controls/before.exe": "bb40d19a03d89c56aaa0a4a61ac6e98dfda69581dd5393e06adcbb57ab3f8dd8",
+    "controls/after.exe": "473e5111d135bc718b08afd11f73f7b105dd19e820277112de575a56afd6b0b1"
+  }
+}

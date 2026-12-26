@@ -404,7 +404,7 @@ impl Sheet {
             ],
             ..default()
         };
-        if !owned {
+        if !owned || tab == Page::Equipment {
             return Some(result);
         }
         let line = state.front_line_order_for_formation(id);
@@ -889,7 +889,7 @@ impl Sheet {
                 result.row("Attached", brief(&summary.attached));
                 result.row("Detached", brief(&summary.detached));
             }
-            Page::Advanced | Page::Intelligence => {}
+            Page::Advanced | Page::Intelligence | Page::Equipment => {}
         }
         Some(result)
     }
@@ -1241,7 +1241,7 @@ impl Sheet {
                     );
                 }
             }
-            Page::Advanced | Page::Intelligence => {}
+            Page::Advanced | Page::Intelligence | Page::Equipment => {}
         }
         Some(result)
     }

@@ -710,6 +710,113 @@ fn dossier_app(sim: SimulationResource, owner: FormationId) -> App {
 }
 
 #[test]
+fn equipment_inspector_retains_selection_and_uses_the_standing_chain() {
+    use crate::industry::{self, Action};
+    use ech_sim::{EquipmentFamily::InfantryEquipment, EquipmentPriority::High, EquipmentTarget};
+    let mut state = demo().state().clone();
+    let unit = UnitId::new(1001);
+    state
+        .enable_equipment(&ech_sim::EquipmentSetup {
+            shortages: vec![(unit, InfantryEquipment, 4, 3)],
+            ..default()
+        })
+        .unwrap();
+    let sim = SimulationResource::for_player(state.clone(), FactionId::SideA);
+    let mut app = dossier_app(sim, FormationId::new(110));
+    app.init_resource::<crate::ui_theme::UiInputCapture>()
+        .init_resource::<crate::simulation::CommandOutcome>()
+        .init_resource::<ButtonInput<KeyCode>>()
+        .add_plugins(industry::IndustryPlugin)
+        .add_systems(
+            PreUpdate,
+            crate::clock::apply_queued_commands.in_set(crate::clock::AuthoritativeFrameBoundary),
+        );
+    app.world_mut().spawn((
+        Action::Inspect,
+        Button,
+        UiButtonEnabled(true),
+        BackgroundColor::default(),
+    ));
+    app.world_mut().resource_mut::<FormationSelection>().clear();
+    app.world_mut()
+        .resource_mut::<InspectorState>()
+        .focus_unit();
+    app.world_mut()
+        .resource_mut::<ToolbarState>()
+        .activate(ToolbarContext::UnitSelection);
+    app.world_mut()
+        .resource_mut::<MapSelection>()
+        .select_unit(unit, FactionId::SideA, false);
+    app.update();
+    let press = |app: &mut App, action| {
+        let button = industry::button(app.world_mut(), action)
+            .unwrap_or_else(|| panic!("missing control {action:?}"));
+        *app.world_mut().get_mut::<Interaction>(button).unwrap() = Interaction::Pressed;
+        app.update();
+        if let Some(mut i) = app.world_mut().get_mut::<Interaction>(button) {
+            *i = Interaction::None;
+        }
+        app.update();
+    };
+    press(&mut app, Action::Inspect);
+    let selection = EquipmentTarget::Unit(unit);
+    assert_eq!(industry::inspecting(app.world()), Some(selection));
+    for expected in [
+        "Short 4",
+        "3 held offline",
+        "No national stock",
+        state.equipment_delivery(unit).label(),
+    ] {
+        assert!(
+            app.world_mut()
+                .query::<&Text>()
+                .iter(app.world())
+                .any(|t| t.contains(expected)),
+            "missing {expected}"
+        );
+    }
+    let army = FormationId::new(101);
+    press(&mut app, Action::Parent(army));
+    assert_eq!(
+        industry::inspecting(app.world()),
+        Some(EquipmentTarget::Formation(army))
+    );
+    assert_eq!(app.world().resource::<SimulationResource>().state(), &state);
+    press(&mut app, Action::Replacement(Some(High)));
+    assert_eq!(
+        app.world()
+            .resource::<SimulationResource>()
+            .state()
+            .equipment_priority(selection),
+        (High, Some(EquipmentTarget::Formation(army)))
+    );
+    press(&mut app, Action::Selected);
+    assert_eq!(
+        app.world()
+            .resource::<MapSelection>()
+            .single_selected_unit(),
+        Some(unit)
+    );
+    assert_eq!(industry::inspecting(app.world()), Some(selection));
+    let stale = industry::button(app.world_mut(), Action::Replacement(Some(High))).unwrap();
+    app.world_mut().resource_mut::<MapSelection>().select_unit(
+        UnitId::new(1002),
+        FactionId::SideA,
+        false,
+    );
+    *app.world_mut().get_mut::<Interaction>(stale).unwrap() = Interaction::Pressed;
+    app.update();
+    assert_eq!(
+        app.world()
+            .resource::<SimulationResource>()
+            .state()
+            .equipment_priority(selection),
+        (High, Some(EquipmentTarget::Formation(army)))
+    );
+    assert!(app.world().resource::<CommandQueue>().is_empty());
+}
+
+#[test]
 fn combat_support_inspectors_separate_ground_equipment_from_future_air_defence() {
     let mut state = ech_sim::GameState::new(
         ech_core::generate_synthetic_map(ech_core::SyntheticMapConfig::demonstration()).unwrap(),

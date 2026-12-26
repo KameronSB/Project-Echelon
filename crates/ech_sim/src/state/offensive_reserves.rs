@@ -364,10 +364,7 @@ impl GameState {
                         let terrain = tile.terrain();
                         let foot =
                             MovementProfile::ProvisionalGround.terrain_entry_duration(terrain);
-                        unit.movement_profile()
-                            .terrain_entry_duration(terrain)
-                            .value()
-                            * 100
+                        unit.march_profile().terrain_entry_duration(terrain).value() * 100
                             / foot.value()
                     });
                     (screen, relative_time)

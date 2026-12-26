@@ -32,7 +32,7 @@ impl GameState {
         allies: &[UnitId],
         enemies: &[UnitId],
     ) -> (u32, Option<UnitId>) {
-        if !self.has_specialists() {
+        if !self.has_specialists() && !self.equipment_enabled() {
             return (0, None);
         }
         let Some(side) = allies
@@ -73,8 +73,8 @@ impl GameState {
             .map(|unit| self.regimental_anti_tank(unit))
             .max()
             .unwrap_or_default();
-        if limit <= organic {
-            return (limit, None);
+        if limit <= organic || !self.has_specialists() {
+            return (limit.min(organic), None);
         }
 
         // At most seven bounded stacks. The same specialist may fight
@@ -139,7 +139,13 @@ impl GameState {
             return 0;
         }
         let current = self.aggregate_unit_combat_value(&[unit.id()], true);
-        organic_at_power(kind, current)
+        let power = organic_at_power(kind, current);
+        if self.equipment_enabled() {
+            let guns = self.unit_equipment(unit.id(), crate::EquipmentFamily::LightAntiTank);
+            power.min(u32::from(guns.operational))
+        } else {
+            power
+        }
     }
 }
 

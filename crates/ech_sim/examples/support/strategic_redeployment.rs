@@ -20,9 +20,15 @@ pub(super) enum Case {
     Interrupted,
     Combat,
     Loans,
+    Shortage,
+    Burst,
 }
 
 impl Case {
+    pub(super) fn stationary(self) -> bool {
+        matches!(self, Self::Shortage | Self::Burst)
+    }
+
     pub(super) fn parse(value: &str) -> Result<Self, String> {
         match value {
             "march" => Ok(Self::March),
@@ -32,7 +38,12 @@ impl Case {
             "interrupted" => Ok(Self::Interrupted),
             "combat" => Ok(Self::Combat),
             "loans" => Ok(Self::Loans),
-            _ => Err("use --strategic=march|mass|mixed|choke|interrupted|combat|loans".into()),
+            "shortage" => Ok(Self::Shortage),
+            "burst" => Ok(Self::Burst),
+            _ => Err(
+                "use --strategic=march|mass|mixed|choke|interrupted|combat|loans|shortage|burst"
+                    .into(),
+            ),
         }
     }
 }
@@ -46,6 +57,12 @@ pub(super) fn run(options: &Options, case: Case) -> Result<(), String> {
         return Err("combat and loans require complete groups of four Divisions".into());
     }
     let (mut initial, requests) = fixture(count, count, options)?;
+    if options.equipment {
+        if !count.is_multiple_of(2) {
+            return Err("equipment requires pairs of Divisions".into());
+        }
+        super::equipment::install(&mut initial, case, count)?;
+    }
     if options.artillery && case == Case::Combat {
         // Each Division reserves the second support Battalion. Both remain
         // close enough to be evaluated through the same physical index.
@@ -90,10 +107,14 @@ pub(super) fn run(options: &Options, case: Case) -> Result<(), String> {
         .then(|| specialist_results(&warm.state, case, count))
         .transpose()?;
     let mut timings = Vec::new();
+    let economy = super::equipment::audit(&warm.state, case)?;
     for _ in 0..options.repeats {
         let measured = trial(initial.clone(), &requests, case, options.ticks, false)?;
         if measured.state != warm.state || measured.outcome != warm.outcome {
             return Err("repeat diverged from the physical reference run".into());
+        }
+        if super::equipment::audit(&measured.state, case)? != economy {
+            return Err("repeat diverged from national accounts or delivery work".into());
         }
         if let Some(reference) = &support
             && &support_results(&measured.state, case, count)? != reference
@@ -124,7 +145,10 @@ pub(super) fn run(options: &Options, case: Case) -> Result<(), String> {
                 .and_then(|frozen| frozen.canonical_digest()).map_err(message)?
         } else { deployment_digest.clone() },
         "unmeasured_reference_trials":1, "equal_final_authority_and_work":true,
-        "scope":if contact {
+        "equipment":economy,
+        "scope":if case.stationary() {
+            "Active ticks are scheduled equipment reviews. No movement or combat. Opening shortages and stock are setup."
+        } else if contact {
             "Active ticks start with active combats or outstanding loans. Admission includes preview. Validation and setup excluded."
         } else {
             "All units ordered. Fixed ticks exclude admission, lost control injection and verification. Active ticks start with a nonempty movement index. Headless throughput excludes rendering."
@@ -214,7 +238,7 @@ fn specialist_results(
         let id = unit.id();
         let status = state.support_status(id).ok_or("missing specialist")?;
         let division = ech_sim::FormationId::new((id.value() - 1) / MEMBERS_PER_DIVISION * 20 + 1);
-        if status.operational_equipment != definition.authorised_equipment
+        if (!case.stationary() && status.operational_equipment != definition.authorised_equipment)
             || status.assignment != Some(division)
         {
             return Err(format!(
@@ -282,12 +306,14 @@ fn support_results(
             }
             fired += u32::from(status.pulses > 0);
             pulses += status.pulses;
-            spent += u64::from(
-                class
-                    .ammunition_capacity
-                    .checked_sub(status.ammunition)
-                    .ok_or("ammunition increased without supply")?,
-            );
+            let fired_rounds = u64::from(class.ammunition_per_pulse) * status.pulses;
+            if state.supply_config().is_none()
+                && u64::from(status.ammunition) + fired_rounds
+                    != u64::from(class.ammunition_capacity)
+            {
+                return Err("ammunition changed without supply or fire".into());
+            }
+            spent += fired_rounds;
         }
     }
     let work = state.artillery_work();
@@ -312,7 +338,7 @@ fn trial(
     ticks: u64,
     verify: bool,
 ) -> Result<super::Trial, String> {
-    if matches!(case, Case::Combat | Case::Loans) {
+    if matches!(case, Case::Combat | Case::Loans) || case.stationary() {
         return super::roles::trial(state, requests, case, ticks, verify);
     }
     let mut admission = Vec::new();
@@ -477,6 +503,7 @@ fn trial(
     let timing = json!({
         "admission_ns":statistics(admission), "control_loss_ns":loss_ns,
         "active_ticks_per_second": (active.len() as f64*1e9)/active.iter().sum::<u128>() as f64,
+        "supply_ns":state.supply_work_diagnostics().elapsed_nanoseconds,
         "active_tick_ns":statistics(active), "all_tick_ns":statistics(all)
     });
     Ok(super::Trial {

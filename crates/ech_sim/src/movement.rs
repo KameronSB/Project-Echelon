@@ -125,7 +125,7 @@ const fn terrain_duration(
 /// One terrain-specific column pace per admitted leg. No live membership
 /// lookup is needed. Homogeneous columns retain the original waypoint wire form.
 pub(crate) fn mixed_pace<'a>(units: impl Iterator<Item = &'a Unit>) -> Option<[u16; 3]> {
-    let mut profiles = units.map(|unit| unit.movement_profile().terrain_ticks());
+    let mut profiles = units.map(|unit| unit.march_profile().terrain_ticks());
     let first = profiles.next()?;
     let mut slowest = first;
     let mut mixed = false;
@@ -150,11 +150,9 @@ pub(crate) fn valid_pace(unit: &Unit, pace: [u16; 3]) -> bool {
 
 /// Adjust only the terrain term. Uphill, contact and river costs stay intact.
 pub(crate) fn pace_delay(unit: &Unit, terrain: TerrainClass, pace: [u16; 3]) -> u64 {
-    terrain_duration(pace, terrain).value().saturating_sub(
-        unit.movement_profile()
-            .terrain_entry_duration(terrain)
-            .value(),
-    )
+    terrain_duration(pace, terrain)
+        .value()
+        .saturating_sub(unit.march_profile().terrain_entry_duration(terrain).value())
 }
 
 /// Error shared by authoritative movement queries.
@@ -998,13 +996,13 @@ fn priced_edge_duration(
     let source_tile = state.map().get(source);
     let dest_tile = state.map().get(destination);
     let base = match (source_tile, dest_tile) {
-        (Some(src), Some(dst)) => unit.movement_profile().adjacent_entry_duration(src, dst),
+        (Some(src), Some(dst)) => unit.march_profile().adjacent_entry_duration(src, dst),
         // Execution calls this only for valid edges; planning guards absence
         // earlier. If called with an absent tile, return the terrain cost of
         // the destination alone as a conservative non-zero fallback.
         (Some(_), None) | (None, _) => {
             return TravelTicks::new(
-                unit.movement_profile()
+                unit.march_profile()
                     .terrain_entry_duration(TerrainClass::Plains)
                     .value(),
             );

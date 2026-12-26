@@ -361,7 +361,7 @@ impl<'a> AssemblyPlanner<'a> {
     ) -> (u64, u64, MicroHexCoord) {
         let distance = preferred.distance_to(cell);
         let terrain = state.map().get(cell).map_or(0, |tile| {
-            unit.movement_profile()
+            unit.march_profile()
                 .terrain_entry_duration(tile.terrain())
                 .value()
         });
